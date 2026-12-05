@@ -29,7 +29,7 @@ from .event_sync import sync_events
 DEFAULT_URL = "https://imlgplouxmffcqktoiyv.supabase.co"
 # Publishable client key only; authorization is enforced by the user's JWT + RLS.
 DEFAULT_KEY = "sb_publishable_ksvQvAW9WAVz_p7K1OJ2UQ_InKAMWto"
-DEFAULT_WEBSITE = "https://yurlaps-website.vercel.app"
+DEFAULT_WEBSITE = "https://www.yurlaps.com"
 
 
 class CloudService:
@@ -58,6 +58,7 @@ class CloudService:
         self.stopped = threading.Event()
         self.thread = None
         self.last_ok = None
+        self.last_attempt = None
         self.connected = False
         self.last_error = None
         self.syncing = False
@@ -268,13 +269,14 @@ class CloudService:
         except Exception:
             # Status must remain available even while a cache is being migrated.
             pass
-        state.update(syncing=self.syncing, last_ok=self.last_ok, error=self.last_error,
+        state.update(syncing=self.syncing, last_ok=self.last_ok, last_attempt=self.last_attempt, error=self.last_error,
                      online=bool(self.connected and self.last_ok and time.time()-self.last_ok < 45),
                      website=self.website)
         return state  # tokens never leave the Python process
 
     def sync_once(self):
         with self.operation:
+            self.last_attempt = time.time()
             if not self.state.get("refresh_token"):
                 return
             self.syncing = True
@@ -372,7 +374,7 @@ class CloudService:
             self.wake.clear()
             self.sync_once()
             # Practice checkpoints are uploaded promptly while online.
-            self.wake.wait(15)
+            self.wake.wait(10)
 
     def stop(self):
         self.stopped.set()

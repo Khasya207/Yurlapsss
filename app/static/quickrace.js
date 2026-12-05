@@ -1307,7 +1307,12 @@ async function refreshAccount(){
   try{ const r=await api('/api/cloud/status'); accountData=r.cloud||{}; renderAccount(); }
   catch(e){ /* account status unavailable while local server starts */ }
 }
-window.addEventListener('online',()=>{renderAccount();refreshAccount();});
+window.addEventListener('online',()=>{
+  renderAccount();
+  // A browser online event should wake the durable cloud queue immediately;
+  // waiting for the periodic worker tick made recovery look stuck.
+  api('/api/cloud/sync',{}).catch(()=>{}).finally(()=>refreshAccount());
+});
 window.addEventListener('offline',renderAccount);
 $('btnAkun').onclick=e=>{e.stopPropagation();if(!accountData.user_id){$('menuLogin').click();return;}const m=$('accountMenu');m.hidden=!m.hidden;renderAccount();};
 $('menuLogin').onclick=async()=>{

@@ -1,7 +1,7 @@
 # Akun website dan sinkronisasi offline
 
 Gunakan tombol **Akun → Login melalui website**. Browser membuka
-https://yurlaps-website.vercel.app/desktop-login, menggunakan email/password dan CAPTCHA
+https://www.yurlaps.com/desktop-login, menggunakan email/password dan CAPTCHA
 website. Login pertama dan pengambilan data awal memerlukan internet. Akun
 harus menjadi **leader aktif** pada setidaknya satu club. Pilih club di panel
 akun bila akun memimpin beberapa club.
@@ -11,7 +11,8 @@ akun bila akun memimpin beberapa club.
 Setelah data awal diterima, track, member, transponder, dan preset tersedia di
 SQLite lokal. Timing decoder, hasil, grafik dan PDF tetap berjalan tanpa
 internet. Tekan Simpan setelah race. Hasil masuk antrean persisten dan dicoba
-unggah setiap 30 detik selama aplikasi berjalan. Antrean juga dilanjutkan saat
+unggah setiap 10 detik selama aplikasi berjalan. Saat koneksi kembali, event online
+langsung membangunkan percobaan sinkronisasi. Antrean juga dilanjutkan saat
 aplikasi dibuka kembali. Menutup aplikasi menghentikan unggahan hingga aplikasi
 dijalankan kembali; aplikasi tidak memasang layanan background OS.
 
