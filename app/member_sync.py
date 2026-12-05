@@ -35,8 +35,10 @@ def fetch_members(client, club_id: str) -> list[dict]:
         profiles.extend(_read_all(client, "profiles", {"select": "id,full_name,nickname,tts_name,avatar_url",
                                   "id": user_filter, "order": "id.asc"}))
         transponders.extend(_read_all(client, "transponders", {
-            "select": "user_id,transponder_id,rc_class,rc_brand", "user_id": user_filter,
-            "order": "user_id.asc,transponder_id.asc"}))
+            # Assigned devices sort first: the first option becomes the RC's
+            # active/default transponder in the offline roster picker.
+            "select": "user_id,transponder_id,rc_id,rc_class,rc_brand", "user_id": user_filter,
+            "order": "user_id.asc,rc_id.desc.nullslast,transponder_id.asc"}))
     by_id = {p["id"]: p for p in profiles}
     # A partial profile response can be an RLS/configuration issue. Never erase
     # the existing cache when the server did not return every active member.

@@ -510,11 +510,14 @@ function renderRoster(){
     const on = dipilih.has(m.id);
     const p = dipilih.get(m.id);
     const tps = availableTps(m);
-    const tp = p ? p.tp : (tps.length === 1 ? String(tps[0]) : '');
+    // The first transponder returned for a car is the account's active/default
+    // binding. Operators can still change it before saving the roster.
+    const tp = p ? p.tp : (tps.length ? String(tps[0]) : '');
     const sub = m.source === 'cloud' || m.source === 'website' ? 'Member club' : 'Tamu';
     const options = tps.map(id => {
       const car = (m.transponder_details || []).find(v => String(v.transponder_id) === String(id)) || {};
-      return `<option value="${esc(id)}" ${String(tp) === String(id) ? 'selected' : ''}>${esc([car.rc_brand || m.mobil, car.rc_class || m.kelas, 'TP '+id].filter(Boolean).join(' · '))}</option>`;
+      const isDefault = !p && String(tp) === String(id);
+      return `<option value="${esc(id)}" ${String(tp) === String(id) ? 'selected' : ''}>${esc([car.rc_brand || m.mobil, car.rc_class || m.kelas, 'TP '+id, isDefault ? 'Default aktif' : ''].filter(Boolean).join(' · '))}</option>`;
     }).join('');
     return `<div class="rrow ${on ? 'on' : ''}" data-id="${m.id}">
       <input type="checkbox" ${on ? 'checked' : ''} data-chk>

@@ -126,9 +126,10 @@ function renderEntries(){
 function renderCars(){
   const member=members.find(m=>m.id===$('eventEntryMember').value);
   const details=member?.transponder_details||[];
-  $('eventEntryCar').innerHTML=(member?.transponder||[]).map(tp=>{
+  $('eventEntryCar').innerHTML=(member?.transponder||[]).map((tp,index)=>{
     const d=details.find(item=>String(item.transponder_id)===String(tp))||{};
-    return `<option value="${esc(tp)}">${esc(tp)} · ${esc(d.rc_class||member.kelas||'Kelas belum diisi')} · ${esc(d.rc_brand||member.mobil||'Mobil belum diisi')}</option>`;
+    const active=index===0?' · Default aktif':'';
+    return `<option value="${esc(tp)}">${esc(tp)} · ${esc(d.rc_class||member.kelas||'Kelas belum diisi')} · ${esc(d.rc_brand||member.mobil||'Mobil belum diisi')}${active}</option>`;
   }).join('');
 }
 function competitionConfig(c){return Object.assign({practice:false,qualifier_rounds:3,final_rounds:3,
