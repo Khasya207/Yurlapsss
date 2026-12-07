@@ -13,16 +13,19 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Akun | Login email/password nyata, nama akun, pilihan club, logout | app/cloud.py, app/webapp.py |
 | Practice | Otomatis ketika tidak ada race; sesi per driver; log dikelompokkan per member; detail lap dan statistik lengkap | app/practice.py, app/static/quickrace.js |
 | Practice cloud | Sesi selesai masuk antrean, dikirim ke dashboard pribadi; privasi di website | app/race_upload.py, website |
-| Preset | CRUD/duplikat; countdown 5–15 dengan jeda tetap 1,5 detik; Random GO; target lap/waktu; finis lap berjalan atau semua lap; Pemicu start manual/otomatis dan jeda panggilan; ranking Result/Best lap/Top 3 average/Top 3 consecutive; penjelasan di form | app/race_config.py, app/static/quickrace.js |
+| Preset | CRUD/duplikat; countdown 5–15 dengan jeda tetap 1,5 detik; Random GO; target lap/waktu; finis lap berjalan atau semua lap; Pemicu start manual/otomatis dan jeda panggilan; ranking Result/Best lap/Top 3 average/Top 5 average/Top 3 consecutive/Top 5 consecutive dengan minimum lap nyata; penjelasan di form | app/race_config.py, app/static/quickrace.js |
 | Preset lama | `rank=position`/`lapsTime`, `random_delay_min/max`, `finish_current_lap`, dan `countdown_step_ms` tetap dapat dibaca; preset baru tidak menawarkan Posisi lintasan | app/race_config.py, app/club.py |
 | Timing | Passing pertama baseline dan bukan lap 1; lap pertama adalah passing kedua; Grid memakai clock dan batas waktu global dari GO; Staggered memakai clock dan batas waktu pribadi dari passing pertama tanpa horn | app/race.py |
 | Countdown | Angka 5–15 berjarak 1,5 detik. Tanpa Random GO horn/clock mulai tepat 1,5 detik setelah angka 1; dengan Random GO 1,5–3 detik setelah angka 1 | app/race.py, app/static/quickrace.js |
-| Target waktu | Tidak ada pilihan berhenti tepat pada batas waktu; waktu habis selalu menyelesaikan lap yang sedang berjalan. Race tetap LIVE sampai setiap driver yang sudah start menyelesaikan lap berjalan; yang belum pernah start menjadi DNS | app/race.py |
-| Target lap | Finis di lap berjalan adalah default: driver pertama yang mencapai target memicu driver lain menyelesaikan lap mereka saat itu, sehingga selisih bisa +1/+2 lap. Alternatif Selesaikan semua lap mewajibkan setiap driver mencapai jumlah lap target. Pada Staggered, driver yang belum dipanggil tetap mendapat start dan cukup menyelesaikan lap pertamanya; DNS hanya berlaku untuk Grid yang tidak pernah start | app/race.py |
+| Target waktu | Tidak ada pilihan berhenti tepat pada batas waktu; waktu habis selalu menyelesaikan lap yang sedang berjalan. Grid dengan driver yang sudah start tetap LIVE sampai crossing terakhir; non-starter menjadi DNS saat waktu habis jika ada driver yang sudah start. Tanpa driver start, race tidak menutup otomatis; operator menekan Stop dan semua menjadi DNS. Staggered tidak men-DNS non-starter secara otomatis; Stop operator yang menutup sesi | app/race.py |
+| Target lap | Finis di lap berjalan hanya untuk Grid: driver pertama yang mencapai target memicu driver lain menyelesaikan lap mereka saat itu, dan non-starter menjadi DNS. Alternatif Selesaikan semua lap mewajibkan setiap driver mencapai jumlah lap target; non-starter menahan auto-end sampai Stop. Staggered dengan target lap selalu dipaksa Selesaikan semua lap; tidak ada pemicu finis lap berjalan | app/race.py, app/race_config.py, app/cloud_entities.py |
 | Preset | Nama, target, countdown 5–15, Random GO, finis lap, start, pemicu, jeda, ranking, dan sakelar suara per preset. Preset aktif dikenali lewat id, bukan nama; preset yang dihapus dapat dihidupkan lagi oleh sinkronisasi. Pilihan preset belum disimpan setelah aplikasi ditutup | app/race_config.py, app/club.py, app/static/quickrace.js, app/cloud_entities.py |
-| Stop manual | Mengakhiri seluruh race. Driver yang sudah start tetapi belum selesai menjadi DNF; driver yang belum pernah start menjadi DNS. Tidak ada tombol DNF per driver | app/race.py, app/static/quickrace.js |
+| Stop manual | Mengakhiri seluruh race. Driver yang sudah start tetapi belum selesai menjadi DNF; driver yang belum pernah start menjadi DNS. Tidak ada timer DNS/timeout otomatis; race hanya menutup sendiri saat semua driver final FIN/DNS dan minimal satu driver benar-benar finis. Tidak ada tombol DNF per driver | app/race.py, app/static/quickrace.js |
 | Finish | Dialog tidak menghentikan race sebelum keputusan; Batal lanjut; Simpan/Buang lalu Reset | app/race.py, app/static/quickrace.js |
-| Leaderboard | Result mengurutkan lap lalu total waktu race sampai crossing/finish terakhir; Grid dihitung dari GO, Staggered dari passing pertama masing-masing driver. Posisi emas/perak/perunggu, animasi passing, detail driver, passing log | app/race_results.py, app/static/quickrace.js |
+| Leaderboard | Enam ranking: Result, Best lap, Top 3 average, Top 5 average, Top 3 consecutive, Top 5 consecutive; minimum lap nyata 1/1/3/5/3/5. Result mengurutkan lap lalu total waktu race sampai crossing/finish terakhir; Grid dihitung dari GO, Staggered dari passing pertama masing-masing driver. DNS dan driver dengan lap nyata kurang dari minimum adalah NC di bawah tanpa medali; DNF dengan lap cukup tetap dinilai menurut pace. Posisi emas/perak/perunggu, animasi passing, detail driver, passing log | app/race_config.py, app/race_results.py, app/static/quickrace.js |
+| Koreksi lap | +1 membagi lap panjang menjadi lap estimasi dan sisa lap nyata; −1 menghapus lintasan salah dan menggabungkannya ke lap berikutnya atau menghapus lap terakhir; Reset start menghapus data satu driver menjadi DNS; Undo membatalkan koreksi terakhir. Lap estimasi menambah jumlah lap/target tetapi tidak dihitung untuk best/top3/top5/consecutive; lap gabungan tetap nyata. Koreksi tersedia live/paused/done sebelum simpan atau buang | app/race.py, app/static/quickrace.js, app/webapp.py |
+| Notifikasi lap | Lap yang jauh lebih panjang/pendek dari median driver ditandai pada strip peringatan yang bertahan; operator memilih “Lap benar” (tersimpan, tidak muncul lagi setiap polling) atau mengoreksi. Tidak ada koreksi otomatis. Modal simpan tidak terbuka otomatis selama warning belum ditinjau | app/race.py, app/static/quickrace.js |
+| Driver aktif | Staggered manual mengunci satu driver; crossing driver lain dicatat sebagai diabaikan. Tarik driver / Lepas selalu tersedia selama race berjalan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py, app/race_import.py |
 | Event | Menu, route, dan sinkronisasi Event dihapus dari desktop. Tabel `event_meet` dan data lama dipertahankan; data itu tidak boleh memblokir Quick Race | app/webapp.py, app/cloud.py, app/club.py |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
@@ -63,11 +66,25 @@ tidak mengklaim pengujian yang belum dijalankan.
   bukan peserta, dan driver yang sudah finish: masing-masing bunyi beep; TTS
   tidak saling menimpa. Uji voice bahasa Indonesia yang terpasang di Windows.
 - Uji Random GO aktif/nonaktif, Grid/Staggered, Pemicu start manual/otomatis,
-  target lap/time, finis lap berjalan/semua lap, Stop manual, semua ranking,
+  target lap/time, finis lap berjalan/semua lap, Stop manual, enam ranking,
   Batal Finish, Simpan, Buang, Reset, dan buka ulang aplikasi.
 - Uji waktu habis: driver yang sudah start tetap LIVE sampai crossing terakhir;
-  driver yang belum start menjadi DNS; driver yang belum selesai saat Stop
+  driver Grid yang belum start menjadi DNS hanya setelah ada driver start;
+  tanpa driver start, race menunggu Stop dan semua menjadi DNS; Staggered
+  non-starter menahan auto-end sampai Stop. Driver yang belum selesai saat Stop
   manual menjadi DNF.
+- Uji batas ranking dan NC: Best 1 lap, Top3/consecutive 3 lap, Top5/consecutive5
+  5 lap; lap estimasi menambah jumlah lap tetapi tidak dipakai untuk pace dan
+  memutus rangkaian consecutive; DNF dengan lap cukup tetap masuk ranking,
+  sedangkan DNS/kurang lap menjadi NC di bawah tanpa medali.
+- Uji Staggered + target lap dipaksa Selesaikan semua lap; Grid + target lap
+  menyediakan kedua mode; non-starter Grid all_laps menahan auto-end.
+- Uji koreksi +1/−1, Reset start, Undo, “Lap benar”, warning strip yang tetap
+  sampai ditinjau, dan modal simpan yang tidak terbuka otomatis saat warning
+  belum selesai. Uji Tarik/Lepas driver pada Staggered manual dan pastikan
+  crossing driver lain diabaikan tetapi tetap tercatat di log.
+- Uji mobil rusak: biarkan DNF lalu Stop, atau Reset start menjadi DNS; pastikan
+  tidak ada status baru dan hasil tersimpan tidak dapat dikoreksi lagi.
 - Uji suara waktu habis dan sisa waktu pada batas 5 menit, 1 menit, 30 detik,
   10 detik, serta cakupan driver pertama/semua driver pada Staggered.
 - Putus internet, simpan race/practice, sambungkan kembali, pastikan tidak ganda.

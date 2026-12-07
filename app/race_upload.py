@@ -61,7 +61,9 @@ def race_payload(race: dict, user_id: str) -> dict:
             "total_ms": (d.get("total_ms") if d.get("total_ms") is not None
                          else sum(d.get("laps") or [])),
             "transponder": d.get("transponder"), "best_ms": d.get("best_ms"),
-            "top3_ms": d.get("top3_ms"), "consecutive_ms": d.get("consecutive_ms"),
+            "top3_ms": d.get("top3_ms"), "top5_ms": d.get("top5_ms"),
+            "consecutive_ms": d.get("consecutive_ms"),
+            "consecutive5_ms": d.get("consecutive5_ms"),
             "p80_ms": d.get("p80_ms"), "consistency": d.get("consistency"),
             # `kmh` is a legacy per-row field and is intentionally empty in
             # RaceEngine result rows.  Upload the calculated session metrics
@@ -72,6 +74,9 @@ def race_payload(race: dict, user_id: str) -> dict:
             "average_speed_kmh": d.get("average_speed_kmh"),
             "passings": d.get("passings") or [],
             "result_status": d.get("result_status"),
+            "classification": d.get("classification"),
+            "real_laps": d.get("real_laps"),
+            "lap_meta": d.get("lap_meta") or [],
             "uid": d.get("uid"), "no": d.get("no"),
             "change": d.get("change"), "gap_leader": d.get("gap_leader"),
             "gap_previous": d.get("gap_previous"),

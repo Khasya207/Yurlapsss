@@ -48,7 +48,8 @@ def _preset_for_local(row):
     row = dict(row)
     if row.get("rank") in ("position", "lapsTime"):
         row["rank"] = "result"
-    if row.get("rank") not in ("result", "best", "top3", "consecutive"):
+    if row.get("rank") not in ("result", "best", "top3", "top5",
+                               "consecutive", "consecutive5"):
         row["rank"] = "result"
     if row.get("target") not in ("time", "laps"):
         row["target"] = "time"
@@ -71,6 +72,8 @@ def _preset_for_local(row):
     else:
         row["random_go"] = 1 if row["random_go"] in (True, 1, "1", "true", "on") else 0
     row["lap_finish_mode"] = "all_laps" if row.get("lap_finish_mode") == "all_laps" else "current_lap"
+    if row.get("target") == "laps" and row.get("start_mode") == "staggered":
+        row["lap_finish_mode"] = "all_laps"
     if row.get("stagger_mode") not in ("manual", "auto"):
         row["stagger_mode"] = "manual"
     try:

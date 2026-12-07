@@ -80,18 +80,29 @@ class OfflineRaceTests(unittest.TestCase):
         self.race.set_cfg({'start_mode':'staggered'});self.go();self.passing(11000);self.passing(22000)
         self.assertEqual(self.race.peserta[0]['laps'],[11000])
 
-    def test_staggered_lap_finish_waits_for_drivers_not_called_yet(self):
-        self.race.set_cfg({'target':'laps','value':1,'start_mode':'staggered',
-                           'lap_finish_mode':'current_lap'})
+    def test_staggered_lap_forces_all_laps_and_locks_one_driver(self):
+        cfg=self.race.set_cfg({'target':'laps','value':1,'start_mode':'staggered',
+                               'lap_finish_mode':'current_lap'})
+        self.assertEqual(cfg['lap_finish_mode'],'all_laps')
         self.go()
-        self.passing(11000,11);self.passing(20000,11)
-        self.assertEqual(self.race.status,'live')
-        beta=self.race.peserta[1]
-        self.assertIsNone(beta['finish_decoder_ts'])
-        self.assertEqual(beta['finish_at_lap'],1)
+        alpha,beta=self.race.peserta
+        self.assertEqual(self.race.active_uid,alpha['uid'])
+        # A non-active driver is logged but cannot open a clock or a lap.
+        self.passing(11000,22)
+        self.assertEqual(beta['laps'],[])
+        self.assertIsNone(beta['first_decoder_ts'])
+        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif')
+        # Tarik driver switches the lock; all_laps finishes each driver
+        # independently once their own target is reached.
+        self.race.kunci_driver(beta['uid'])
         self.passing(30000,22);self.passing(40000,22)
-        self.assertEqual(self.race.status,'done')
+        self.assertIsNotNone(beta['finish_decoder_ts'])
         self.assertEqual(beta['laps'],[10000])
+        self.assertEqual(self.race.status,'live')
+        self.race.selesai()
+        rows={row['uid']:row for row in self.race.klasemen()}
+        self.assertEqual(rows[alpha['uid']]['result_status'],'DNS')
+        self.assertEqual(rows[beta['uid']]['result_status'],'FIN')
 
     def test_manual_stop_labels_started_but_unfinished_drivers_dnf(self):
         self.go();self.passing(11000,11);self.passing(12000,22)
@@ -244,7 +255,8 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(self.race.log[0]['status'],'finished')
 
     def test_staggered_time_deadlines_are_per_driver_and_wait_for_current_lap(self):
-        self.race.set_cfg({'start_mode':'staggered','target':'time','value':10});self.go()
+        self.race.set_cfg({'start_mode':'staggered','stagger_mode':'auto',
+                           'target':'time','value':10});self.go()
         self.passing(11000,11);self.passing(16000,22)
         self.status(21000);self.race.cek_waktu()
         self.assertEqual(self.race.status,'live')
@@ -290,13 +302,14 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(self.race._go_due,100+4*1.5+2.75)
 
     def test_go_horn_only_for_grid(self):
+        def go_event():return next(e for e in reversed(self.race.events) if e['kind']=='go')
         self.go()
-        self.assertTrue(self.race.events[-1]['horn'])
+        self.assertTrue(go_event()['horn'])
         self.race._clear_session()
         self.race.set_peserta([{'member_id':'Alpha','transponder':11}])
         self.race.set_cfg({'start_mode':'staggered'})
         self.status(20000);self.race.mulai();self.race._go_due=0;self.race.go()
-        self.assertFalse(self.race.events[-1]['horn'])
+        self.assertFalse(go_event()['horn'])
 
     def test_time_up_and_remaining_events(self):
         self.race.set_cfg({'target':'time','value':360});self.go()
@@ -312,7 +325,8 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(self.race.status,'live')
 
     def test_staggered_remaining_marks_only_earliest_started_driver(self):
-        self.race.set_cfg({'start_mode':'staggered','target':'time','value':120});self.go()
+        self.race.set_cfg({'start_mode':'staggered','stagger_mode':'auto',
+                           'target':'time','value':120});self.go()
         self.passing(11000,11);self.passing(16000,22)
         self.status(76000);self.race.cek_waktu()
         events=[e for e in self.race.events if e['kind']=='time_remaining']
@@ -371,6 +385,159 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual([e['position'] for e in finishes],[1,2])
         self.assertEqual([e['position'] for e in self.race.events[-1]['results']],[1,2])
 
+    def test_grid_all_laps_non_starter_blocks_auto_end_until_stop(self):
+        self.race.set_cfg({'target':'laps','value':1,'lap_finish_mode':'all_laps'});self.go()
+        self.passing(11000,11);self.passing(21000,11)
+        alpha,beta=self.race.peserta
+        self.assertIsNotNone(alpha['finish_decoder_ts'])
+        self.assertEqual(self.race.status,'live')
+        self.race.selesai()
+        rows={row['transponder']:row for row in self.race.klasemen()}
+        self.assertEqual(rows[11]['result_status'],'FIN')
+        self.assertEqual(rows[22]['result_status'],'DNS')
+        self.assertEqual(rows[22]['classification'],'NC')
+
+    def test_zero_start_time_race_waits_for_operator_then_all_dns(self):
+        self.race.set_cfg({'target':'time','value':10});self.go()
+        self.status(20000);self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertTrue(any(e['kind']=='time_up' for e in self.race.events))
+        self.assertIsNone(self.race.peserta[0]['finish_decoder_ts'])
+        self.race.selesai()
+        rows=self.race.klasemen()
+        self.assertEqual([row['result_status'] for row in rows],['DNS','DNS'])
+        self.assertEqual([row['classification'] for row in rows],['NC','NC'])
+
+    def test_staggered_time_non_starter_blocks_auto_end_until_stop(self):
+        self.race.set_cfg({'target':'time','value':10,'start_mode':'staggered',
+                           'stagger_mode':'auto'});self.go()
+        self.passing(11000,11);self.passing(21000,11)
+        self.status(22000);self.race.cek_waktu()
+        alpha,beta=self.race.peserta
+        self.assertIsNotNone(alpha['finish_decoder_ts'])
+        self.assertIsNone(beta['finish_decoder_ts'])
+        self.assertEqual(self.race.status,'live')
+        self.race.selesai()
+        rows={row['transponder']:row for row in self.race.klasemen()}
+        self.assertEqual(rows[11]['result_status'],'FIN')
+        self.assertEqual(rows[22]['result_status'],'DNS')
+
+    def test_manual_staggered_lock_rejects_other_drivers_and_can_release(self):
+        self.race.set_cfg({'start_mode':'staggered'});self.go()
+        alpha,beta=self.race.peserta
+        self.assertEqual(self.race.active_uid,alpha['uid'])
+        self.passing(11000,22)
+        self.assertEqual(beta['laps'],[])
+        self.assertEqual(beta['first_decoder_ts'],None)
+        self.race.lepas_driver()
+        self.passing(12000,22);self.passing(22000,22)
+        self.assertEqual(beta['laps'],[10000])
+        self.race.kunci_driver(alpha['uid'])
+        self.passing(23000,22)
+        self.assertEqual(beta['laps'],[10000])
+        with self.assertRaisesRegex(ValueError,'tidak ditemukan'):
+            self.race.kunci_driver('missing')
+
+    def test_lap_corrections_split_merge_undo_and_reset_start(self):
+        self.race.set_cfg({'target':'laps','value':10});self.go()
+        uid=self.race.peserta[0]['uid']
+        for ts in (11000,21000,31000,41000,71000):self.passing(ts,11)
+        laps=self.race.peserta[0]['laps']
+        self.assertEqual(laps,[10000,10000,10000,30000])
+        warning=next(w for w in self.race.snapshot()['warnings'] if w['uid']==uid)
+        self.assertEqual(warning['kind'],'long')
+        self.assertEqual(warning['lap'],4)
+        snap=self.race.tinjau_lap(uid,warning['lap_id'])
+        reviewed=next(w for w in snap['warnings'] if w['uid']==uid)
+        self.assertTrue(reviewed['reviewed'])
+        old_id=self.race.peserta[0]['lap_meta'][3]['id']
+        # +1 splits the long lap into an estimated lap and a real remainder.
+        snap=self.race.koreksi_tambah(uid,index=3)
+        driver=next(p for p in snap['peserta'] if p['uid']==uid)
+        self.assertEqual(len(driver['laps']),5)
+        self.assertEqual(driver['laps'][3],10000)
+        self.assertEqual(driver['laps'][4],20000)
+        self.assertEqual(driver['lap_meta'][3]['source'],'estimated')
+        self.assertNotEqual(driver['lap_meta'][3]['id'],old_id)
+        self.assertNotEqual(driver['lap_meta'][4]['id'],old_id)
+        self.assertNotEqual(driver['lap_meta'][3]['id'],driver['lap_meta'][4]['id'])
+        row=next(r for r in snap['klasemen'] if r['uid']==uid)
+        self.assertEqual(row['n_lap'],5)
+        self.assertEqual(row['real_laps'],4)
+        self.assertEqual(row['synthetic_laps'],1)
+        self.assertEqual(row['best_ms'],10000)
+        self.assertIsNone(row['consecutive5_ms'])
+        # Undo restores the exact pre-correction lap table.
+        snap=self.race.undo_koreksi()
+        driver=next(p for p in snap['peserta'] if p['uid']==uid)
+        self.assertEqual(driver['laps'],[10000,10000,10000,30000])
+        # -1 on the last lap removes it and re-anchors the effective clock.
+        snap=self.race.koreksi_kurang(uid,index=3)
+        driver=next(p for p in snap['peserta'] if p['uid']==uid)
+        self.assertEqual(driver['laps'],[10000,10000,10000])
+        self.assertEqual(driver['last_race_crossing_ts'],41000)
+        row=next(r for r in snap['klasemen'] if r['uid']==uid)
+        self.assertEqual(row['total_ms'],31000)
+        # -1 in the middle merges the accidental crossing into the next lap.
+        snap=self.race.koreksi_kurang(uid,index=1)
+        self.assertEqual(next(p for p in snap['peserta'] if p['uid']==uid)['laps'],[10000,20000])
+        snap=self.race.reset_start(uid)
+        driver=next(p for p in snap['peserta'] if p['uid']==uid)
+        self.assertEqual(driver['laps'],[])
+        self.assertIsNone(driver['first_decoder_ts'])
+        self.race.selesai()
+        row=next(r for r in self.race.klasemen() if r['uid']==uid)
+        self.assertEqual(row['result_status'],'DNS')
+        self.assertEqual(row['classification'],'NC')
+
+    def test_removing_finish_lap_clears_finish_and_reanchors_time(self):
+        self.race.set_cfg({'target':'laps','value':2,'lap_finish_mode':'all_laps'});self.go()
+        uid=self.race.peserta[0]['uid']
+        for ts in (11000,21000,31000):self.passing(ts,11)
+        driver=self.race.peserta[0]
+        self.assertIsNotNone(driver['finish_decoder_ts'])
+        snap=self.race.koreksi_kurang(uid,index=1)
+        driver=next(p for p in snap['peserta'] if p['uid']==uid)
+        self.assertEqual(driver['laps'],[10000])
+        self.assertIsNone(driver['finish_decoder_ts'])
+        self.assertEqual(driver['last_race_crossing_ts'],21000)
+        self.race.selesai()
+        row=next(r for r in self.race.klasemen() if r['uid']==uid)
+        self.assertEqual(row['result_status'],'DNF')
+        self.assertEqual(row['total_ms'],11000)
+
+    def test_top5_and_consecutive5_rank_only_real_laps(self):
+        drivers=[
+            {'name':'Five','no':1,'laps':[10000,10000,10000,10000,10000],
+             'lap_meta':[{'source':'decoder'},{'source':'decoder'},{'source':'decoder'},
+                         {'source':'decoder'},{'source':'decoder'}],'result_status':'FIN'},
+            {'name':'Break','no':2,'laps':[5000,5000,5000,5000,5000],
+             'lap_meta':[{'source':'decoder'},{'source':'decoder'},{'source':'estimated'},
+                         {'source':'decoder'},{'source':'decoder'}],'result_status':'DNF'},
+            {'name':'Short','no':3,'laps':[9000,9000],'result_status':'FIN'},
+            {'name':'Dns','no':4,'laps':[],'result_status':'DNS'},
+        ]
+        rows=result_rows(drivers,{'rank':'top5'})
+        self.assertEqual(rows[0]['name'],'Five')
+        self.assertEqual(rows[0]['top5_ms'],10000)
+        self.assertEqual(rows[0]['consecutive5_ms'],10000)
+        self.assertTrue(rows[0]['classified'])
+        self.assertFalse(rows[1]['classified'])
+        self.assertEqual(rows[1]['classification'],'NC')
+        self.assertEqual(rows[1]['consecutive_ms'],None)
+        self.assertEqual(rows[3]['name'],'Dns')
+        self.assertEqual(rows[3]['classification'],'NC')
+        self.assertIsNone(rows[3]['gap_leader'])
+        rows=result_rows(drivers,{'rank':'consecutive5'})
+        self.assertEqual(rows[0]['name'],'Five')
+
+    def test_staggered_current_lap_preset_is_forced_to_all_laps(self):
+        cfg=self.race.set_cfg({'target':'laps','value':2,'start_mode':'staggered',
+                               'lap_finish_mode':'current_lap'})
+        self.assertEqual(cfg['lap_finish_mode'],'all_laps')
+        with self.assertRaisesRegex(ValueError,'Penilaian'):
+            normalize({'rank':'top4'})
+
     def test_preset_defaults_and_validation(self):
         grid=normalize({'start_mode':'grid'})
         self.assertEqual(grid['rank'],'result')
@@ -379,10 +546,15 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(normalize({'start_mode':'staggered'})['rank'],'result')
         self.assertEqual(normalize({'target':'time','value':95})['target_time_ms'],95000)
         self.assertEqual(normalize({'rank':'position'})['rank'],'result')
+        self.assertEqual(normalize({'rank':'top5'})['rank'],'top5')
+        self.assertEqual(normalize({'rank':'consecutive5'})['rank'],'consecutive5')
+        self.assertEqual(normalize({'start_mode':'staggered','target':'laps',
+                                    'lap_finish_mode':'current_lap'})['lap_finish_mode'],'all_laps')
         self.assertEqual(normalize({'random_delay_max':3})['random_go'],True)
         self.assertEqual(normalize({'preset_id':'p-1'})['preset_id'],'p-1')
         self.assertIsNone(normalize({})['preset_id'])
-        for data in ({'value':0},{'value':1.5},{'cd':4},{'cd':16},{'lap_finish_mode':'nope'},{'stagger_gap_ms':100}):
+        for data in ({'value':0},{'value':1.5},{'cd':4},{'cd':16},{'lap_finish_mode':'nope'},
+                     {'stagger_gap_ms':100},{'rank':'nope'}):
             with self.assertRaises(ValueError):normalize(data)
 
     def test_v11_database_migrates_to_random_go_and_current_lap(self):

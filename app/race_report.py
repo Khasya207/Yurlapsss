@@ -97,13 +97,18 @@ def render_pdf(race):
     def legend():
         return Paragraph(' &nbsp; | &nbsp; '.join('<font color="'+PALETTE[i%len(PALETTE)]+'">'+escape(d.get('nick') or d['name'])+'</font>' for i,d in enumerate(drivers)),styles['Normal'])
     heading('RESULTS')
-    data=[['POS','CHG','DRIVER','GAP SUM','GAP DELTA','LAPS','TOTAL','BEST LAP','TOP3 AVG','TOP3 CONSEC','P80 AVG','CONSISTENCY','KM/H']]
+    data=[['POS','CHG','DRIVER','GAP SUM','GAP DELTA','LAPS','TOTAL','BEST LAP','TOP3 AVG','TOP5 AVG','TOP3 CONSEC','TOP5 CONSEC','P80 AVG','CONSISTENCY','KM/H']]
     for d in drivers:
-        driver = (d.get('nick') or d['name']) + (' '+d['result_status'] if d.get('result_status') in ('DNS','DNF') else '')
+        tags = []
+        if d.get('classification') == 'NC':
+            tags.append('NC')
+        if d.get('result_status') in ('DNS', 'DNF'):
+            tags.append(d['result_status'])
+        driver = (d.get('nick') or d['name']) + ((' ' + ' '.join(tags)) if tags else '')
         identity = f"#{d.get('no', d['pos'])} · TP {d.get('transponder', '-')}"
         driver_cell = Paragraph(escape(driver) + '<br/><font size="6" color="#65758a">' + escape(identity) + '</font>', styles['Normal'])
-        data.append([d['pos'],f"{d.get('change',0):+d}",driver_cell,gap(d.get('gap_leader')),gap(d.get('gap_previous')),len(d['laps']),duration(d.get('total_ms')),duration(d.get('best_ms')),duration(d.get('top3_ms')),duration(d.get('consecutive_ms')),duration(d.get('p80_ms')),f"{d['consistency']:.1f}%" if d.get('consistency') is not None else '-',f"{d['top_speed_kmh']:.2f}" if d.get('top_speed_kmh') is not None else '-'])
-    weights = [25,28,110,50,50,30,60,55,55,76,60,75,55]
+        data.append([d['pos'],f"{d.get('change',0):+d}",driver_cell,gap(d.get('gap_leader')),gap(d.get('gap_previous')),len(d['laps']),duration(d.get('total_ms')),duration(d.get('best_ms')),duration(d.get('top3_ms')),duration(d.get('top5_ms')),duration(d.get('consecutive_ms')),duration(d.get('consecutive5_ms')),duration(d.get('p80_ms')),f"{d['consistency']:.1f}%" if d.get('consistency') is not None else '-',f"{d['top_speed_kmh']:.2f}" if d.get('top_speed_kmh') is not None else '-'])
+    weights = [25,28,110,50,50,30,60,55,55,55,76,76,60,75,55]
     story += [table(data,[usable*v/sum(weights) for v in weights],6.2),Spacer(1,12)]
     heading('LAP TIMES')
     for start in range(0,len(drivers),9):

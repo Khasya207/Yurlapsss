@@ -827,6 +827,39 @@ def make_handler(ctx: AppContext):
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": snap})
 
+            if path == "/api/race/lap":
+                try:
+                    action = str(data.get("action") or "")
+                    uid = str(data.get("uid") or "")
+                    if not uid:
+                        raise ValueError("Pilih driver terlebih dahulu")
+                    if action == "plus":
+                        snap = ctx.race.koreksi_tambah(uid, data.get("index"), data.get("lap_id"))
+                    elif action == "minus":
+                        snap = ctx.race.koreksi_kurang(uid, data.get("index"), data.get("lap_id"))
+                    elif action == "reset":
+                        snap = ctx.race.reset_start(uid)
+                    elif action == "undo":
+                        snap = ctx.race.undo_koreksi()
+                    elif action == "review":
+                        snap = ctx.race.tinjau_lap(uid, data.get("lap_id"))
+                    else:
+                        raise ValueError("Aksi koreksi tidak dikenal")
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                return self._json({"ok": True, "race": snap})
+
+            if path == "/api/race/lock":
+                try:
+                    action = str(data.get("action") or "set")
+                    if action == "release":
+                        snap = ctx.race.lepas_driver()
+                    else:
+                        snap = ctx.race.kunci_driver(str(data.get("uid") or ""))
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                return self._json({"ok": True, "race": snap})
+
             if path == "/api/race/reset":
                 try:
                     snap = ctx.race.reset()

@@ -98,17 +98,38 @@ test('race controls enforce finish then explicit reset and lock paused settings'
  p.sesi={status:'done',can_reset:false};p.renderTombol();assert.equal($('btnReset').style.display,'none');assert.equal($('btnReview').style.display,'');
  p.sesi={status:'done',can_reset:true,saved_id:'saved'};p.renderTombol();assert.equal($('btnReset').style.display,'');assert.equal($('btnStart').style.display,'none');
 });
-function appHarness(){
+function appHarness(overrides={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
  const nodes=new Map(ids.map(id=>[id,{...element(),options:[],setAttribute(){},focus(){},getBoundingClientRect:()=>({top:0}),querySelector:()=>null}]));
- const intervals=[],calls=[],failures=[];let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
+ const intervals=[],calls=[],failures=[],lapBodies=[],lockBodies=[];
+ let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
+ Object.assign(now,JSON.parse(JSON.stringify(overrides)));
  const practice={active:true,idle_seconds:120,session:{track_name:'Real track'},active_sessions:[{id:'s',track_name:'Real track',started_at:100,drivers:[{driver_id:'owner',transponder:12,name:'Irul original',nickname:'Irul',laps_ms:[10000,11000,9000],passings:[{seq:1,lap_ms:10000,rssi:-26,hit_count:5,pass_duration_us:90000,speed_kmh:12}]}]}]};
  const clone=x=>JSON.parse(JSON.stringify(x));
- const fetch=async(url,opts={})=>{const route=url.split('?')[0];calls.push(route);let data={ok:true};if(route==='/api/club/bootstrap')Object.assign(data,{club:{name:'Club'},tracks:[now.track],members:[],presets:[{id:'p',name:'Final'}],race:clone(now)});else if(route==='/api/race/state')data.race=clone(now);else if(route==='/api/practice/state')data.practice=clone(practice);else if(route==='/api/practice/history')data.sessions=[];else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};else if(route==='/api/races')data.races=[];else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[]};else if(route==='/api/race/finish'){now.status='done';data.race=clone(now);}else if(route==='/api/race/discard'){now.discarded=true;now.can_reset=true;data.race=clone(now);}else if(route==='/api/race/save'){now.saved_id='saved';now.can_reset=true;data.tersimpan={nama:'Final'};}else if(route==='/api/race/reset'){now.status='idle';now.can_reset=false;data.race=clone(now);}else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}return {ok:true,status:200,json:async()=>data};};
+ const fetch=async(url,opts={})=>{const route=url.split('?')[0];calls.push(route);let data={ok:true};
+  const body=opts.body?JSON.parse(opts.body):{};
+  if(route==='/api/club/bootstrap')Object.assign(data,{club:{name:'Club'},tracks:[now.track],members:[],presets:[{id:'p',name:'Final'}],race:clone(now)});
+  else if(route==='/api/race/state')data.race=clone(now);
+  else if(route==='/api/practice/state')data.practice=clone(practice);
+  else if(route==='/api/practice/history')data.sessions=[];
+  else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};
+  else if(route==='/api/races')data.races=[];
+  else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[]};
+  else if(route==='/api/race/finish'){now.status='done';data.race=clone(now);}
+  else if(route==='/api/race/lap'){lapBodies.push(body);
+   if(body.action==='review')now.warnings=(now.warnings||[]).map(w=>String(w.lap_id)===String(body.lap_id)?{...w,reviewed:true}:w);
+   else now.corrections=[...(now.corrections||[]),{action:body.action,uid:body.uid}];
+   data.race=clone(now);}
+  else if(route==='/api/race/lock'){lockBodies.push(body);now.active_uid=body.action==='release'?null:body.uid;data.race=clone(now);}
+  else if(route==='/api/race/discard'){now.discarded=true;now.can_reset=true;data.race=clone(now);}
+  else if(route==='/api/race/save'){now.saved_id='saved';now.can_reset=true;data.tersimpan={nama:'Final'};}
+  else if(route==='/api/race/reset'){now.status='idle';now.can_reset=false;data.race=clone(now);}
+  else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}
+  return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true})};vm.createContext(context);vm.runInContext(quick,context);
- return {nodes,calls,failures,intervals,getRace:()=>now};
+ return {nodes,calls,failures,intervals,lapBodies,lockBodies,getRace:()=>now};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -119,4 +140,88 @@ test('production UI boots from actual session payload, finish cancel stays live,
  await h.nodes.get('saveOk').onclick();assert.equal(h.getRace().status,'done');assert.equal(h.nodes.get('btnReset').style.display,'');assert.ok(!h.calls.includes('/api/race/reset'));
  await h.nodes.get('btnClearLog').onclick();assert.ok(h.calls.includes('/api/race/log/clear'));assert.match(h.nodes.get('pLog').innerHTML,/Belum ada passing/);
  await h.nodes.get('btnReset').onclick();assert.equal(h.getRace().status,'idle');assert.ok(h.calls.includes('/api/race/reset'));
+});
+const lapRow=(extra={})=>({uid:'u1',no:1,name:'One',nick:'One',transponder:11,pos:1,change:0,
+ n_lap:5,real_laps:4,synthetic_laps:1,classification:'FIN',result_status:'FIN',
+ laps:[10000,10000,10000,10000,20000],
+ lap_meta:[{id:1,source:'decoder'},{id:2,source:'decoder'},{id:3,source:'decoder'},
+  {id:4,source:'estimated'},{id:5,source:'decoder'}],
+ best_ms:10000,top3_ms:10000,top5_ms:10000,consecutive_ms:10000,consecutive5_ms:null,
+ total_ms:60000,gap_leader:null,gap_previous:null,consistency:100,top_speed_kmh:20,
+ ...extra});
+test('compact leaderboard uses the active rank and tags NC plus estimated laps',async()=>{
+ const row=lapRow({classification:'NC',result_status:'DNF',synthetic_laps:1});
+ const h=appHarness({status:'done',cfg:{name:'Final',nama:'Final',target:'laps',value:5,
+  start_mode:'grid',rank:'top5',cd:5},klasemen:[row]});
+ for(let i=0;i<12;i++)await settle();
+ assert.deepEqual(h.failures,[]);
+ assert.match(h.nodes.get('boardHead').innerHTML,/Top5 avg/);
+ assert.match(h.nodes.get('boardBody').innerHTML,/NC/);
+ assert.match(h.nodes.get('boardBody').innerHTML,/DNF/);
+ assert.match(h.nodes.get('boardBody').innerHTML,/\+1 est/);
+ assert.match(h.nodes.get('dStatus').textContent,/NC · DNF/);
+});
+test('warning strip persists until the reviewed snapshot and opens the correction modal',async()=>{
+ const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
+  lap_ms:30000,median_ms:10000,reviewed:false};
+ const h=appHarness({status:'live',can_correct:true,warnings:[warning],klasemen:[lapRow()]});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('warnStrip').hidden,false);
+ assert.match(h.nodes.get('warnText').textContent,/1 lap perlu diperiksa/);
+ h.nodes.get('warnOpen').onclick();
+ assert.equal(h.nodes.get('modalLap').hidden,false);
+ assert.match(h.nodes.get('lapRows').innerHTML,/data-lap-plus="3"/);
+ assert.match(h.nodes.get('lapRows').innerHTML,/Lap benar/);
+ h.getRace().warnings[0].reviewed=true;
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll,'race poll interval');
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('warnStrip').hidden,true);
+});
+test('correction modal sends plus/minus/review and lock controls send pull/release',async()=>{
+ const row=lapRow();
+ const h=appHarness({status:'live',can_correct:true,can_lock:true,active_uid:'u1',
+  cfg:{name:'Final',nama:'Final',target:'laps',value:5,start_mode:'staggered',
+   stagger_mode:'manual',rank:'best',cd:5},
+  klasemen:[row,{...lapRow(),uid:'u2',no:2,name:'Two',nick:'Two',transponder:22,pos:2}]});
+ for(let i=0;i<12;i++)await settle();
+ const plus={dataset:{lapPlus:'3'}},minus={dataset:{lapMinus:'1'}},review={dataset:{lapReview:'7'}};
+ h.nodes.get('lapRows').querySelectorAll=sel=>sel.includes('plus')?[plus]:
+  sel.includes('minus')?[minus]:[review];
+ h.nodes.get('dCorrect').onclick();
+ plus.onclick();await settle();
+ assert.deepEqual(h.lapBodies[0],{action:'plus',uid:'u1',index:3});
+ minus.onclick();await settle();
+ assert.deepEqual(h.lapBodies[1],{action:'minus',uid:'u1',index:1});
+ review.onclick();await settle();
+ assert.deepEqual(h.lapBodies[2],{action:'review',uid:'u1',lap_id:'7'});
+ h.nodes.get('lockDriver').value='u2';
+ await h.nodes.get('lockPull').onclick();await settle();
+ assert.deepEqual(h.lockBodies[0],{action:'set',uid:'u2'});
+ assert.equal(h.getRace().active_uid,'u2');
+ await h.nodes.get('lockRelease').onclick();await settle();
+ assert.deepEqual(h.lockBodies[1],{action:'release'});
+ assert.equal(h.getRace().active_uid,null);
+});
+test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
+ const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
+  lap_ms:30000,median_ms:10000,reviewed:false};
+ const h=appHarness({status:'live',can_correct:true,warnings:[warning],klasemen:[lapRow()]});
+ for(let i=0;i<12;i++)await settle();
+ h.nodes.get('modalSave').hidden=true;
+ h.nodes.get('btnFinish').onclick();
+ await h.nodes.get('finishSave').onclick();await settle();
+ assert.equal(h.getRace().status,'done');
+ assert.equal(h.nodes.get('modalSave').hidden,true);
+ assert.equal(h.nodes.get('warnStrip').hidden,false);
+});
+test('preset form exposes six ranks and forces all laps for staggered lap races',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const rank of ['result','best','top3','top5','consecutive','consecutive5'])
+  assert.match(html,new RegExp(`value="${rank}"`));
+ const p=pure(['presetConfig'],{RANK_META:{result:{},best:{},top3:{},top5:{},
+  consecutive:{},consecutive5:{}}});
+ const cfg=p.presetConfig({target:'laps',start_mode:'staggered',
+  lap_finish_mode:'current_lap',rank:'top5'});
+ assert.equal(cfg.lap_finish_mode,'all_laps');
+ assert.equal(cfg.rank,'top5');
 });

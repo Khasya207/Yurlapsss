@@ -1,8 +1,10 @@
 """Quick Race state machine; lap durations use decoder timestamps only."""
 from __future__ import annotations
 
+import copy
 import math
 import random
+import statistics
 import threading
 import time
 import uuid
@@ -10,9 +12,13 @@ from typing import Optional
 
 from .club import ClubStore
 from .race_config import normalize
+from .race_results import SYNTHETIC_SOURCES
 
 COUNTDOWN_STEP_S = 1.5  # fixed so the spoken number finishes before the next one
 TIME_REMAINING_THRESHOLDS = (300000, 60000, 30000, 10000)
+SUSPICIOUS_LONG_RATIO = 1.35
+SUSPICIOUS_SHORT_RATIO = 0.65
+SUSPICIOUS_MIN_LAPS = 3
 
 
 def kmh(loop_width_m, passing_us):
@@ -24,7 +30,9 @@ def kmh(loop_width_m, passing_us):
 
 URUTAN = {"position": "Posisi lintasan", "result": "Jumlah lap + total waktu",
           "lapsTime": "Jumlah lap + total waktu", "best": "Best lap",
-          "top3": "Rata-rata 3 lap tercepat", "consecutive": "3 lap berurutan tercepat"}
+          "top3": "Rata-rata 3 lap tercepat", "top5": "Rata-rata 5 lap tercepat",
+          "consecutive": "3 lap berurutan tercepat",
+          "consecutive5": "5 lap berurutan tercepat"}
 
 
 class RaceEngine:
@@ -54,7 +62,7 @@ class RaceEngine:
         self._clear_session()
 
     def _clear_driver(self, p):
-        p.update(laps=[], passings=[], dur_us=None, terakhir_mono=0.0,
+        p.update(laps=[], lap_meta=[], passings=[], dur_us=None, terakhir_mono=0.0,
                  first_decoder_ts=None, last_decoder_ts=None, finish_decoder_ts=None,
                  finish_order=None, finish_at_lap=None, crossing_seq=None, last_crossing_seq=None,
                  last_race_crossing_ts=None, time_due=False, needs_baseline=False)
@@ -82,6 +90,10 @@ class RaceEngine:
         self._lap_triggered = False
         self._grid_time_up = False
         self._remaining_sent = {}
+        self._lap_id = 0
+        self.active_uid = None
+        self._lap_reviews = {}
+        self._corrections = []
         self.log = []
         self.events = []
         for p in self.peserta:
@@ -297,8 +309,16 @@ class RaceEngine:
             self.mulai_mono = time.monotonic()
             self.mulai_wall = time.time()
             # Staggered starts have no shared horn; each driver starts on the
-            # trigger/first passing instead.
+            # trigger/first passing instead. Manual staggered is a
+            # one-at-a-time run, so the first driver is locked automatically.
             self._event("go", horn=self.cfg["start_mode"] == "grid")
+            if self.cfg["start_mode"] == "staggered" and self.cfg["stagger_mode"] == "manual":
+                participants = [p for p in self.peserta if p["transponder"] is not None]
+                if participants:
+                    self.active_uid = participants[0]["uid"]
+                    self._event("driver_lock", uid=self.active_uid,
+                                transponder=participants[0]["transponder"],
+                                tts_name=participants[0]["tts_name"])
             self._stagger_calls()
             return self.snapshot()
 
@@ -344,22 +364,18 @@ class RaceEngine:
     def _trigger_current_lap_finish(self, timestamp):
         if self._lap_triggered:
             return
+        # Current-lap finish is grid-only. Normalization forces staggered lap
+        # races to all_laps, where each driver completes every target lap.
+        if self.cfg["start_mode"] == "staggered":
+            return
         self._lap_triggered = True
-        staggered = self.cfg["start_mode"] == "staggered"
         for p in self.peserta:
             if p["transponder"] is None or p["finish_decoder_ts"] is not None:
                 continue
             if p["first_decoder_ts"] is None:
-                if staggered:
-                    # Staggered drivers not called yet still get their own
-                    # start; "current lap" is their first lap from that start.
-                    # Marking them DNS here would end the race before the
-                    # remaining drivers are even released.
-                    p["finish_at_lap"] = 1
-                else:
-                    # Grid: everyone shared the global clock, so a driver who
-                    # never started has no current lap left to finish.
-                    self._finish_driver(p, timestamp, dns=True)
+                # Grid: everyone shared the global clock, so a driver who
+                # never started has no current lap left to finish.
+                self._finish_driver(p, timestamp, dns=True)
             else:
                 p["finish_at_lap"] = len(p["laps"]) + 1
 
@@ -373,6 +389,11 @@ class RaceEngine:
             if not self._grid_time_up:
                 self._grid_time_up = True
                 self._event("time_up", remaining_ms=0)
+            # A race where nobody crossed the line is never closed
+            # automatically: the operator stops it and everyone becomes DNS.
+            if not any(p["transponder"] is not None and p["first_decoder_ts"] is not None
+                       for p in self.peserta):
+                return
             for p in self.peserta:
                 if p["transponder"] is None or p["finish_decoder_ts"] is not None:
                     continue
@@ -457,6 +478,10 @@ class RaceEngine:
                 return reject("Peserta sudah finish", "finished")
             if self.status != "live":
                 return reject("Timing dijeda" if self.status == "paused" else "Sesi tidak berjalan")
+            if (self.cfg["start_mode"] == "staggered"
+                    and self.cfg["stagger_mode"] == "manual"
+                    and self.active_uid and p["uid"] != self.active_uid):
+                return reject("Bukan driver aktif", "ignored")
             # A race may be started before the decoder has emitted its first
             # clock packet. Anchor the shared race clock to the first valid
             # passing instead of comparing an integer with None.
@@ -466,6 +491,12 @@ class RaceEngine:
                 return reject("Lintasan sebelum GO")
             self._apply_time_deadlines(decoder_ts)
             if p.get("finish_decoder_ts") is not None:
+                return reject("Waktu habis sebelum driver mulai", "finished")
+            if (self.cfg["target"] == "time" and p["first_decoder_ts"] is None
+                    and self._deadline(p) is not None and decoder_ts >= self._deadline(p)):
+                # Nobody started before time-up. Keep the race open for the
+                # operator instead of closing as all-DNS, but a late first
+                # crossing cannot start a new driver.
                 return reject("Waktu habis sebelum driver mulai", "finished")
             previous = p["last_decoder_ts"]
             if previous is not None and decoder_ts <= previous:
@@ -482,6 +513,9 @@ class RaceEngine:
             p["dur_us"] = dur_us
             if not origin:
                 p["laps"].append(lap_ms)
+                self._lap_id += 1
+                p["lap_meta"].append({"id": self._lap_id, "source": "decoder",
+                                      "decoder_timecode": decoder_ts})
                 self._global_laps += 1
             self._crossing_seq += 1
             p["crossing_seq"] = self._crossing_seq
@@ -553,7 +587,13 @@ class RaceEngine:
 
     def _check_finished(self):
         active = [p for p in self.peserta if p["transponder"] is not None]
-        if self.status == "live" and active and all(p["finish_decoder_ts"] is not None for p in active):
+        # At least one driver must have actually completed the race. A race
+        # where nobody started waits for the operator instead of closing as
+        # an all-DNS result.
+        started_finisher = any(p["first_decoder_ts"] is not None
+                               and p["finish_decoder_ts"] is not None for p in active)
+        if (self.status == "live" and active and started_finisher
+                and all(p["finish_decoder_ts"] is not None for p in active)):
             reason = "Waktu habis" if self.cfg["target"] == "time" else "Semua driver menyelesaikan target"
             self._selesai(reason)
             return True
@@ -579,6 +619,7 @@ class RaceEngine:
         self.status = "done"
         self.akhir_wall = time.time()
         self.alasan_selesai = reason
+        self.active_uid = None
         final_rows = self.klasemen()
         self._event("finish", message=reason,
                     results=[{"uid": row.get("uid"), "position": row.get("pos"),
@@ -592,12 +633,316 @@ class RaceEngine:
             self._selesai(alasan)
             return self.snapshot()
 
+    # -- manual corrections and the staggered driver lock -----------------
+    def _correction_open(self):
+        if self.status not in ("live", "paused", "done"):
+            raise ValueError("Koreksi lap hanya tersedia saat race berjalan atau selesai")
+        if self.saved_id or self.discarded:
+            raise ValueError("Hasil sudah disimpan atau dibuang; koreksi tidak dapat diubah")
+
+    def _driver_for(self, uid):
+        p = next((p for p in self.peserta if p.get("uid") == uid), None)
+        if not p:
+            raise ValueError("Driver tidak ditemukan")
+        return p
+
+    def _ensure_lap_meta(self, p):
+        laps = p.get("laps") or []
+        meta = p.get("lap_meta")
+        if not isinstance(meta, list) or len(meta) != len(laps):
+            existing = meta if isinstance(meta, list) else []
+            meta = []
+            for i in range(len(laps)):
+                item = dict(existing[i]) if i < len(existing) and isinstance(existing[i], dict) else {}
+                if item.get("id") is None:
+                    self._lap_id += 1
+                    item["id"] = self._lap_id
+                item["source"] = str(item.get("source") or "decoder")
+                if item["source"] in SYNTHETIC_SOURCES:
+                    item["source"] = "estimated"
+                meta.append(item)
+            p["lap_meta"] = meta
+        for item in meta:
+            if item.get("id") is None:
+                self._lap_id += 1
+                item["id"] = self._lap_id
+            item["source"] = str(item.get("source") or "decoder")
+            if item["source"] in SYNTHETIC_SOURCES:
+                item["source"] = "estimated"
+        return meta
+
+    def _lap_index(self, p, index=None, lap_id=None):
+        meta = self._ensure_lap_meta(p)
+        if lap_id not in (None, ""):
+            for i, item in enumerate(meta):
+                if str(item.get("id")) == str(lap_id):
+                    return i
+            raise ValueError("Lap yang dipilih sudah berubah; muat ulang detail driver")
+        try:
+            i = int(index)
+        except (TypeError, ValueError):
+            raise ValueError("Pilih lap yang akan dikoreksi")
+        if not 0 <= i < len(p["laps"]):
+            raise ValueError("Lap yang dipilih tidak ditemukan")
+        return i
+
+    def _snapshot_driver(self, p):
+        fields = ("laps", "lap_meta", "passings", "first_decoder_ts", "last_decoder_ts",
+                  "finish_decoder_ts", "finish_order", "finish_at_lap", "crossing_seq",
+                  "last_crossing_seq", "last_race_crossing_ts", "time_due", "needs_baseline")
+        return {key: copy.deepcopy(p.get(key)) for key in fields}
+
+    def _record_correction(self, action, uid, detail, before):
+        self._corrections.append({"action": action, "uid": uid, "detail": detail,
+                                  "at": time.time(), "before": before})
+        self._corrections = self._corrections[-20:]
+
+    def _sync_last_crossing(self, p):
+        """Point the effective last crossing at the remaining final lap.
+
+        Raw decoder passings stay untouched for audit, but result time must
+        not keep the timestamp of a lap the operator just removed.
+        """
+        meta = self._ensure_lap_meta(p)
+        times = [item.get("decoder_timecode") for item in meta
+                 if item.get("source") not in SYNTHETIC_SOURCES
+                 and item.get("decoder_timecode") is not None]
+        if times:
+            crossing = max(times)
+        else:
+            crossing = p.get("first_decoder_ts")
+        p["last_decoder_ts"] = crossing
+        p["last_race_crossing_ts"] = crossing
+
+    def _recompute_global_stats(self):
+        self._global_laps = sum(len(p["laps"]) for p in self.peserta)
+        best = None
+        running = 0
+        for p in self.peserta:
+            meta = self._ensure_lap_meta(p)
+            for i, lap_ms in enumerate(p["laps"]):
+                running += 1
+                if meta[i]["source"] in SYNTHETIC_SOURCES:
+                    continue
+                if best is None or lap_ms < best[0]:
+                    best = (lap_ms, p, i, running)
+        self._last_positions = {}
+        if best:
+            lap_ms, p, _, global_lap = best
+            self._best_lap_ms = lap_ms
+            self._global_best = {"uid": p["uid"], "tts_name": p["tts_name"],
+                                 "lap_ms": lap_ms, "global_lap": global_lap}
+        else:
+            self._best_lap_ms = None
+            self._global_best = None
+
+    def _recompute_finishes(self):
+        if self.status not in ("live", "paused"):
+            return
+        for p in self.peserta:
+            if p["transponder"] is None or p["first_decoder_ts"] is None:
+                continue
+            if self.cfg["target"] == "laps":
+                target = p.get("finish_at_lap") if self._lap_triggered else self.cfg["value"]
+                reached = target is not None and len(p["laps"]) >= target
+                if reached and p["finish_decoder_ts"] is None:
+                    timestamp = p.get("last_race_crossing_ts") or p.get("last_decoder_ts")
+                    if timestamp is not None:
+                        self._finish_driver(p, timestamp)
+                        self._emit_driver_finish(p)
+                elif not reached and p["finish_decoder_ts"] is not None:
+                    p["finish_decoder_ts"] = None
+                    p["finish_order"] = None
+
+    def _after_correction(self):
+        self._recompute_global_stats()
+        self._recompute_finishes()
+        if self.status == "live":
+            self._check_finished()
+
+    def koreksi_tambah(self, uid, index=None, lap_id=None):
+        """Split one long lap into an estimated missing lap plus its remainder."""
+        with self.lock:
+            self._correction_open()
+            p = self._driver_for(uid)
+            if not p["laps"]:
+                raise ValueError("Belum ada lap untuk dibagi")
+            i = self._lap_index(p, index, lap_id)
+            meta = self._ensure_lap_meta(p)
+            lap_ms = int(p["laps"][i])
+            if lap_ms < 2:
+                raise ValueError("Lap terlalu pendek untuk dibagi")
+            others = [ms for j, ms in enumerate(p["laps"])
+                      if j != i and meta[j]["source"] not in SYNTHETIC_SOURCES]
+            base = statistics.median(others) if others else lap_ms / 2
+            estimate = int(round(base))
+            estimate = max(1, min(lap_ms - 1, estimate))
+            remainder = lap_ms - estimate
+            before = self._snapshot_driver(p)
+            old = dict(meta[i])
+            self._lap_id += 1
+            estimated = dict(old, id=self._lap_id, source="estimated",
+                             split_of=old.get("id"), estimated_ms=estimate)
+            # Give both halves fresh ids. Keeping the old id on the real
+            # remainder would carry over a previously reviewed warning and
+            # could hide a still-suspicious remaining lap after the split.
+            self._lap_id += 1
+            remainder_meta = dict(old, id=self._lap_id, split_of=old.get("id"))
+            p["laps"][i:i+1] = [estimate, remainder]
+            meta[i:i+1] = [estimated, remainder_meta]
+            self._record_correction("plus", uid,
+                                    {"index": i, "lap_ms": lap_ms, "estimated_ms": estimate},
+                                    before)
+            self._after_correction()
+            return self.snapshot()
+
+    def koreksi_kurang(self, uid, index=None, lap_id=None):
+        """Remove an accidental crossing and merge its time into the next lap."""
+        with self.lock:
+            self._correction_open()
+            p = self._driver_for(uid)
+            if not p["laps"]:
+                raise ValueError("Belum ada lap untuk dihapus")
+            i = self._lap_index(p, index, lap_id)
+            meta = self._ensure_lap_meta(p)
+            before = self._snapshot_driver(p)
+            removed = int(p["laps"][i])
+            removed_meta = dict(meta[i])
+            removed_last = i == len(p["laps"]) - 1
+            if not removed_last:
+                p["laps"][i+1] += removed
+                merged_estimated = (removed_meta["source"] in SYNTHETIC_SOURCES
+                                    and meta[i+1]["source"] in SYNTHETIC_SOURCES)
+                meta[i+1]["source"] = "estimated" if merged_estimated else "decoder"
+                meta[i+1]["merged_from"] = removed_meta.get("id")
+                merged_into = meta[i+1].get("id")
+            else:
+                merged_into = None
+            del p["laps"][i]
+            del meta[i]
+            if removed_last:
+                # The removed crossing was the finish origin. Keep a lap-target
+                # finish only when the driver still has enough real laps, and
+                # re-anchor it to the new final crossing; otherwise clear it.
+                had_finish = p.get("finish_decoder_ts") is not None
+                target = (p.get("finish_at_lap") if self._lap_triggered
+                          else self.cfg["value"])
+                still_reached = (self.cfg["target"] == "laps" and target is not None
+                                 and len(p["laps"]) >= target)
+                self._sync_last_crossing(p)
+                if had_finish and still_reached:
+                    p["finish_decoder_ts"] = p.get("last_race_crossing_ts")
+                    p["finish_order"] = p.get("last_race_crossing_ts")
+                elif had_finish:
+                    p["finish_decoder_ts"] = None
+                    p["finish_order"] = None
+            self._record_correction("minus", uid,
+                                    {"index": i, "lap_ms": removed,
+                                     "merged_into": merged_into, "removed_id": removed_meta.get("id")},
+                                    before)
+            self._after_correction()
+            return self.snapshot()
+
+    def reset_start(self, uid):
+        """Clear one driver's race data so they finish as DNS unless restarted."""
+        with self.lock:
+            self._correction_open()
+            p = self._driver_for(uid)
+            before = self._snapshot_driver(p)
+            self._clear_driver(p)
+            self._lap_reviews.pop(uid, None)
+            if self.active_uid == uid:
+                self.active_uid = None
+            self._record_correction("reset", uid, {}, before)
+            self._after_correction()
+            return self.snapshot()
+
+    def undo_koreksi(self):
+        with self.lock:
+            self._correction_open()
+            if not self._corrections:
+                raise ValueError("Belum ada koreksi untuk dibatalkan")
+            item = self._corrections.pop()
+            p = self._driver_for(item["uid"])
+            for key, value in item["before"].items():
+                p[key] = copy.deepcopy(value)
+            if p.get("lap_meta") is None:
+                p["lap_meta"] = []
+            self._after_correction()
+            return self.snapshot()
+
+    def tinjau_lap(self, uid, lap_id):
+        """Mark a suspicious-lap warning as reviewed so it stays dismissed."""
+        with self.lock:
+            self._correction_open()
+            p = self._driver_for(uid)
+            meta = self._ensure_lap_meta(p)
+            if not any(str(item.get("id")) == str(lap_id) for item in meta):
+                raise ValueError("Lap yang ditinjau sudah berubah")
+            self._lap_reviews.setdefault(uid, set()).add(str(lap_id))
+            return self.snapshot()
+
+    def kunci_driver(self, uid):
+        with self.lock:
+            if self.status not in ("live", "paused"):
+                raise ValueError("Tarik driver hanya tersedia saat race berjalan")
+            if self.cfg["start_mode"] != "staggered" or self.cfg["stagger_mode"] != "manual":
+                raise ValueError("Kunci driver hanya dipakai pada staggered manual")
+            p = self._driver_for(uid)
+            if p["transponder"] is None:
+                raise ValueError("Driver belum memiliki transponder")
+            if p["finish_decoder_ts"] is not None:
+                raise ValueError("Driver sudah finish")
+            self.active_uid = uid
+            self._event("driver_lock", uid=uid, transponder=p["transponder"],
+                        tts_name=p["tts_name"])
+            return self.snapshot()
+
+    def lepas_driver(self):
+        with self.lock:
+            if self.status not in ("live", "paused"):
+                raise ValueError("Lepas driver hanya tersedia saat race berjalan")
+            self.active_uid = None
+            self._event("driver_unlock")
+            return self.snapshot()
+
+    def _real_lap_entries(self, p):
+        meta = self._ensure_lap_meta(p)
+        return [(i, int(ms), item.get("id")) for i, (ms, item) in enumerate(zip(p["laps"], meta))
+                if item["source"] not in SYNTHETIC_SOURCES]
+
+    def _warnings(self):
+        warnings = []
+        for p in self.peserta:
+            real = self._real_lap_entries(p)
+            if len(real) < SUSPICIOUS_MIN_LAPS:
+                continue
+            median = statistics.median([ms for _, ms, _ in real])
+            if median <= 0:
+                continue
+            reviewed = self._lap_reviews.get(p["uid"], set())
+            for i, ms, lap_id in real:
+                kind = None
+                if ms > median * SUSPICIOUS_LONG_RATIO:
+                    kind = "long"
+                elif ms < median * SUSPICIOUS_SHORT_RATIO:
+                    kind = "short"
+                if not kind:
+                    continue
+                warnings.append({"uid": p["uid"], "name": p["nick"] or p["name"],
+                                 "no": p["no"], "index": i, "lap": i + 1,
+                                 "lap_id": str(lap_id), "lap_ms": ms,
+                                 "median_ms": int(round(median)), "kind": kind,
+                                 "reviewed": str(lap_id) in reviewed})
+        return warnings
+
     def klasemen(self):
         from .race_results import result_rows
         with self.lock:
             drivers = []
             for p in self.peserta:
-                d = dict(p, laps=list(p["laps"]), passings=list(p["passings"]))
+                d = dict(p, laps=list(p["laps"]), lap_meta=copy.deepcopy(p.get("lap_meta") or []),
+                         passings=list(p["passings"]))
                 d["result_origin_ts"] = (self.start_decoder_ts
                                          if self.cfg["start_mode"] == "grid"
                                          else p["first_decoder_ts"])
@@ -613,10 +958,17 @@ class RaceEngine:
                 if self.status == "done":
                     # Show the same labels the archive will store: an unstarted
                     # driver is DNS, a started driver without a finish crossing
-                    # (manual Stop) is DNF.
+                    # (manual Stop) is DNF. NC is a classification, not a
+                    # replacement for the participation label.
                     row["result_status"] = ("DNS" if row.get("first_decoder_ts") is None
                                             else "FIN" if row.get("finish_decoder_ts") is not None
                                             else "DNF")
+                    from .race_config import RANK_MIN_LAPS
+                    needed = RANK_MIN_LAPS.get(row.get("rank_mode"), 1)
+                    row["classified"] = (row["result_status"] != "DNS"
+                                         and row.get("real_laps", 0) >= needed)
+                    row["classification"] = ("NC" if not row["classified"]
+                                             else row["result_status"])
             return rows
 
     def simpan(self, nama: Optional[str] = None):
@@ -639,7 +991,11 @@ class RaceEngine:
                         ended_at=self.akhir_wall, status="saved", sync="belum", start_decoder_ts=self.start_decoder_ts,
                         end_decoder_ts=self.end_decoder_ts, loop_width_m=track.get("loop_width_m"),
                         finish_reason=self.alasan_selesai, timing_interrupted=self.timing_interrupted,
-                        drivers=rows, log=list(self.log))
+                        drivers=rows, log=list(self.log),
+                        corrections=[{k: v for k, v in item.items() if k != "before"}
+                                     for item in self._corrections],
+                        lap_reviews={uid: sorted(values)
+                                     for uid, values in self._lap_reviews.items() if values})
             self.store.simpan_race(race)
             winner = min((d for d in rows if d["best_ms"] is not None), key=lambda d:d["best_ms"], default=None)
             if winner and not self.timing_interrupted:
@@ -667,8 +1023,11 @@ class RaceEngine:
     def snapshot(self):
         with self.lock:
             countdown = self.status == "countdown"
+            can_correct = (self.status in ("live", "paused", "done")
+                           and not self.saved_id and not self.discarded)
             return dict(status=self.status, session_id=self.session_id, cfg=dict(self.cfg), track_id=self.track_id, track=self._track(),
-                        peserta=[dict(p, laps=list(p["laps"]), passings=list(p["passings"])) for p in self.peserta],
+                        peserta=[dict(p, laps=list(p["laps"]), lap_meta=copy.deepcopy(p.get("lap_meta") or []),
+                                      passings=list(p["passings"])) for p in self.peserta],
                         klasemen=self.klasemen(), log=list(self.log[:60]), elapsed_ms=self.elapsed_ms(), sisa_ms=self.sisa_ms(),
                         pilihan=self.pilihan, alasan_selesai=self.alasan_selesai, start_decoder_ts=self.start_decoder_ts,
                         clock_stale=time.monotonic()-self.decoder_received_mono > 3,
@@ -678,4 +1037,12 @@ class RaceEngine:
                         countdown_value=self._last_countdown if countdown else None,
                         countdown_remaining_ms=max(0,int((self._go_due-time.monotonic())*1000)) if countdown else 0,
                         global_laps=self._global_laps, global_best=dict(self._global_best) if self._global_best else None,
+                        active_uid=self.active_uid,
+                        can_lock=(self.status in ("live", "paused")
+                                  and self.cfg["start_mode"] == "staggered"
+                                  and self.cfg["stagger_mode"] == "manual"),
+                        can_correct=can_correct,
+                        warnings=self._warnings(),
+                        corrections=[{k: v for k, v in item.items() if k != "before"}
+                                     for item in self._corrections],
                         events=list(self.events))

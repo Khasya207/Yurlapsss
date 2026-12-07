@@ -1,6 +1,12 @@
 """Validated preset configuration shared by storage and the race engine."""
 
-RANKS = {"result", "best", "top3", "consecutive"}
+RANKS = {"result", "best", "top3", "top5", "consecutive", "consecutive5"}
+
+# Minimum number of real (decoder or merged) laps before a pace ranking is
+# meaningful. Estimated laps never satisfy this requirement.
+RANK_MIN_LAPS = {"position": 1, "result": 1, "best": 1, "top3": 3, "top5": 5,
+                 "consecutive": 3, "consecutive5": 5}
+
 LAP_FINISH_MODES = ("current_lap", "all_laps")
 DEFAULTS = {"name": "Quick Race", "target": "time", "value": 180,
             "rank": "result", "start_mode": "grid", "cd": 5, "sound": 1,
@@ -85,6 +91,11 @@ def normalize(data, base=None):
             result["target_time_ms"] = result["value"] * 1000
         result["target_time_ms"] = _integer(result["target_time_ms"], "Target waktu (ms)", 1000, 86400000)
         result["value"] = (result["target_time_ms"] + 999) // 1000
+        result["lap_finish_mode"] = "current_lap"
     else:
         result["target_time_ms"] = None
+        # Staggered starts one driver at a time, so there is no shared first
+        # finisher to stop the field. Every driver must complete all laps.
+        if result["start_mode"] == "staggered":
+            result["lap_finish_mode"] = "all_laps"
     return result

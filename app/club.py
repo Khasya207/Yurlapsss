@@ -835,9 +835,16 @@ class ClubStore:
                     "transponder": row.get("transponder") if row.get("transponder") is not None else -i, "laps": laps,
                     "passings": row.get("passings") or [], "pos": row.get("position"),
                     "best_ms": row.get("best_ms"), "top3_ms": row.get("top3_ms"),
-                    "consecutive_ms": row.get("consecutive_ms"), "p80_ms": row.get("p80_ms"),
+                    "top5_ms": row.get("top5_ms"),
+                    "consecutive_ms": row.get("consecutive_ms"),
+                    "consecutive5_ms": row.get("consecutive5_ms"),
+                    "p80_ms": row.get("p80_ms"),
                     "consistency": row.get("consistency"), "top_speed_kmh": row.get("top_speed_kmh"),
                     "average_speed_kmh": row.get("average_speed_kmh"),
+                    "lap_meta": row.get("lap_meta") or [],
+                    "result_status": row.get("result_status"),
+                    "classification": row.get("classification"),
+                    "real_laps": row.get("real_laps"),
                 })
             raced_at = remote.get("raced_at")
             try:

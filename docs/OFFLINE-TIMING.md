@@ -32,7 +32,10 @@ Protokol rujukan: [YurLapsDecoder v260830.1](https://github.com/zsellera/YurLaps
   Timer tidak diteruskan memakai jam komputer.
 - Peserta yang sudah mencapai target lap tidak menambah lap lagi.
 - Urutan lap/time: jumlah lap menurun, total waktu meningkat, lalu timestamp akhir.
-  Mode best/top3/consecutive memakai statistik yang bersangkutan.
+  Mode best/top3/top5/consecutive/consecutive5 memakai statistik yang bersangkutan;
+  minimum lap nyata adalah 1/3/5/3/5. Lap estimasi hasil koreksi menambah jumlah
+  lap/target tetapi tidak dipakai untuk statistik pace dan memutus rangkaian
+  consecutive. Lap gabungan tetap dihitung sebagai lap nyata.
 
 ## Kecepatan
 
@@ -76,7 +79,11 @@ History membuka hasil, matriks lap, position progression (peringkat pada tiap
 lap selesai), gap to leader, dan distribusi lap (min/max, Q1/Q3, median).
 P80 avg adalah rata-rata 80% lap tercepat, jumlah sampel dibulatkan ke atas.
 Consistency adalah `max(0, 1 - population_stddev / mean) × 100`.
-DNS berarti tanpa lap; DNF berarti belum mencapai target lap pada akhir sesi.
+DNS berarti tanpa lap; DNF berarti sudah start tetapi belum mencapai target lap
+pada akhir sesi. DNS dan driver dengan lap nyata di bawah minimum ranking
+ditampilkan sebagai NC di bawah tanpa medali; DNF dengan lap cukup tetap dinilai
+menurut pace. Koreksi lap manual (+1/−1/Reset/Undo) tersedia sebelum hasil
+disimpan atau dibuang.
 
 Export PDF bekerja lokal melalui `/api/races/<id>/pdf`, dengan empat bagian yang
 sama. Race panjang/banyak pembalap dapat memakai halaman tambahan. Semua status

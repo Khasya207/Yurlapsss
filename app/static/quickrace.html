@@ -335,7 +335,7 @@
   .rekap{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
   .rekap .chip{font-size:10.5px}
 
-  #boardWrap,.report-table{overflow-x:auto} #board{min-width:1060px} #board td,#board th{white-space:nowrap;font-size:11px}
+  #boardWrap,.report-table{overflow-x:auto} #board{min-width:680px} #board td,#board th{white-space:nowrap;font-size:11px}
   #view-decoder .stat{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#fff;border:1px solid var(--line);border-radius:12px}
   #view-decoder .grid{grid-template-columns:minmax(0,1fr) 260px} #view-decoder .big{overflow:auto}
   #view-decoder td{font-variant-numeric:tabular-nums} #view-decoder tbody tr:nth-child(even){background:#f7f9fc}
@@ -378,7 +378,52 @@
   @media(max-width:1000px){.practice-grid{grid-template-columns:1fr}.account-menu{right:10px}.finish-actions{grid-template-columns:1fr}.cd{inset:0 0 58px 0}}
 
   [hidden]{display:none!important}.race-actions{display:flex;gap:8px;margin:0 0 12px}.preset-manager{display:flex;gap:7px;flex-wrap:wrap;padding:12px 0 18px}.preset-manager select{flex:1;min-width:180px}.field p.note{margin:5px 0 0}.field .check-label{display:flex;align-items:center;gap:9px;text-transform:none;font-size:12px;color:var(--ink);letter-spacing:0}.field input[type=checkbox]{width:17px;height:17px;accent-color:var(--blue)}select{max-width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff}.field input,.field select{width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:3px}#accountClub{width:100%;margin-top:5px}#clubSelectField{padding:9px}#loginError{color:var(--bad)}.topbar{flex-wrap:wrap;gap:8px}#view-decoder .stat{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member{border:1px solid var(--line);border-radius:10px;overflow:hidden}.practice-member summary{cursor:pointer;padding:12px;list-style:none;display:flex;gap:8px;align-items:center;color:var(--ink)}.practice-member summary small{display:block;color:var(--muted)}.practice-member .practice-session{border:0;border-radius:0;width:100%;text-align:left}.practice-member summary:after{content:'›';margin-left:auto;color:var(--blue)}.practice-member[open] summary:after{transform:rotate(90deg)}.member img.avatar{object-fit:cover}.trackrow.active{background:var(--blue-xl)}.status-alert{padding:12px 15px;background:#fff1e3;border:1px solid #f4c58a;border-radius:10px;margin:10px 0;color:#8c4d08}.lap-flash{animation:lapFlash .7s ease-out}@keyframes lapFlash{0%{background:#bcefdc}100%{background:transparent}}#board tbody tr:nth-child(1) td.pos{color:#9c7109;background:#fff5d2}#board tbody tr:nth-child(2) td.pos{color:#657384;background:#edf0f4}#board tbody tr:nth-child(3) td.pos{color:#99603a;background:#fff0e6}.cd{pointer-events:none;backdrop-filter:none;background:rgba(7,36,56,.22)}.cd>div{min-width:200px;padding:18px 32px}.cd .n{font-size:80px}
-  @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.race-actions .btn{flex:1}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}}
+  /* v0.6.1: warnings, active driver, compact rank-aware board */
+  #chips{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+  #chipsInfo{display:contents}
+  .chip.lock{background:#eef7ff;border-color:#c7e4f5;display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 10px}
+  .chip.lock select{border:1px solid #c7e4f5;border-radius:6px;padding:3px 5px;max-width:150px;background:#fff;font-size:11px}
+  .chip-btn{border:1px solid #b9dcf0;background:#fff;border-radius:6px;padding:3px 7px;font-size:10.5px;font-weight:700;color:var(--ink)}
+  .chip-btn:disabled{opacity:.45;cursor:not-allowed}
+  .warn-strip{display:flex;align-items:center;gap:9px;padding:9px 12px;margin:0 0 10px;
+    background:var(--warn-l);border:1px solid #efd08e;border-radius:9px;color:#7a5410;font-size:12px}
+  .warn-strip[hidden]{display:none}
+  .warn-strip .warn-ico{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;
+    border-radius:50%;background:#e7b23c;color:#fff;font-weight:800;flex:none}
+  .warn-strip button{margin-left:auto;flex:none}
+  .warn-strip #warnText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  #board tbody tr.nc td.pos{color:var(--muted);background:transparent}
+  #board tbody tr.medal-gold td.pos{color:#9c7109;background:#fff5d2}
+  #board tbody tr.medal-silver td.pos{color:#657384;background:#edf0f4}
+  #board tbody tr.medal-bronze td.pos{color:#99603a;background:#fff0e6}
+  .badge-nc{display:inline-block;padding:1px 5px;border-radius:5px;background:#eef1f5;color:#6a7686;
+    font-size:9.5px;font-weight:800;letter-spacing:.03em}
+  .est-tag{display:inline-block;padding:1px 4px;border-radius:4px;background:#f1e9ff;color:#6b46a3;
+    font-size:9px;font-weight:700;white-space:nowrap}
+  .est-tag.merged{background:#e8f7ef;color:#1d7a50}
+  .lap-warn{display:inline-block;padding:1px 4px;border-radius:4px;font-size:9px;font-weight:700}
+  .lap-warn.long{background:#fdeeed;color:#b53a33}.lap-warn.short{background:#fff4d6;color:#8a6410}
+  #board td.metric{font-weight:700;color:var(--ink)}
+  .btn.mini{padding:3px 7px;font-size:10.5px;line-height:1.3;border-radius:6px}
+  .btn.mini.ok{background:#e8f8ef;color:#0c7a48;border:1px solid #bfe9d5}
+  .lap-dlg{width:min(780px,96vw);max-height:88vh;overflow:auto}
+  .lap-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  .lap-toolbar select{flex:1;min-width:190px}
+  .lap-table{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:9px}
+  .lap-table table{min-width:620px}
+  .lap-table th{position:sticky;top:0;background:#f8fbfe;z-index:1}
+  .lap-table tr.est-row{background:#fbf8ff}
+  .lap-table tr.warn-row.long{background:#fff8f7}
+  .lap-table tr.warn-row.short{background:#fffbf0}
+  .lap-preview-cell{font-size:10px;color:var(--muted);line-height:1.35;min-width:190px}
+  .lap-actions{white-space:nowrap;text-align:right}
+  .lap-actions .btn{margin-left:3px}
+  .lap-summary{padding:9px 10px;margin-top:9px;background:#f7fbff;border:1px solid #dcecf7;
+    border-radius:8px;font-size:11px;color:var(--ink)}
+  .save-warning{padding:9px 10px;margin:9px 0;background:var(--warn-l);border:1px solid #efd08e;
+    border-radius:8px;color:#7a5410;font-size:11.5px}
+  .save-warning[hidden]{display:none}
+  @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.race-actions .btn{flex:1}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}.warn-strip #warnText{white-space:normal}.chip.lock{width:100%}.chip.lock select{flex:1;max-width:none}}
   .sound-grid{display:grid;gap:12px}.sound-grid .check-label{display:flex;gap:9px;align-items:center;color:var(--ink);font-size:12px}.sound-grid input{width:17px;height:17px;accent-color:var(--blue)}
   #view-sound .check-label{display:flex;gap:9px;align-items:center;margin:10px 0}.practice-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member img.avatar{object-fit:cover}#dLapList{max-height:240px}.plog{max-height:300px}.plog td{font-size:11px}.plog td.nm{min-width:110px}.plog tr.skip{color:var(--muted)}@media(max-width:700px){.practice-metrics{grid-template-columns:1fr 1fr}}
 </style>
@@ -480,9 +525,20 @@
           <button class="btn primary" id="btnReview" style="display:none">Simpan / buang sesi</button>
           <button class="btn" id="btnResume" style="display:none">Lanjutkan timing</button>
           <button class="btn go" id="btnStart"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l12 7-12 7z"/></svg> Start</button>
-          <button class="btn fin" id="btnFinish" disabled><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 21V4l6 3 6-3v10l-6 3-6-2"/><path d="M6 21h-.5"/></svg> Finish</button>
+          <button class="btn fin" id="btnFinish" disabled><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 21V4l6 3 6-3v10l-6 3-6-2"/><path d="M6 21h-.5"/></svg> Stop</button>
         </div>
-      <div class="chips" id="chips"></div>
+      <div class="chips" id="chips">
+        <span id="chipsInfo" style="display:contents"></span>
+        <span class="chip lock" id="lockChip" hidden>Driver aktif: <b id="lockName">—</b>
+          <select id="lockDriver" aria-label="Pilih driver yang sedang di lintasan"></select>
+          <button type="button" class="chip-btn" id="lockPull">Tarik driver</button>
+          <button type="button" class="chip-btn" id="lockRelease">Lepas</button>
+        </span>
+      </div>
+      <div class="warn-strip" id="warnStrip" hidden role="status">
+        <span class="warn-ico">!</span><span id="warnText"></span>
+        <button type="button" class="btn sm" id="warnOpen">Periksa lap</button>
+      </div>
 
       <div class="grid">
         <div>
@@ -498,10 +554,9 @@
                 Tekan <b style="display:inline">Peserta</b> di kanan atas untuk memilih pembalap dari member club.
               </div>
               <table id="board" style="display:none">
-                <thead><tr>
-                  <th>Pos</th><th>Chg</th><th>Pembalap / transponder</th><th>Gap ∑</th><th>Gap Δ</th>
-                  <th>Lap</th><th>Total</th><th>Best lap</th><th>Top3 avg</th>
-                  <th>Top3 consecutive</th><th>P80 avg</th><th>Consistency</th><th>Top speed</th>
+                <thead id="boardHead"><tr>
+                  <th>Pos</th><th>Chg</th><th>Pembalap / transponder</th>
+                  <th>Lap</th><th>Total</th><th>Gap ∑</th>
                 </tr></thead>
                 <tbody id="boardBody"></tbody>
               </table>
@@ -520,13 +575,17 @@
               <span class="who"><b id="dPanggil">—</b><span id="dLengkap">—</span></span>
             </div>
             <div class="metrics">
+              <div class="metric"><span>Status</span><b id="dStatus">—</b></div>
               <div class="metric"><span>Best lap</span><b class="best" id="dBest">—</b></div>
               <div class="metric"><span>Rata-rata</span><b id="dAvg">—</b></div>
               <div class="metric"><span>Konsistensi σ</span><b id="dSig">—</b></div>
               <div class="metric"><span>Jumlah lap</span><b id="dLaps">0</b></div>
+              <div class="metric"><span>Top5 avg</span><b id="dTop5">—</b></div>
+              <div class="metric"><span>Top5 consecutive</span><b id="dCons5">—</b></div>
               <div class="metric"><span>Top speed</span><b id="dTopSpeed">—</b></div>
               <div class="metric"><span>Average speed</span><b id="dAverageSpeed">—</b></div>
             </div>
+            <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
             <svg viewBox="0 0 240 46" width="100%" height="46" style="display:block;margin:2px 0 4px">
               <polyline fill="none" stroke="#e7edf4" stroke-width="1" points="0,16 240,16"/>
               <polyline id="dGraph" fill="none" stroke="#009de0" stroke-width="2" stroke-linejoin="round" points=""/>
@@ -839,14 +898,14 @@
       <div class="field"><label>Target</label><div class="chipsel" id="setTarget"><button type="button" data-v="laps">Lap</button><button type="button" data-v="time">Waktu</button></div><p class="note">Setiap driver mencapai targetnya sendiri. Target waktu selalu menyelesaikan lap yang sedang berjalan.</p></div>
       <div class="field"><label id="setTargetLbl" for="setValue">Target lap</label><input id="setValue" type="number" min="1" step="1" required><p class="note" id="setValueHelp">Masukkan jumlah lap penuh; passing pertama membuka clock dan bukan lap 1.</p></div>
     </div>
-    <div class="field" id="lapFinishField" hidden><label for="setLapFinish">Finis target lap</label><select id="setLapFinish"><option value="current_lap">Finis di lap berjalan</option><option value="all_laps">Selesaikan semua lap</option></select><p class="note">Finis di lap berjalan: driver pertama yang mencapai target memicu semua driver menyelesaikan lap mereka saat itu; selisih bisa +1, +2 lap. Selesaikan semua lap: setiap driver harus mencapai jumlah lap target.</p></div>
+    <div class="field" id="lapFinishField" hidden><label for="setLapFinish">Finis target lap</label><select id="setLapFinish"><option value="current_lap">Finis di lap berjalan</option><option value="all_laps">Selesaikan semua lap</option></select><p class="note" id="lapFinishHelp">Finis di lap berjalan: driver pertama yang mencapai target memicu semua driver menyelesaikan lap mereka saat itu; selisih bisa +1, +2 lap. Selesaikan semua lap: setiap driver harus mencapai jumlah lap target.</p></div>
     <div class="two">
       <div class="field"><label for="setStart">Cara start</label><select id="setStart"><option value="grid">Grid · start bersama</option><option value="staggered">Staggered · satu per satu</option></select><p class="note" id="setStartHelp"></p></div>
       <div class="field" id="staggerField" hidden><label for="setStagger">Pemicu start</label><select id="setStagger"><option value="manual">Manual / by passing</option><option value="auto">Otomatis</option></select><p class="note">Clock setiap driver selalu dimulai dari passing pertamanya, bukan dari saat nama dipanggil.</p></div>
     </div>
     <div class="field" id="staggerGapField" hidden><label for="setStaggerGap">Jeda panggilan driver (detik)</label><input id="setStaggerGap" type="number" min="1" max="600" step="0.1" value="10"><p class="note">Urutan panggilan mengikuti nomor peserta. Pemicu otomatis memanggil nama driver dengan jeda ini.</p></div>
     <div class="field"><label class="check-label"><input id="setSound" type="checkbox"> Aktifkan suara untuk preset ini</label><p class="note">Mematikan hanya untuk preset ini: beep, horn, dan pengumuman TTS tidak berbunyi. Jenis pengumuman tetap diatur di tab Suara.</p></div>
-    <div class="field"><label for="setRank">Penilaian leaderboard</label><select id="setRank"><option value="result">Result · total waktu race</option><option value="best">Best lap</option><option value="top3">Top 3 laps average</option><option value="consecutive">Top 3 consecutive laps</option></select><p class="note" id="setRankHelp"></p></div>
+    <div class="field"><label for="setRank">Penilaian leaderboard</label><select id="setRank"><option value="result">Result · total waktu race</option><option value="best">Best lap</option><option value="top3">Top 3 laps average</option><option value="top5">Top 5 laps average</option><option value="consecutive">Top 3 consecutive laps</option><option value="consecutive5">Top 5 consecutive laps</option></select><p class="note" id="setRankHelp"></p></div>
     <div class="foot"><button class="btn" id="setCancel" type="button">Batal</button><button class="btn primary" id="setSave" type="submit">Simpan preset</button></div>
   </form>
 </div>
@@ -863,6 +922,7 @@
     </div>
     <div class="field" style="margin-bottom:0"><label>Hasil</label>
       <div id="saveTop3" class="note"></div></div>
+    <div class="save-warning" id="saveWarning" hidden></div>
     <div class="field" style="margin:0 0 12px">
       <label>Setelah disimpan</label>
       <div class="note" id="saveSync">
@@ -874,6 +934,31 @@
       <button class="btn" id="saveCancel">Tutup</button>
       <button class="btn danger" id="saveDrop">Buang sesi</button>
       <button class="btn primary" id="saveOk">Simpan ke History</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: KOREKSI LAP ==================== -->
+<div class="modal" id="modalLap" hidden>
+  <div class="dlg lap-dlg">
+    <h2>Koreksi lap</h2>
+    <div class="sub" id="lapSub">Periksa lap yang mencurigakan sebelum menyimpan hasil.</div>
+    <div class="lap-toolbar">
+      <select id="lapDriver" aria-label="Pilih driver untuk dikoreksi"></select>
+      <button type="button" class="btn sm" id="lapUndo">Undo koreksi</button>
+      <button type="button" class="btn sm danger" id="lapReset">Reset start</button>
+    </div>
+    <div class="lap-table">
+      <table>
+        <thead><tr><th>Lap</th><th>Waktu</th><th>Status</th><th>Pratinjau tindakan</th><th style="text-align:right">Aksi</th></tr></thead>
+        <tbody id="lapRows"></tbody>
+      </table>
+    </div>
+    <div class="lap-summary" id="lapPreview"></div>
+    <p class="note">+1 membagi satu lap panjang menjadi satu lap estimasi dan sisa lintasan nyata. −1 menghapus lintasan yang salah dan menggabungkan waktunya ke lap berikutnya; pada lap terakhir, lintasan dihapus. Lap estimasi menambah jumlah lap tetapi tidak dipakai untuk best/top3/top5/consecutive. “Lap benar” hanya menandai tinjauan; data mentah decoder tidak diubah.</p>
+    <div class="foot">
+      <button type="button" class="btn" id="lapClose">Tutup</button>
+      <button type="button" class="btn" id="lapReviewAll">Tandai semua lap benar</button>
     </div>
   </div>
 </div>
@@ -940,7 +1025,7 @@
   </form>
 </div>
 <div class="modal" id="modalFinish" hidden>
-  <div class="dlg finish-dlg"><div class="finish-icon">■</div><h2>Akhiri quick race?</h2><div class="sub">Pilih tindakan. Jika dibatalkan, sesi tetap berjalan.</div>
+  <div class="dlg finish-dlg"><div class="finish-icon">■</div><h2>Stop quick race?</h2><div class="sub">Driver yang belum start menjadi DNS, driver yang sudah start tanpa finish menjadi DNF. Jika dibatalkan, sesi tetap berjalan.</div>
     <div class="finish-actions"><button class="finish-choice discard" id="finishDiscard"><b>Buang sesi</b><span>Hapus lap sesi ini</span></button><button class="finish-choice save" id="finishSave"><b>Simpan sesi</b><span>Masuk ke history & antrean sync</span></button></div>
     <div class="foot"><button class="btn" id="finishCancel">Batal, lanjut race</button></div>
   </div>
