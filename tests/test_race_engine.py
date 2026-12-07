@@ -86,17 +86,24 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(cfg['lap_finish_mode'],'all_laps')
         self.go()
         alpha,beta=self.race.peserta
-        self.assertEqual(self.race.active_uid,alpha['uid'])
-        # A non-active driver is logged but cannot open a clock or a lap.
+        self.assertIsNone(self.race.active_uid)
+        # The first valid pass claims the manual lock.
         self.passing(11000,22)
-        self.assertEqual(beta['laps'],[])
-        self.assertIsNone(beta['first_decoder_ts'])
-        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif')
+        self.assertEqual(self.race.active_uid,beta['uid'])
+        self.assertEqual(beta['first_decoder_ts'],11000)
+        self.passing(12000,11)
+        self.assertEqual(alpha['laps'],[])
+        self.assertIsNone(alpha['first_decoder_ts'])
+        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif: Beta')
         # Tarik driver switches the lock; all_laps finishes each driver
-        # independently once their own target is reached.
+        # independently once their own target is reached. Finishing releases
+        # the lock so the next driver can claim it with a first pass.
+        self.race.kunci_driver(alpha['uid'])
+        self.assertEqual(self.race.active_uid,alpha['uid'])
         self.race.kunci_driver(beta['uid'])
-        self.passing(30000,22);self.passing(40000,22)
+        self.passing(21000,22)
         self.assertIsNotNone(beta['finish_decoder_ts'])
+        self.assertIsNone(self.race.active_uid)
         self.assertEqual(beta['laps'],[10000])
         self.assertEqual(self.race.status,'live')
         self.race.selesai()
@@ -425,15 +432,23 @@ class OfflineRaceTests(unittest.TestCase):
     def test_manual_staggered_lock_rejects_other_drivers_and_can_release(self):
         self.race.set_cfg({'start_mode':'staggered'});self.go()
         alpha,beta=self.race.peserta
+        self.assertIsNone(self.race.active_uid)
+        self.passing(11000,11)
         self.assertEqual(self.race.active_uid,alpha['uid'])
-        self.passing(11000,22)
+        # A non-active driver is logged but cannot open a clock or a lap.
+        self.passing(12000,22)
         self.assertEqual(beta['laps'],[])
         self.assertEqual(beta['first_decoder_ts'],None)
+        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif: Alpha')
+        # Releasing allows the next valid pass to claim the lock again.
         self.race.lepas_driver()
-        self.passing(12000,22);self.passing(22000,22)
+        self.assertIsNone(self.race.active_uid)
+        self.passing(13000,22)
+        self.assertEqual(self.race.active_uid,beta['uid'])
+        self.passing(23000,22)
         self.assertEqual(beta['laps'],[10000])
         self.race.kunci_driver(alpha['uid'])
-        self.passing(23000,22)
+        self.passing(24000,22)
         self.assertEqual(beta['laps'],[10000])
         with self.assertRaisesRegex(ValueError,'tidak ditemukan'):
             self.race.kunci_driver('missing')

@@ -227,9 +227,10 @@ function renderLockChip(){
   chip.hidden=!can;
   if(!can)return;
   const active=driverByUid(sesi.active_uid);
-  $('lockName').textContent=active?(active.nick||active.name):'belum dipilih';
   const select=$('lockDriver');
   const choices=((sesi&&sesi.klasemen)||[]).filter(p=>p.transponder!=null&&!p.finish_decoder_ts);
+  $('lockName').textContent=active?(active.nick||active.name)
+    :(choices.length?'otomatis saat passing':'tidak ada driver tersisa');
   const activeListed=choices.some(p=>p.uid===sesi.active_uid);
   const signature=choices.map(p=>`${p.uid}:${p.result_status||''}:${p.finish_decoder_ts||''}`).join('|')
     +`@${sesi.active_uid||''}`;

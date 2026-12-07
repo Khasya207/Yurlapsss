@@ -309,16 +309,11 @@ class RaceEngine:
             self.mulai_mono = time.monotonic()
             self.mulai_wall = time.time()
             # Staggered starts have no shared horn; each driver starts on the
-            # trigger/first passing instead. Manual staggered is a
-            # one-at-a-time run, so the first driver is locked automatically.
+            # trigger/first passing instead. Manual staggered locks the driver
+            # who actually crosses first, not whoever happens to be first in
+            # the roster. This keeps the operator from rejecting a legitimate
+            # first pass just because the lineup order differs.
             self._event("go", horn=self.cfg["start_mode"] == "grid")
-            if self.cfg["start_mode"] == "staggered" and self.cfg["stagger_mode"] == "manual":
-                participants = [p for p in self.peserta if p["transponder"] is not None]
-                if participants:
-                    self.active_uid = participants[0]["uid"]
-                    self._event("driver_lock", uid=self.active_uid,
-                                transponder=participants[0]["transponder"],
-                                tts_name=participants[0]["tts_name"])
             self._stagger_calls()
             return self.snapshot()
 
@@ -352,6 +347,12 @@ class RaceEngine:
         p["finish_decoder_ts"] = timestamp
         if not dns:
             p["finish_order"] = timestamp
+        # A finished driver can never produce another counted crossing. Free
+        # the lock immediately so the next manual-staggered driver can claim
+        # it with their first pass.
+        if self.active_uid == p["uid"]:
+            self.active_uid = None
+            self._event("driver_unlock", uid=p["uid"], reason="finish")
         return True
 
     def _emit_driver_finish(self, p):
@@ -481,7 +482,9 @@ class RaceEngine:
             if (self.cfg["start_mode"] == "staggered"
                     and self.cfg["stagger_mode"] == "manual"
                     and self.active_uid and p["uid"] != self.active_uid):
-                return reject("Bukan driver aktif", "ignored")
+                active = next((x for x in self.peserta if x["uid"] == self.active_uid), None)
+                label = (active.get("nick") or active.get("name")) if active else "lain"
+                return reject(f"Bukan driver aktif: {label}", "ignored")
             # A race may be started before the decoder has emitted its first
             # clock packet. Anchor the shared race clock to the first valid
             # passing instead of comparing an integer with None.
@@ -504,6 +507,15 @@ class RaceEngine:
             lap_ms = decoder_ts - previous if previous is not None else None
             if lap_ms is not None and lap_ms < self.cfg["min_lap_ms"]:
                 return reject("Di bawah minimum lap")
+            if (self.cfg["start_mode"] == "staggered"
+                    and self.cfg["stagger_mode"] == "manual"
+                    and not self.active_uid):
+                # The first valid crossing claims the manual lock. The next
+                # driver then has to be pulled explicitly, or can claim it
+                # after the previous driver finishes and releases the lock.
+                self.active_uid = p["uid"]
+                self._event("driver_lock", uid=p["uid"], transponder=transponder,
+                            tts_name=p["tts_name"])
             origin = previous is None
             if p["first_decoder_ts"] is None:
                 p["first_decoder_ts"] = decoder_ts

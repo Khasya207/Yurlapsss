@@ -25,7 +25,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Leaderboard | Enam ranking: Result, Best lap, Top 3 average, Top 5 average, Top 3 consecutive, Top 5 consecutive; minimum lap nyata 1/1/3/5/3/5. Result mengurutkan lap lalu total waktu race sampai crossing/finish terakhir; Grid dihitung dari GO, Staggered dari passing pertama masing-masing driver. DNS dan driver dengan lap nyata kurang dari minimum adalah NC di bawah tanpa medali; DNF dengan lap cukup tetap dinilai menurut pace. Posisi emas/perak/perunggu, animasi passing, detail driver, passing log | app/race_config.py, app/race_results.py, app/static/quickrace.js |
 | Koreksi lap | +1 membagi lap panjang menjadi lap estimasi dan sisa lap nyata; −1 menghapus lintasan salah dan menggabungkannya ke lap berikutnya atau menghapus lap terakhir; Reset start menghapus data satu driver menjadi DNS; Undo membatalkan koreksi terakhir. Lap estimasi menambah jumlah lap/target tetapi tidak dihitung untuk best/top3/top5/consecutive; lap gabungan tetap nyata. Koreksi tersedia live/paused/done sebelum simpan atau buang | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Notifikasi lap | Lap yang jauh lebih panjang/pendek dari median driver ditandai pada strip peringatan yang bertahan; operator memilih “Lap benar” (tersimpan, tidak muncul lagi setiap polling) atau mengoreksi. Tidak ada koreksi otomatis. Modal simpan tidak terbuka otomatis selama warning belum ditinjau | app/race.py, app/static/quickrace.js |
-| Driver aktif | Staggered manual mengunci satu driver; crossing driver lain dicatat sebagai diabaikan. Tarik driver / Lepas selalu tersedia selama race berjalan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
+| Driver aktif | Staggered manual mengunci satu driver; passing valid pertama langsung menjadi driver aktif, dan lock dilepas otomatis saat driver itu finish/reset. Crossing driver lain dicatat sebagai diabaikan. Tarik driver / Lepas selalu tersedia selama race berjalan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py, app/race_import.py |
 | Event | Menu, route, dan sinkronisasi Event dihapus dari desktop. Tabel `event_meet` dan data lama dipertahankan; data itu tidak boleh memblokir Quick Race | app/webapp.py, app/cloud.py, app/club.py |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
@@ -81,8 +81,10 @@ tidak mengklaim pengujian yang belum dijalankan.
   menyediakan kedua mode; non-starter Grid all_laps menahan auto-end.
 - Uji koreksi +1/−1, Reset start, Undo, “Lap benar”, warning strip yang tetap
   sampai ditinjau, dan modal simpan yang tidak terbuka otomatis saat warning
-  belum selesai. Uji Tarik/Lepas driver pada Staggered manual dan pastikan
-  crossing driver lain diabaikan tetapi tetap tercatat di log.
+  belum selesai. Uji Staggered manual: passing pertama mengunci driver yang
+  benar-benar lewat, lock berpindah lewat Tarik driver, dan otomatis lepas saat
+  driver finish/reset. Pastikan crossing driver lain diabaikan tetapi tetap
+  tercatat di log.
 - Uji mobil rusak: biarkan DNF lalu Stop, atau Reset start menjadi DNS; pastikan
   tidak ada status baru dan hasil tersimpan tidak dapat dikoreksi lagi.
 - Uji suara waktu habis dan sisa waktu pada batas 5 menit, 1 menit, 30 detik,
