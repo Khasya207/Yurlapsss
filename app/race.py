@@ -33,6 +33,7 @@ class RaceEngine:
         self.lock = threading.RLock()
         presets = store.presets()
         self.cfg = normalize(presets[0] if presets else {})
+        self.cfg["preset_id"] = presets[0]["id"] if presets else None
         self.cfg["nama"] = self.cfg["name"]
         self.cfg["lap_storage_version"] = 2
         tracks = store.tracks()
@@ -344,12 +345,21 @@ class RaceEngine:
         if self._lap_triggered:
             return
         self._lap_triggered = True
+        staggered = self.cfg["start_mode"] == "staggered"
         for p in self.peserta:
             if p["transponder"] is None or p["finish_decoder_ts"] is not None:
                 continue
             if p["first_decoder_ts"] is None:
-                # A driver who never started has no current lap to finish.
-                self._finish_driver(p, timestamp, dns=True)
+                if staggered:
+                    # Staggered drivers not called yet still get their own
+                    # start; "current lap" is their first lap from that start.
+                    # Marking them DNS here would end the race before the
+                    # remaining drivers are even released.
+                    p["finish_at_lap"] = 1
+                else:
+                    # Grid: everyone shared the global clock, so a driver who
+                    # never started has no current lap left to finish.
+                    self._finish_driver(p, timestamp, dns=True)
             else:
                 p["finish_at_lap"] = len(p["laps"]) + 1
 
@@ -600,6 +610,13 @@ class RaceEngine:
                 end = row["finish_decoder_ts"] if row["finish_decoder_ts"] is not None else clock
                 row["elapsed_ms"] = max(0, end-origin) if origin is not None and end is not None else None
                 row["remaining_ms"] = max(0, deadline-clock) if deadline is not None and clock is not None else None
+                if self.status == "done":
+                    # Show the same labels the archive will store: an unstarted
+                    # driver is DNS, a started driver without a finish crossing
+                    # (manual Stop) is DNF.
+                    row["result_status"] = ("DNS" if row.get("first_decoder_ts") is None
+                                            else "FIN" if row.get("finish_decoder_ts") is not None
+                                            else "DNF")
             return rows
 
     def simpan(self, nama: Optional[str] = None):

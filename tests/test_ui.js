@@ -58,6 +58,17 @@ test('first passing announces only for staggered manual, never for grid or stagg
  auto.sound.processEvents({session_id:'a',cfg:{start_mode:'staggered',stagger_mode:'auto'},events:[{id:1,kind:'driver_passing',origin:true,tts_name:'Irul'}]});
  assert.deepEqual(auto.drain(),[]);
 });
+test('per-preset sound switch mutes race speech and live passing beeps',async()=>{
+ const h=harness({sound_countdown:true,announce_lap:true,announce_finish:true});await settle();
+ h.sound.processEvents({session_id:'mute',status:'live',cfg:{start_mode:'grid',sound:0},events:[
+  {id:1,kind:'go'},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1,position:1},
+  {id:3,kind:'driver_finish',tts_name:'Irul',position:1}]});
+ assert.deepEqual(h.drain(),[]);assert.equal(h.tones.length,0);
+ const send=e=>h.sources[0].onmessage({data:JSON.stringify(e)});
+ send({kind:'race_passing',result:{diterima:true}});assert.equal(h.tones.length,0);
+ h.sound.processEvents({session_id:'idle',status:'idle',cfg:{start_mode:'grid',sound:0},events:[]});
+ send({kind:'race_passing',result:{diterima:false}});assert.equal(h.tones.length,1);
+});
 test('time up and remaining scope respect first-started filter and disabled state',async()=>{
  const h=harness({announce_time_up:true,announce_remaining_scope:'first'});await settle();
  h.sound.processEvents({session_id:'one',cfg:{start_mode:'staggered'},events:[

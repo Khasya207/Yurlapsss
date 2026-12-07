@@ -35,6 +35,11 @@ def _data(row, kind):
         # and force current-lap time finishing as the only supported mode.
         data["finish_current_lap"] = True
         data["countdown_step_ms"] = 1500
+        # The old site derives randomness from random_delay_max. Encode the
+        # single Random GO switch so a desktop -> cloud -> desktop round trip
+        # does not silently turn randomization on or off.
+        data["random_delay_min"] = 1
+        data["random_delay_max"] = 3 if row.get("random_go") else 2
     return data
 
 
@@ -43,11 +48,36 @@ def _preset_for_local(row):
     row = dict(row)
     if row.get("rank") in ("position", "lapsTime"):
         row["rank"] = "result"
+    if row.get("rank") not in ("result", "best", "top3", "consecutive"):
+        row["rank"] = "result"
+    if row.get("target") not in ("time", "laps"):
+        row["target"] = "time"
+    try:
+        row["value"] = max(1, min(86400, int(row.get("value") or 1)))
+    except (TypeError, ValueError, OverflowError):
+        row["value"] = 180
     try:
         cd = int(row.get("cd"))
     except (TypeError, ValueError, OverflowError):
         cd = 5
     row["cd"] = max(5, min(15, cd))
+    # Prefer the explicit switch when the website has it; otherwise decode the
+    # legacy window (2 s means the old fixed delay, above 2 s means random).
+    if row.get("random_go") is None:
+        try:
+            row["random_go"] = 1 if int(row.get("random_delay_max") or 0) > 2 else 0
+        except (TypeError, ValueError, OverflowError):
+            row["random_go"] = 0
+    else:
+        row["random_go"] = 1 if row["random_go"] in (True, 1, "1", "true", "on") else 0
+    row["lap_finish_mode"] = "all_laps" if row.get("lap_finish_mode") == "all_laps" else "current_lap"
+    if row.get("stagger_mode") not in ("manual", "auto"):
+        row["stagger_mode"] = "manual"
+    try:
+        row["stagger_gap_ms"] = max(1000, min(600000, int(row.get("stagger_gap_ms") or 10000)))
+    except (TypeError, ValueError, OverflowError):
+        row["stagger_gap_ms"] = 10000
+    row["sound"] = 0 if row.get("sound") in (0, False, "0", "false", "off") else 1
     row["finish_current_lap"] = 1
     return row
 
@@ -56,8 +86,12 @@ def _install(conn, kind, local_id, row):
     if kind == "preset":
         row = _preset_for_local(row)
     mapping = KINDS[kind][1]
-    fields = list(mapping) + ["remote_revision", "synced", "deleted", "sync_error", "updated_at"]
-    values = [row.get(mapping[k]) for k in mapping] + [row["revision"], 1, int(bool(row.get("deleted_at"))), None, time.time()]
+    # Columns that only exist locally; the website has no equivalent for the
+    # Random GO switch or the lap finish mode.
+    local_fields = ["random_go", "lap_finish_mode"] if kind == "preset" else []
+    fields = list(mapping) + local_fields + ["remote_revision", "synced", "deleted", "sync_error", "updated_at"]
+    values = [row.get(mapping[k]) for k in mapping] + [row.get(k) for k in local_fields] + \
+             [row["revision"], 1, int(bool(row.get("deleted_at"))), None, time.time()]
     conn.execute(f"INSERT INTO {kind} (id,{','.join(fields)}) VALUES ({','.join('?' for _ in range(len(fields)+1))}) "
                  f"ON CONFLICT(id) DO UPDATE SET {','.join(k+'=excluded.'+k for k in fields)}", [local_id] + values)
 

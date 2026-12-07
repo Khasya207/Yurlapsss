@@ -4,7 +4,7 @@
 const api=window.YurLapsUI.api;
 const $=id=>document.getElementById(id);
 const queue=[];
-let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={};
+let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={},raceActive=false;
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
@@ -100,12 +100,16 @@ function processEvents(race){
   const sid=race.session_id;
   if(sid!==sessionId){sessionId=sid;pendingBest=null;}
   raceCfg=race.cfg||raceCfg||{};
+  raceActive=['live','countdown','paused'].includes(race.status);
   const staggered=raceCfg.start_mode==='staggered';
   // IDs are monotonic for the engine lifetime, even across Reset. Never reset
   // this cursor while iterating old events or announcements would replay.
   for(const e of race.events||[]){
     if(!Number.isFinite(e.id)||e.id<=lastEvent)continue;
     lastEvent=e.id;
+    // Per-preset master switch. Keep the event cursor above so re-enabling
+    // later never replays old announcements.
+    if(raceCfg.sound===0||raceCfg.sound===false)continue;
     const name=ttsName(e),pos=settings.announce_position_mode,best=settings.announce_best_lap_mode;
     const livePosition=!staggered&&pos!=='off';
     if(e.kind==='countdown'&&settings.sound_countdown){countdownTone(e.value);const words=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh'];say(settings.tts_language.startsWith('id')?(words[e.value]||String(e.value)):String(e.value));}
@@ -222,7 +226,10 @@ document.addEventListener('pointerdown',unlock,{once:true});document.addEventLis
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=refreshVoices;
 const token=new URLSearchParams(window.location.search).get('t');
 const source=new EventSource('/api/events'+(token?'?t='+encodeURIComponent(token):''));
-source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){beep(!e.result?.diterima);practiceAnnouncement(e);}}catch(_) {}};
+source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){
+  // Practice keeps its own beep; only a live race respects the preset mute.
+  if(!raceActive||(raceCfg.sound!==0&&raceCfg.sound!==false))beep(!e.result?.diterima);
+  practiceAnnouncement(e);}}catch(_) {}};
 // One warm-up snapshot avoids replaying already spoken events after reopening
 // the window. Subsequent snapshots can be consumed by the main UI as well.
 let ready=false;

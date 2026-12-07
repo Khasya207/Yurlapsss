@@ -6,7 +6,7 @@ DEFAULTS = {"name": "Quick Race", "target": "time", "value": 180,
             "rank": "result", "start_mode": "grid", "cd": 5, "sound": 1,
             "random_go": False, "target_time_ms": 180000,
             "lap_finish_mode": "current_lap", "stagger_mode": "manual",
-            "stagger_gap_ms": 10000}
+            "stagger_gap_ms": 10000, "preset_id": None}
 
 # Fields kept only by older databases/cloud rows. They are accepted while
 # reading an old preset but are not part of the current race contract.
@@ -58,6 +58,9 @@ def normalize(data, base=None):
     result["name"] = str(result["name"] or "").strip()
     if not result["name"]:
         raise ValueError("Nama preset wajib diisi")
+    if len(result["name"]) > 100:
+        raise ValueError("Nama preset maksimal 100 karakter")
+    result["preset_id"] = str(result["preset_id"]) if result.get("preset_id") else None
     if result["target"] not in ("time", "laps"):
         raise ValueError("Target harus lap atau waktu")
     if result["start_mode"] not in ("grid", "staggered"):

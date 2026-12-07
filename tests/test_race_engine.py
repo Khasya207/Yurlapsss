@@ -80,6 +80,26 @@ class OfflineRaceTests(unittest.TestCase):
         self.race.set_cfg({'start_mode':'staggered'});self.go();self.passing(11000);self.passing(22000)
         self.assertEqual(self.race.peserta[0]['laps'],[11000])
 
+    def test_staggered_lap_finish_waits_for_drivers_not_called_yet(self):
+        self.race.set_cfg({'target':'laps','value':1,'start_mode':'staggered',
+                           'lap_finish_mode':'current_lap'})
+        self.go()
+        self.passing(11000,11);self.passing(20000,11)
+        self.assertEqual(self.race.status,'live')
+        beta=self.race.peserta[1]
+        self.assertIsNone(beta['finish_decoder_ts'])
+        self.assertEqual(beta['finish_at_lap'],1)
+        self.passing(30000,22);self.passing(40000,22)
+        self.assertEqual(self.race.status,'done')
+        self.assertEqual(beta['laps'],[10000])
+
+    def test_manual_stop_labels_started_but_unfinished_drivers_dnf(self):
+        self.go();self.passing(11000,11);self.passing(12000,22)
+        self.race.selesai()
+        rows={row['transponder']:row for row in self.race.klasemen()}
+        self.assertEqual(rows[11]['result_status'],'DNF')
+        self.assertEqual(rows[22]['result_status'],'DNF')
+
     def test_decoder_restart_keeps_race_live_without_cross_boundary_lap(self):
         self.go();self.passing(11000);self.status(22000);self.status(100);self.passing(200)
         self.assertEqual(self.race.status,'live')
@@ -360,6 +380,8 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(normalize({'target':'time','value':95})['target_time_ms'],95000)
         self.assertEqual(normalize({'rank':'position'})['rank'],'result')
         self.assertEqual(normalize({'random_delay_max':3})['random_go'],True)
+        self.assertEqual(normalize({'preset_id':'p-1'})['preset_id'],'p-1')
+        self.assertIsNone(normalize({})['preset_id'])
         for data in ({'value':0},{'value':1.5},{'cd':4},{'cd':16},{'lap_finish_mode':'nope'},{'stagger_gap_ms':100}):
             with self.assertRaises(ValueError):normalize(data)
 
@@ -391,6 +413,11 @@ class OfflineRaceTests(unittest.TestCase):
             self.assertEqual(saved['name'],'Renamed')
             self.assertEqual(saved['random_go'],0)
             self.assertEqual(saved['lap_finish_mode'],'all_laps')
+            self.assertEqual(saved['random_delay_max'],2)
+            saved=migrated.save_preset({'id':'old','name':'Renamed','target':'laps','value':7,
+                                        'rank':'result','cd':6,'random_go':True,
+                                        'lap_finish_mode':'current_lap'})
+            self.assertEqual(saved['random_delay_max'],3)
         finally:migrated._conn.close()
 
     def test_v1_database_migration_preserves_members_and_does_not_invent_loop_width(self):

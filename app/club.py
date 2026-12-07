@@ -579,7 +579,10 @@ class ClubStore:
         from .race_config import normalize
         now = time.time()
         pid = (data.get("id") or "").strip()
-        existing = self.preset(pid) if pid else None
+        existing = None
+        if pid:
+            row = self._conn.execute("SELECT * FROM preset WHERE id = ?", (pid,)).fetchone()
+            existing = dict(row) if row else None
         cfg = normalize(data, existing or None)
         nama, target, nilai = cfg["name"], cfg["target"], cfg["value"]
         start, rank = cfg["start_mode"], cfg["rank"]
@@ -589,23 +592,29 @@ class ClubStore:
         lap_finish_mode = cfg["lap_finish_mode"]
         stagger_mode = cfg["stagger_mode"]
         stagger_gap_ms = cfg["stagger_gap_ms"]
+        # The website still reads the old random-delay window. Keep it aligned
+        # with the single Random GO switch instead of leaving the legacy
+        # column at its stale default for every preset.
+        random_delay_max = 3 if random_go else 2
 
-        if pid and self.preset(pid):
+        if existing:
             self._conn.execute(
                 "UPDATE preset SET name=?, target=?, value=?, rank=?, start_mode=?,"
                 " cd=?, sound=?, random_go=?, target_time_ms=?, finish_current_lap=1,"
-                " lap_finish_mode=?, stagger_mode=?, stagger_gap_ms=?, updated_at=? WHERE id=?",
+                " lap_finish_mode=?, stagger_mode=?, stagger_gap_ms=?,"
+                " random_delay_min=1, random_delay_max=?, updated_at=?, deleted=0 WHERE id=?",
                 (nama, target, nilai, rank, start, cd, sound, random_go, target_time_ms,
-                 lap_finish_mode, stagger_mode, stagger_gap_ms, now, pid))
+                 lap_finish_mode, stagger_mode, stagger_gap_ms, random_delay_max, now, pid))
         else:
             pid = pid or str(uuid.uuid4())
             self._conn.execute(
                 "INSERT INTO preset (id, name, target, value, rank, start_mode, cd,"
                 " sound, random_go, target_time_ms, finish_current_lap, lap_finish_mode,"
-                " stagger_mode, stagger_gap_ms, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)",
+                " stagger_mode, stagger_gap_ms, random_delay_min, random_delay_max,"
+                " updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,1,?,?)",
                 (pid, nama, target, nilai, rank, start, cd, sound, random_go, target_time_ms,
-                 lap_finish_mode, stagger_mode, stagger_gap_ms, now))
+                 lap_finish_mode, stagger_mode, stagger_gap_ms, random_delay_max, now))
         self._conn.execute("UPDATE preset SET synced=0, mutation_id=?, sync_error=NULL WHERE id=?",
                            (str(uuid.uuid4()), pid))
         self._conn.commit()

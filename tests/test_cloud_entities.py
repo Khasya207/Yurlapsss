@@ -1,9 +1,10 @@
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from app.club import ClubStore
-from app.cloud_entities import sync_entities, conflicts, resolve
+from app.cloud_entities import sync_entities, conflicts, resolve, remote_id
 
 CLUB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 class Remote:
@@ -59,3 +60,33 @@ class EntitySyncTest(unittest.TestCase):
         sync_entities(self.store,CLUB,self.remote)
         self.assertIsNone(self.store.track(row['id']))
         self.assertTrue(self.remote.rows['track'][row['id']]['deleted_at'])
+    def test_preset_random_go_and_sound_survive_cloud_round_trip(self):
+        row=self.store.save_preset({'name':'Sprint','target':'laps','value':5,
+                                    'sound':0,'random_go':True,'stagger_gap_ms':15000})
+        rid=remote_id(CLUB,'preset',row['id'])
+        sync_entities(self.store,CLUB,self.remote)
+        remote=self.remote.rows['preset'][rid]
+        self.assertEqual(remote['random_delay_max'],3)
+        self.assertEqual(remote['sound'],0)
+        local=self.store.preset(row['id'])
+        self.assertEqual(local['random_go'],1)
+        self.assertEqual(local['sound'],0)
+        self.store.save_preset({'id':row['id'],'name':'Sprint','target':'laps','value':5,
+                                'sound':0,'random_go':False})
+        sync_entities(self.store,CLUB,self.remote)
+        self.assertEqual(self.remote.rows['preset'][rid]['random_delay_max'],2)
+        self.assertEqual(self.store.preset(row['id'])['random_go'],0)
+    def test_legacy_website_random_delay_decodes_to_random_go(self):
+        rid=str(uuid.uuid4())
+        self.remote.rows['preset'][rid]={
+            'id':rid,'club_id':CLUB,'revision':1,'name':'Website','target':'laps',
+            'value':4,'rank':'position','start_mode':'grid','cd':2,'sound':1,
+            'random_delay_max':4,'target_time_ms':None,'finish_current_lap':True,
+            'stagger_mode':'manual','stagger_gap_ms':10000,'deleted_at':None,
+            'last_mutation_id':None}
+        sync_entities(self.store,CLUB,self.remote)
+        local=self.store.preset(rid)
+        self.assertEqual(local['random_go'],1)
+        self.assertEqual(local['lap_finish_mode'],'current_lap')
+        self.assertEqual(local['cd'],5)
+        self.assertEqual(local['rank'],'result')

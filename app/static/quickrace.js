@@ -124,7 +124,8 @@ async function muatAwal(){
   sesi = b.race;
   state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
   const c = sesi.cfg || {};
-  const cocok = DATA.preset.find(p => p.name === c.nama);
+  const cocok = DATA.preset.find(p => p.id === c.preset_id)
+    || DATA.preset.find(p => p.name === c.nama);
   state.presetId = cocok ? cocok.id : ((DATA.preset[0] && DATA.preset[0].id) || null);
   pulihkanPeserta();
   renderAll();
@@ -578,9 +579,9 @@ const rankHelp={
   consecutive:'Top 3 consecutive laps: rata-rata terbaik dari tiga lap penuh berurutan. Mengutamakan pace yang konsisten.'
 };
 function presetConfig(p){
-  const v=p||{},target=v.target||'laps';
+  const v=p||{},target=v.target||'time';
   const value=v.value ?? (target==='time'?180:10);
-  return {name:v.name||v.nama||'Quick Race',target,value,
+  return {preset_id:v.id||v.preset_id||null,name:v.name||v.nama||'Quick Race',target,value,
     target_time_ms:v.target_time_ms ?? (target==='time'?Number(value)*1000:null),
     rank:(v.rank==='lapsTime'||v.rank==='position')?'result':(v.rank||'result'),
     start_mode:v.start_mode||'grid',cd:v.cd ?? 5,
@@ -615,6 +616,7 @@ function fillPreset(p){
   $('setName').value=c.name; pilihChip('setTarget',c.target); isiNilai(c.target,c.value);
   $('setRank').value=c.rank;$('setStart').value=c.start_mode;$('setCd').value=c.cd;
   $('setRandomGo').checked=c.random_go;$('setLapFinish').value=c.lap_finish_mode;
+  $('setSound').checked=c.sound!==0;
   $('setStagger').value=c.stagger_mode;$('setStaggerGap').value=c.stagger_gap_ms/1000;
   presetExplanations();
 }
@@ -652,14 +654,17 @@ function readPresetForm(){
   }else value=Number(raw);
   const cd=Number($('setCd').value),gap=Number($('setStaggerGap').value);
   if(!Number.isInteger(value)||value<1){toast('Target harus lebih dari nol');return null;}
+  if(target==='time'&&value>86400){toast('Target waktu maksimal 24 jam');$('setValue').focus();return null;}
   if(!Number.isInteger(cd)||cd<5||cd>15){toast('Countdown harus 5 sampai 15 angka');return null;}
   if(!Number.isFinite(gap)||gap<1){toast('Jeda panggilan minimal 1 detik');return null;}
+  if(gap>600){toast('Jeda panggilan maksimal 600 detik');$('setStaggerGap').focus();return null;}
   const name=$('setName').value.trim();if(!name){toast('Nama preset wajib diisi');return null;}
   return {name,target,value,target_time_ms:target==='time'?value*1000:null,cd,
     random_go:$('setRandomGo').checked,
     lap_finish_mode:target==='laps'?$('setLapFinish').value:'current_lap',
     rank:$('setRank').value,start_mode:$('setStart').value,
-    stagger_mode:$('setStagger').value,stagger_gap_ms:Math.round(gap*1000),sound:1};
+    stagger_mode:$('setStagger').value,stagger_gap_ms:Math.round(gap*1000),
+    sound:$('setSound').checked?1:0};
 }
 $('presetForm').onsubmit=async e=>{
   e.preventDefault();const body=readPresetForm();if(!body)return;
