@@ -377,14 +377,8 @@
   .cd>div{min-width:260px;padding:28px 46px 30px;border:1px solid rgba(255,255,255,.18);border-radius:22px;background:rgba(8,42,64,.82);box-shadow:0 18px 60px rgba(0,0,0,.22);text-align:center}
   @media(max-width:1000px){.practice-grid{grid-template-columns:1fr}.account-menu{right:10px}.finish-actions{grid-template-columns:1fr}.cd{inset:0 0 58px 0}}
 
-  [hidden]{display:none!important}.race-actions{display:flex;gap:8px;margin:0 0 12px}.preset-manager{display:flex;gap:7px;flex-wrap:wrap;padding:12px 0 18px}.preset-manager select{flex:1;min-width:180px}.field p.note{margin:5px 0 0}.field .check-label{display:flex;align-items:center;gap:9px;text-transform:none;font-size:12px;color:var(--ink);letter-spacing:0}.field input[type=checkbox]{width:17px;height:17px;accent-color:var(--blue)}select{max-width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff}.field input,.field select{width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:3px}#accountClub{width:100%;margin-top:5px}#clubSelectField{padding:9px}#loginError{color:var(--bad)}.topbar{flex-wrap:wrap;gap:8px}#view-decoder .stat{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member{border:1px solid var(--line);border-radius:10px;overflow:hidden}.practice-member summary{cursor:pointer;padding:12px;list-style:none;display:flex;gap:8px;align-items:center;color:var(--ink)}.practice-member summary small{display:block;color:var(--muted)}.practice-member .practice-session{border:0;border-radius:0;width:100%;text-align:left}.practice-member summary:after{content:'›';margin-left:auto;color:var(--blue)}.practice-member[open] summary:after{transform:rotate(90deg)}.member img.avatar{object-fit:cover}.trackrow.active{background:var(--blue-xl)}.status-alert{padding:12px 15px;background:#fff1e3;border:1px solid #f4c58a;border-radius:10px;margin:10px 0;color:#8c4d08}.lap-flash{animation:lapFlash .7s ease-out}@keyframes lapFlash{0%{background:#bcefdc}100%{background:transparent}}#board tbody tr:nth-child(1) td.pos{color:#9c7109;background:#fff5d2}#board tbody tr:nth-child(2) td.pos{color:#657384;background:#edf0f4}#board tbody tr:nth-child(3) td.pos{color:#99603a;background:#fff0e6}.cd{pointer-events:none;backdrop-filter:none;background:rgba(7,36,56,.22)}.cd>div{min-width:200px;padding:18px 32px}.cd .n{font-size:80px}
-  /* v0.6.1: warnings, active driver, compact rank-aware board */
-  #chips{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
-  #chipsInfo{display:contents}
-  .chip.lock{background:#eef7ff;border-color:#c7e4f5;display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 10px}
-  .chip.lock select{border:1px solid #c7e4f5;border-radius:6px;padding:3px 5px;max-width:150px;background:#fff;font-size:11px}
-  .chip-btn{border:1px solid #b9dcf0;background:#fff;border-radius:6px;padding:3px 7px;font-size:10.5px;font-weight:700;color:var(--ink)}
-  .chip-btn:disabled{opacity:.45;cursor:not-allowed}
+  [hidden]{display:none!important}.preset-manager{display:flex;gap:7px;flex-wrap:wrap;padding:12px 0 18px}.preset-manager select{flex:1;min-width:180px}.field p.note{margin:5px 0 0}.field .check-label{display:flex;align-items:center;gap:9px;text-transform:none;font-size:12px;color:var(--ink);letter-spacing:0}.field input[type=checkbox]{width:17px;height:17px;accent-color:var(--blue)}select{max-width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff}.field input,.field select{width:100%}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:3px}#accountClub{width:100%;margin-top:5px}#clubSelectField{padding:9px}#loginError{color:var(--bad)}.topbar{flex-wrap:wrap;gap:8px}#view-decoder .stat{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member{border:1px solid var(--line);border-radius:10px;overflow:hidden}.practice-member summary{cursor:pointer;padding:12px;list-style:none;display:flex;gap:8px;align-items:center;color:var(--ink)}.practice-member summary small{display:block;color:var(--muted)}.practice-member .practice-session{border:0;border-radius:0;width:100%;text-align:left}.practice-member summary:after{content:'›';margin-left:auto;color:var(--blue)}.practice-member[open] summary:after{transform:rotate(90deg)}.member img.avatar{object-fit:cover}.trackrow.active{background:var(--blue-xl)}.status-alert{padding:12px 15px;background:#fff1e3;border:1px solid #f4c58a;border-radius:10px;margin:10px 0;color:#8c4d08}.lap-flash{animation:lapFlash .7s ease-out}@keyframes lapFlash{0%{background:#bcefdc}100%{background:transparent}}.cd{pointer-events:none;backdrop-filter:none;background:rgba(7,36,56,.22)}.cd>div{min-width:200px;padding:18px 32px}.cd .n{font-size:80px}
+  /* v0.6.1: warnings and a compact, rank-aware leaderboard */
   .warn-strip{display:flex;align-items:center;gap:9px;padding:9px 12px;margin:0 0 10px;
     background:var(--warn-l);border:1px solid #efd08e;border-radius:9px;color:#7a5410;font-size:12px}
   .warn-strip[hidden]{display:none}
@@ -393,9 +387,6 @@
   .warn-strip button{margin-left:auto;flex:none}
   .warn-strip #warnText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
   #board tbody tr.nc td.pos{color:var(--muted);background:transparent}
-  #board tbody tr.medal-gold td.pos{color:#9c7109;background:#fff5d2}
-  #board tbody tr.medal-silver td.pos{color:#657384;background:#edf0f4}
-  #board tbody tr.medal-bronze td.pos{color:#99603a;background:#fff0e6}
   .badge-nc{display:inline-block;padding:1px 5px;border-radius:5px;background:#eef1f5;color:#6a7686;
     font-size:9.5px;font-weight:800;letter-spacing:.03em}
   .est-tag{display:inline-block;padding:1px 4px;border-radius:4px;background:#f1e9ff;color:#6b46a3;
@@ -423,7 +414,7 @@
   .save-warning{padding:9px 10px;margin:9px 0;background:var(--warn-l);border:1px solid #efd08e;
     border-radius:8px;color:#7a5410;font-size:11.5px}
   .save-warning[hidden]{display:none}
-  @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.race-actions .btn{flex:1}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}.warn-strip #warnText{white-space:normal}.chip.lock{width:100%}.chip.lock select{flex:1;max-width:none}}
+  @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}.warn-strip #warnText{white-space:normal}}
   .sound-grid{display:grid;gap:12px}.sound-grid .check-label{display:flex;gap:9px;align-items:center;color:var(--ink);font-size:12px}.sound-grid input{width:17px;height:17px;accent-color:var(--blue)}
   #view-sound .check-label{display:flex;gap:9px;align-items:center;margin:10px 0}.practice-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member img.avatar{object-fit:cover}#dLapList{max-height:240px}.plog{max-height:300px}.plog td{font-size:11px}.plog td.nm{min-width:110px}.plog tr.skip{color:var(--muted)}@media(max-width:700px){.practice-metrics{grid-template-columns:1fr 1fr}}
 </style>
@@ -504,108 +495,119 @@
     <div class="page" id="view-quickrace">
       <div class="head">
         <div><h1>Quick Race</h1>
-          <div class="lead" id="qrLead">Pilih track, pilih peserta, lalu Mulai.</div></div>
-
+          <div class="lead" id="qrLead">Pilih track, pilih peserta, lalu Start.</div></div>
       </div>
 
-      <!-- track + preset -->
-      <div class="barrow track">
-        <div class="lbl"><b>Track</b><span id="trackSrc">dari club</span></div>
-        <select id="selTrack"></select>
-        <div class="sep"></div>
-        <div class="lbl"><b>Preset</b><span>pengaturan sesi</span></div>
-        <select id="selPreset"></select>
-        <button class="btn icon" id="gearBtnTop" title="Pengaturan preset" aria-label="Pengaturan preset">⚙</button>
-        <button class="btn" id="btnPeserta">Peserta <span id="nPeserta" class="mono">0</span></button>
-        <div class="meta" id="trackMeta"></div>
-      </div>
-
-        <div class="race-actions">
-          <button class="btn" id="btnReset"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg> Reset</button>
-          <button class="btn primary" id="btnReview" style="display:none">Simpan / buang sesi</button>
-          <button class="btn" id="btnResume" style="display:none">Lanjutkan timing</button>
-          <button class="btn go" id="btnStart"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l12 7-12 7z"/></svg> Start</button>
-          <button class="btn fin" id="btnFinish" disabled><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 21V4l6 3 6-3v10l-6 3-6-2"/><path d="M6 21h-.5"/></svg> Stop</button>
+      <section class="session-console" aria-label="Status sesi">
+        <div class="session-main">
+          <span class="live idle" id="liveTag"><i></i>SIAP</span>
+          <div class="session-id">
+            <b id="qrTitle">Quick Race</b>
+            <span id="sessionSub">Track belum dipilih</span>
+          </div>
+          <div class="session-clock">
+            <span>Race clock</span>
+            <b id="qrClock">00:00.0</b>
+          </div>
         </div>
-      <div class="chips" id="chips">
-        <span id="chipsInfo" style="display:contents"></span>
-        <span class="chip lock" id="lockChip" hidden>Driver aktif: <b id="lockName">—</b>
-          <select id="lockDriver" aria-label="Pilih driver yang sedang di lintasan"></select>
-          <button type="button" class="chip-btn" id="lockPull">Tarik driver</button>
-          <button type="button" class="chip-btn" id="lockRelease">Lepas</button>
-        </span>
+        <div class="session-meta" id="chipsInfo"></div>
+      </section>
+
+      <div class="control-bar">
+        <label class="control-field"><span>Track</span><select id="selTrack"></select></label>
+        <div class="control-field preset-field"><span>Preset balapan</span>
+          <span class="preset-line"><select id="selPreset"></select>
+            <button class="btn icon" id="gearBtnTop" type="button" title="Atur preset" aria-label="Atur preset">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+          </span>
+        </div>
+        <button class="btn peserta-btn" id="btnPeserta" type="button">Peserta <b id="nPeserta" class="mono">0</b></button>
+        <div class="control-actions">
+          <button class="btn" id="btnReset" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg> Reset</button>
+          <button class="btn primary" id="btnReview" type="button" style="display:none">Simpan / buang sesi</button>
+          <button class="btn" id="btnResume" type="button" style="display:none">Lanjutkan timing</button>
+          <button class="btn primary" id="btnStart" type="button"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l12 7-12 7z"/></svg> Start</button>
+          <button class="btn fin" id="btnFinish" type="button" disabled><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V4l6 3 6-3v10l-6 3-6-2"/><path d="M6 21h-.5"/></svg> Stop</button>
+        </div>
+      </div>
+      <div class="race-footline">
+        <span id="trackMeta"></span>
+        <span class="footline-item"><b id="footTrack">—</b><span id="trackSrc">dari club</span></span>
       </div>
       <div class="warn-strip" id="warnStrip" hidden role="status">
         <span class="warn-ico">!</span><span id="warnText"></span>
         <button type="button" class="btn sm" id="warnOpen">Periksa lap</button>
       </div>
 
-      <div class="grid">
-        <div>
-          <div class="big">
-            <div class="big-bar">
-              <span class="live idle" id="liveTag"><i></i>SIAP</span>
-              <span id="qrTitle">Quick Race</span>
-              <span class="clock" id="qrClock">00:00.0</span>
-            </div>
-            <div id="boardWrap">
-              <div class="empty" id="boardEmpty">
-                <b>Belum ada peserta</b>
-                Tekan <b style="display:inline">Peserta</b> di kanan atas untuk memilih pembalap dari member club.
-              </div>
-              <table id="board" style="display:none">
-                <thead id="boardHead"><tr>
-                  <th>Pos</th><th>Chg</th><th>Pembalap / transponder</th>
-                  <th>Lap</th><th>Total</th><th>Gap ∑</th>
-                </tr></thead>
-                <tbody id="boardBody"></tbody>
-              </table>
-            </div>
+      <section class="board-card" aria-label="Klasemen race">
+        <div class="board-head">
+          <h2>Klasemen</h2>
+          <span class="board-hint" id="boardHint">Klik baris driver untuk membuka detail.</span>
+        </div>
+        <div id="boardWrap">
+          <div class="empty" id="boardEmpty">
+            <b>Belum ada peserta</b>
+            Pilih <b>Peserta</b> untuk menyiapkan grid.
           </div>
-          <div class="footerbar">
-            Data melekat pada <b id="footTrack">—</b>. Ubah track hanya saat sesi belum berjalan.
+          <div class="table-scroll">
+            <table id="board" style="display:none">
+              <thead id="boardHead"><tr>
+                <th>Pos</th><th>Driver</th><th>Lap</th><th>Total waktu</th><th>Gap</th><th></th>
+              </tr></thead>
+              <tbody id="boardBody"></tbody>
+            </table>
           </div>
         </div>
-
-        <div>
-          <div class="side-card" id="detailCard" hidden>
-            <h3>Detail pembalap <span id="dNama"></span></h3>
-            <div class="dhead">
-              <span class="avatar" id="dAv">?</span>
-              <span class="who"><b id="dPanggil">—</b><span id="dLengkap">—</span></span>
+        <section class="driver-detail" id="detailCard" hidden aria-label="Detail driver">
+          <div class="detail-head">
+            <span class="avatar" id="dAv">?</span>
+            <div class="detail-who">
+              <span class="detail-eyebrow">Driver <span id="dNama"></span></span>
+              <b id="dPanggil">—</b>
+              <span id="dLengkap">—</span>
             </div>
-            <div class="metrics">
-              <div class="metric"><span>Status</span><b id="dStatus">—</b></div>
-              <div class="metric"><span>Best lap</span><b class="best" id="dBest">—</b></div>
-              <div class="metric"><span>Rata-rata</span><b id="dAvg">—</b></div>
-              <div class="metric"><span>Konsistensi σ</span><b id="dSig">—</b></div>
-              <div class="metric"><span>Jumlah lap</span><b id="dLaps">0</b></div>
-              <div class="metric"><span>Top5 avg</span><b id="dTop5">—</b></div>
-              <div class="metric"><span>Top5 consecutive</span><b id="dCons5">—</b></div>
-              <div class="metric"><span>Top speed</span><b id="dTopSpeed">—</b></div>
-              <div class="metric"><span>Average speed</span><b id="dAverageSpeed">—</b></div>
-            </div>
-            <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
-            <svg viewBox="0 0 240 46" width="100%" height="46" style="display:block;margin:2px 0 4px">
-              <polyline fill="none" stroke="#e7edf4" stroke-width="1" points="0,16 240,16"/>
-              <polyline id="dGraph" fill="none" stroke="#009de0" stroke-width="2" stroke-linejoin="round" points=""/>
-            </svg>
-            <div class="note" style="margin-bottom:6px">Waktu per lap</div>
-            <div class="laps" id="dLapList"></div>
+            <span class="detail-status" id="dStatus">—</span>
+            <button class="btn sm detail-close" id="dClose" type="button">Tutup detail</button>
           </div>
-
-          <div class="side-card">
-            <h3>Passing log <span id="pLogN">0 lintasan</span></h3>
-            <div class="plog" id="pLog">
-              <div class="note" id="pLogEmpty">Belum ada lintasan. Tekan Start, lalu pembalap melewati garis.</div>
-            </div>
-            <div style="display:flex;gap:7px;margin-top:9px;flex-wrap:wrap">
-              <button class="btn sm" id="btnClearLog">Bersihkan tampilan</button>
-              
-            </div>
+          <div class="metrics detail-metrics">
+            <div class="metric"><span>Lap tercepat</span><b class="best" id="dBest">—</b></div>
+            <div class="metric"><span>Rata-rata lap</span><b id="dAvg">—</b></div>
+            <div class="metric"><span>Konsistensi σ</span><b id="dSig">—</b></div>
+            <div class="metric"><span>Jumlah lap</span><b id="dLaps">0</b></div>
+            <div class="metric"><span>Rata-rata 5 lap</span><b id="dTop5">—</b></div>
+            <div class="metric"><span>5 lap berurutan</span><b id="dCons5">—</b></div>
+            <div class="metric"><span>Kecepatan tertinggi</span><b id="dTopSpeed">—</b></div>
+            <div class="metric"><span>Kecepatan rata-rata</span><b id="dAverageSpeed">—</b></div>
           </div>
+          <div class="detail-body">
+            <div class="detail-laps">
+              <div class="detail-subhead"><span>Waktu per lap</span></div>
+              <div class="laps" id="dLapList"></div>
+            </div>
+            <aside class="detail-side">
+              <div class="detail-subhead"><span>Tren lap</span></div>
+              <svg viewBox="0 0 240 46" width="100%" height="46" class="detail-graph" aria-hidden="true">
+                <polyline fill="none" stroke="#e4ecf1" stroke-width="1" points="0,16 240,16"/>
+                <polyline id="dGraph" fill="none" stroke="#086d99" stroke-width="2" stroke-linejoin="round" points=""/>
+              </svg>
+              <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
+              <p class="detail-note">Lap bertanda <span class="est-tag">estimasi</span> tidak dihitung untuk pace.</p>
+            </aside>
+          </div>
+        </section>
+      </section>
+
+      <section class="log-card" aria-label="Passing log">
+        <div class="log-head">
+          <h2>Passing log</h2>
+          <span id="pLogN">0 lintasan</span>
+          <button class="btn sm" id="btnClearLog" type="button">Bersihkan tampilan</button>
         </div>
-      </div>
+        <div class="plog table-scroll" id="pLog">
+          <div class="note">Belum ada lintasan. Tekan Start, lalu driver melewati garis.</div>
+        </div>
+      </section>
     </div>
 
     <!-- ==================== PRACTICE ==================== -->
@@ -773,8 +775,8 @@
               <label class="btn" for="hornFile">Tambahkan MP3</label><input id="hornFile" type="file" accept="audio/mpeg,.mp3" hidden>
               <span class="note" id="hornFileName">Horn bawaan YurLaps</span>
             </div><p class="note">MP3 disimpan di komputer ini dan dipakai saat GO pada start Grid. Maksimal 5 MB.</p></div>
-            <label class="check-label"><input id="soundDriver" type="checkbox"> Panggil nama driver saat pemicu start otomatis (Staggered)</label>
-            <p class="note">Grid: passing pertama hanya beep. Staggered manual: passing pertama menyebut nama. Staggered otomatis: nama sudah dipanggil pemicu, jadi passing pertama hanya beep.</p>
+            <label class="check-label"><input id="soundDriver" type="checkbox"> Panggil nama driver saat panggilan otomatis (Bergiliran)</label>
+            <p class="note">Grid: passing pertama hanya beep. Bergiliran manual: passing pertama menyebut nama. Bergiliran otomatis: nama sudah dipanggil sistem, jadi passing pertama hanya beep.</p>
           </div>
           <div class="card"><h3>Passing &amp; Lap</h3>
             <div class="sound-grid">
@@ -783,14 +785,14 @@
               <label class="check-label"><input id="soundFinish" type="checkbox"> Umumkan finish driver dan klasemen akhir saat sesi selesai</label>
             </div>
             <div class="two">
-              <div class="field"><label for="soundPositionMode">Pengumuman posisi live (Grid)</label><select id="soundPositionMode"><option value="off">Nonaktif</option><option value="passing">Setiap driver passing</option><option value="changed">Hanya saat posisi driver berubah</option></select><p class="note">Hanya driver yang sedang passing yang disebut. Pada Staggered posisi live tidak diumumkan; klasemen akhir tetap diumumkan saat sesi selesai.</p></div>
+              <div class="field"><label for="soundPositionMode">Pengumuman posisi live (Grid)</label><select id="soundPositionMode"><option value="off">Nonaktif</option><option value="passing">Setiap driver passing</option><option value="changed">Hanya saat posisi driver berubah</option></select><p class="note">Hanya driver yang sedang passing yang disebut. Pada Bergiliran posisi live tidak diumumkan; klasemen akhir tetap diumumkan saat sesi selesai.</p></div>
               <div class="field"><label for="soundBestMode">Best lap global sesi race</label><select id="soundBestMode"><option value="off">Nonaktif</option><option value="interval">Periksa setiap N lap global</option><option value="immediate">Langsung ketika rekor baru tercipta</option></select><p class="note">Rekor mencakup semua peserta dalam sesi race ini. Practice tidak ikut.</p></div>
               <div class="field" id="soundBestEveryField"><label for="soundBestEvery">Periksa setiap (lap global)</label><input id="soundBestEvery" type="number" min="1" max="999" step="1" value="3"><p class="note">Hanya diumumkan jika ada rekor baru sejak pengumuman terakhir. Semua lap sah peserta menambah hitungan global.</p></div>
             </div>
           </div>
           <div class="card"><h3>Waktu</h3>
             <label class="check-label"><input id="soundTimeUp" type="checkbox"> Umumkan waktu habis</label>
-            <div class="field"><label for="soundRemainingScope">Pengumuman sisa waktu</label><select id="soundRemainingScope"><option value="off">Tidak ada</option><option value="first">Driver pertama</option><option value="all">Semua driver</option></select><p class="note">Ambang sisa waktu: 5 menit, 1 menit, 30 detik, dan 10 detik. Pada Staggered, pilihan “Driver pertama” hanya memakai driver aktif yang paling awal start.</p></div>
+            <div class="field"><label for="soundRemainingScope">Pengumuman sisa waktu</label><select id="soundRemainingScope"><option value="off">Tidak ada</option><option value="first">Driver pertama</option><option value="all">Semua driver</option></select><p class="note">Ambang sisa waktu: 5 menit, 1 menit, 30 detik, dan 10 detik. Pada Bergiliran, pilihan “Driver pertama” memakai driver yang paling awal start.</p></div>
           </div>
           <div class="card"><h3>Practice</h3>
             <label class="check-label"><input id="soundPracticeLap" type="checkbox"> Umumkan nama TTS atau ID transponder dan waktu lap</label>
@@ -886,27 +888,115 @@
 
 <!-- ==================== MODAL: PRESET ==================== -->
 <div class="modal" id="modalSetting" hidden>
-  <form class="dlg wide" id="presetForm">
-    <h2>Pengaturan preset</h2><div class="sub">Simpan format sesi. Preset yang dipilih langsung dipakai oleh Quick Race.</div>
-    <div class="preset-manager"><select id="editPresetSelect" aria-label="Pilih preset yang diatur"></select><button class="btn sm" id="presetNew" type="button">+ Baru</button><button class="btn sm" id="presetDuplicate" type="button">Duplikat</button><button class="btn sm danger" id="presetDelete" type="button">Hapus</button></div>
-    <div class="field"><label for="setName">Nama preset</label><input id="setName" required maxlength="100" placeholder="Nama format race"></div>
-    <div class="two">
-      <div class="field"><label for="setCd">Countdown (angka)</label><input id="setCd" type="number" min="5" max="15" step="1" required><p class="note">Jumlah ketukan suara sebelum GO. Angka berjarak tetap 1,5 detik.</p></div>
-      <div class="field"><label class="check-label"><input id="setRandomGo" type="checkbox"> Random GO</label><p class="note">Tanpa Random GO, horn dan clock mulai tepat 1,5 detik setelah angka 1. Dengan Random GO, 1,5–3 detik setelah angka 1.</p></div>
+  <form class="dlg wide preset-dlg" id="presetForm">
+    <div class="dlg-head">
+      <div><h2>Preset balapan</h2><div class="sub">Atur format race. Preset yang dipilih langsung dipakai Quick Race.</div></div>
+      <button class="icon-btn" type="button" id="setClose" aria-label="Tutup pengaturan preset">×</button>
     </div>
-    <div class="two">
-      <div class="field"><label>Target</label><div class="chipsel" id="setTarget"><button type="button" data-v="laps">Lap</button><button type="button" data-v="time">Waktu</button></div><p class="note">Setiap driver mencapai targetnya sendiri. Target waktu selalu menyelesaikan lap yang sedang berjalan.</p></div>
-      <div class="field"><label id="setTargetLbl" for="setValue">Target lap</label><input id="setValue" type="number" min="1" step="1" required><p class="note" id="setValueHelp">Masukkan jumlah lap penuh; passing pertama membuka clock dan bukan lap 1.</p></div>
+    <div class="preset-manager">
+      <select id="editPresetSelect" aria-label="Pilih preset yang diatur"></select>
+      <button class="btn sm" id="presetNew" type="button">Baru</button>
+      <button class="btn sm" id="presetDuplicate" type="button">Duplikat</button>
+      <button class="btn sm danger" id="presetDelete" type="button">Hapus</button>
     </div>
-    <div class="field" id="lapFinishField" hidden><label for="setLapFinish">Finis target lap</label><select id="setLapFinish"><option value="current_lap">Finis di lap berjalan</option><option value="all_laps">Selesaikan semua lap</option></select><p class="note" id="lapFinishHelp">Finis di lap berjalan: driver pertama yang mencapai target memicu semua driver menyelesaikan lap mereka saat itu; selisih bisa +1, +2 lap. Selesaikan semua lap: setiap driver harus mencapai jumlah lap target.</p></div>
-    <div class="two">
-      <div class="field"><label for="setStart">Cara start</label><select id="setStart"><option value="grid">Grid · start bersama</option><option value="staggered">Staggered · satu per satu</option></select><p class="note" id="setStartHelp"></p></div>
-      <div class="field" id="staggerField" hidden><label for="setStagger">Pemicu start</label><select id="setStagger"><option value="manual">Manual / by passing</option><option value="auto">Otomatis</option></select><p class="note">Clock setiap driver selalu dimulai dari passing pertamanya, bukan dari saat nama dipanggil. Pada manual, passing valid pertama menjadi driver aktif; lock lepas otomatis saat driver finish.</p></div>
+    <div class="preset-body">
+      <div class="setting-grid">
+        <div class="field">
+          <div class="field-label"><label for="setName">Nama preset</label><button type="button" class="help" id="setNameHelp" data-help="Nama ini muncul di pemilih preset dan judul sesi." aria-label="Penjelasan nama preset">?</button></div>
+          <input id="setName" required maxlength="100" placeholder="Contoh: Sprint 10 lap">
+        </div>
+        <div class="field">
+          <div class="field-label"><label for="setRank">Peringkat</label><button type="button" class="help" id="setRankHelp" data-help="Total waktu: urutan dari jumlah lap lalu total waktu race." aria-label="Penjelasan peringkat">?</button></div>
+          <select id="setRank">
+            <option value="result">Total waktu</option>
+            <option value="best">Lap tercepat</option>
+            <option value="top3">Rata-rata 3 lap tercepat</option>
+            <option value="top5">Rata-rata 5 lap tercepat</option>
+            <option value="consecutive">3 lap berurutan terbaik</option>
+            <option value="consecutive5">5 lap berurutan terbaik</option>
+          </select>
+        </div>
+      </div>
+
+      <section class="preset-section">
+        <h3>Format race</h3>
+        <div class="setting-grid">
+          <div class="field">
+            <div class="field-label"><span>Target</span><button type="button" class="help" id="setTargetHelp" data-help="Jumlah lap: race selesai setelah driver mencapai lap target. Batas waktu: clock berhenti saat waktu habis; lap yang sedang berjalan tetap dihitung." aria-label="Penjelasan target">?</button></div>
+            <div class="segmented" id="setTarget">
+              <button type="button" data-v="laps">Jumlah lap</button>
+              <button type="button" data-v="time">Batas waktu</button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-label"><label id="setTargetLbl" for="setValue">Jumlah lap</label><button type="button" class="help" id="setValueHelp" data-help="Jumlah lap penuh yang harus diselesaikan. Passing pertama hanya membuka clock." aria-label="Penjelasan jumlah lap">?</button></div>
+            <div class="stepper" id="lapStepper">
+              <button type="button" id="lapMinus" aria-label="Kurangi jumlah lap">−</button>
+              <input id="setValue" type="number" min="1" max="999" step="1" value="10" inputmode="numeric" aria-label="Jumlah lap">
+              <button type="button" id="lapPlus" aria-label="Tambah jumlah lap">+</button>
+            </div>
+            <div class="timer" id="durationField" hidden>
+              <label><input id="setHours" type="number" min="0" max="24" step="1" value="0" inputmode="numeric" aria-label="Jam"><span class="unit">Jam</span></label>
+              <span class="colon">:</span>
+              <label><input id="setMinutes" type="number" min="0" max="59" step="1" value="3" inputmode="numeric" aria-label="Menit"><span class="unit">Menit</span></label>
+              <span class="colon">:</span>
+              <label><input id="setSeconds" type="number" min="0" max="59" step="1" value="0" inputmode="numeric" aria-label="Detik"><span class="unit">Detik</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="setting-grid">
+          <div class="field">
+            <div class="field-label"><label for="setCd">Hitung mundur</label><button type="button" class="help" id="setCdHelp" data-help="Jumlah angka sebelum GO. Setiap angka berjarak 1,5 detik." aria-label="Penjelasan hitung mundur">?</button></div>
+            <input id="setCd" type="number" min="5" max="15" step="1" required>
+          </div>
+          <div class="field">
+            <div class="check-row"><input id="setRandomGo" type="checkbox"><label for="setRandomGo">GO acak</label><button type="button" class="help" id="setRandomHelp" data-help="Tanpa GO acak, horn dan clock Grid mulai tepat 1,5 detik setelah angka 1. Dengan GO acak, jeda 1,5–3 detik." aria-label="Penjelasan GO acak">?</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="preset-section">
+        <h3>Start</h3>
+        <div class="setting-grid">
+          <div class="field">
+            <div class="field-label"><label for="setStart">Format start</label><button type="button" class="help" id="setStartHelp" data-help="Grid: semua driver start bersama saat GO. Bergiliran: clock tiap driver mulai dari passing pertama." aria-label="Penjelasan format start">?</button></div>
+            <select id="setStart"><option value="grid">Grid · start bersama</option><option value="staggered">Bergiliran · satu per satu</option></select>
+          </div>
+          <div class="field" id="staggerField" hidden>
+            <div class="field-label"><label for="setStagger">Panggilan driver</label><button type="button" class="help" id="setStaggerHelp" data-help="Manual: race director memanggil driver. Otomatis: sistem memanggil driver tiap jeda. Clock tetap mulai dari passing pertama." aria-label="Penjelasan panggilan driver">?</button></div>
+            <select id="setStagger"><option value="manual">Manual</option><option value="auto">Otomatis</option></select>
+          </div>
+        </div>
+        <div class="setting-grid">
+          <div class="field" id="staggerGapField" hidden>
+            <div class="field-label"><label for="setStaggerGap">Jeda panggilan</label><button type="button" class="help" id="setGapHelp" data-help="Jarak waktu antar panggilan driver pada mode Otomatis. Urutan mengikuti nomor peserta." aria-label="Penjelasan jeda panggilan">?</button></div>
+            <div class="unit-input"><input id="setStaggerGap" type="number" min="1" max="600" step="0.1" value="10"><span>detik</span></div>
+          </div>
+          <div class="clock-note">
+            <span>Pemicu clock</span>
+            <b id="clockTrigger">Passing pertama</b>
+            <button type="button" class="help" id="clockHelp" data-help="Clock mulai dari passing pertama masing-masing driver, bukan saat nama dipanggil." aria-label="Penjelasan pemicu clock">?</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="preset-section">
+        <h3>Finis &amp; suara</h3>
+        <div class="setting-grid">
+          <div class="field" id="lapFinishField" hidden>
+            <div class="field-label"><label for="setLapFinish">Aturan finis</label><button type="button" class="help" id="lapFinishHelp" data-help="Lap berjalan: driver pertama yang mencapai target mengakhiri race; selisih lap bisa terjadi. Semua lap: setiap driver harus menyelesaikan jumlah lap target." aria-label="Penjelasan aturan finis">?</button></div>
+            <select id="setLapFinish"><option value="current_lap">Lap berjalan</option><option value="all_laps">Semua lap</option></select>
+          </div>
+          <div class="field">
+            <div class="check-row"><input id="setSound" type="checkbox"><label for="setSound">Suara preset</label><button type="button" class="help" id="setSoundHelp" data-help="Beep, horn, dan pengumuman TTS mengikuti pengaturan di tab Suara. Matikan untuk preset ini saja." aria-label="Penjelasan suara preset">?</button></div>
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="field" id="staggerGapField" hidden><label for="setStaggerGap">Jeda panggilan driver (detik)</label><input id="setStaggerGap" type="number" min="1" max="600" step="0.1" value="10"><p class="note">Urutan panggilan mengikuti nomor peserta. Pemicu otomatis memanggil nama driver dengan jeda ini.</p></div>
-    <div class="field"><label class="check-label"><input id="setSound" type="checkbox"> Aktifkan suara untuk preset ini</label><p class="note">Mematikan hanya untuk preset ini: beep, horn, dan pengumuman TTS tidak berbunyi. Jenis pengumuman tetap diatur di tab Suara.</p></div>
-    <div class="field"><label for="setRank">Penilaian leaderboard</label><select id="setRank"><option value="result">Result · total waktu race</option><option value="best">Best lap</option><option value="top3">Top 3 laps average</option><option value="top5">Top 5 laps average</option><option value="consecutive">Top 3 consecutive laps</option><option value="consecutive5">Top 5 consecutive laps</option></select><p class="note" id="setRankHelp"></p></div>
-    <div class="foot"><button class="btn" id="setCancel" type="button">Batal</button><button class="btn primary" id="setSave" type="submit">Simpan preset</button></div>
+    <div class="foot preset-foot">
+      <button class="btn" id="setCancel" type="button">Batal</button>
+      <button class="btn primary" id="setSave" type="submit">Simpan preset</button>
+    </div>
   </form>
 </div>
 
@@ -1005,6 +1095,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div class="help-tip" id="helpTip" role="tooltip" hidden></div>
 
 <!-- ==================== ACCOUNT / FINISH ==================== -->
 <div class="account-menu" id="accountMenu" hidden>

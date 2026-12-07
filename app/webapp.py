@@ -849,17 +849,6 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 return self._json({"ok": True, "race": snap})
 
-            if path == "/api/race/lock":
-                try:
-                    action = str(data.get("action") or "set")
-                    if action == "release":
-                        snap = ctx.race.lepas_driver()
-                    else:
-                        snap = ctx.race.kunci_driver(str(data.get("uid") or ""))
-                except ValueError as exc:
-                    return self._err(409, str(exc))
-                return self._json({"ok": True, "race": snap})
-
             if path == "/api/race/reset":
                 try:
                     snap = ctx.race.reset()

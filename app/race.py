@@ -91,7 +91,6 @@ class RaceEngine:
         self._grid_time_up = False
         self._remaining_sent = {}
         self._lap_id = 0
-        self.active_uid = None
         self._lap_reviews = {}
         self._corrections = []
         self.log = []
@@ -308,11 +307,10 @@ class RaceEngine:
             self.status = "live"
             self.mulai_mono = time.monotonic()
             self.mulai_wall = time.time()
-            # Staggered starts have no shared horn; each driver starts on the
-            # trigger/first passing instead. Manual staggered locks the driver
-            # who actually crosses first, not whoever happens to be first in
-            # the roster. This keeps the operator from rejecting a legitimate
-            # first pass just because the lineup order differs.
+            # Staggered starts have no shared horn; each driver's clock starts
+            # on their own first passing. More than one driver may be on the
+            # track at the same time, so crossings are always attributed to
+            # the transponder that produced them.
             self._event("go", horn=self.cfg["start_mode"] == "grid")
             self._stagger_calls()
             return self.snapshot()
@@ -347,12 +345,6 @@ class RaceEngine:
         p["finish_decoder_ts"] = timestamp
         if not dns:
             p["finish_order"] = timestamp
-        # A finished driver can never produce another counted crossing. Free
-        # the lock immediately so the next manual-staggered driver can claim
-        # it with their first pass.
-        if self.active_uid == p["uid"]:
-            self.active_uid = None
-            self._event("driver_unlock", uid=p["uid"], reason="finish")
         return True
 
     def _emit_driver_finish(self, p):
@@ -479,12 +471,6 @@ class RaceEngine:
                 return reject("Peserta sudah finish", "finished")
             if self.status != "live":
                 return reject("Timing dijeda" if self.status == "paused" else "Sesi tidak berjalan")
-            if (self.cfg["start_mode"] == "staggered"
-                    and self.cfg["stagger_mode"] == "manual"
-                    and self.active_uid and p["uid"] != self.active_uid):
-                active = next((x for x in self.peserta if x["uid"] == self.active_uid), None)
-                label = (active.get("nick") or active.get("name")) if active else "lain"
-                return reject(f"Bukan driver aktif: {label}", "ignored")
             # A race may be started before the decoder has emitted its first
             # clock packet. Anchor the shared race clock to the first valid
             # passing instead of comparing an integer with None.
@@ -507,15 +493,6 @@ class RaceEngine:
             lap_ms = decoder_ts - previous if previous is not None else None
             if lap_ms is not None and lap_ms < self.cfg["min_lap_ms"]:
                 return reject("Di bawah minimum lap")
-            if (self.cfg["start_mode"] == "staggered"
-                    and self.cfg["stagger_mode"] == "manual"
-                    and not self.active_uid):
-                # The first valid crossing claims the manual lock. The next
-                # driver then has to be pulled explicitly, or can claim it
-                # after the previous driver finishes and releases the lock.
-                self.active_uid = p["uid"]
-                self._event("driver_lock", uid=p["uid"], transponder=transponder,
-                            tts_name=p["tts_name"])
             origin = previous is None
             if p["first_decoder_ts"] is None:
                 p["first_decoder_ts"] = decoder_ts
@@ -631,7 +608,6 @@ class RaceEngine:
         self.status = "done"
         self.akhir_wall = time.time()
         self.alasan_selesai = reason
-        self.active_uid = None
         final_rows = self.klasemen()
         self._event("finish", message=reason,
                     results=[{"uid": row.get("uid"), "position": row.get("pos"),
@@ -645,7 +621,7 @@ class RaceEngine:
             self._selesai(alasan)
             return self.snapshot()
 
-    # -- manual corrections and the staggered driver lock -----------------
+    # -- manual lap corrections -------------------------------------------
     def _correction_open(self):
         if self.status not in ("live", "paused", "done"):
             raise ValueError("Koreksi lap hanya tersedia saat race berjalan atau selesai")
@@ -863,8 +839,6 @@ class RaceEngine:
             before = self._snapshot_driver(p)
             self._clear_driver(p)
             self._lap_reviews.pop(uid, None)
-            if self.active_uid == uid:
-                self.active_uid = None
             self._record_correction("reset", uid, {}, before)
             self._after_correction()
             return self.snapshot()
@@ -892,30 +866,6 @@ class RaceEngine:
             if not any(str(item.get("id")) == str(lap_id) for item in meta):
                 raise ValueError("Lap yang ditinjau sudah berubah")
             self._lap_reviews.setdefault(uid, set()).add(str(lap_id))
-            return self.snapshot()
-
-    def kunci_driver(self, uid):
-        with self.lock:
-            if self.status not in ("live", "paused"):
-                raise ValueError("Tarik driver hanya tersedia saat race berjalan")
-            if self.cfg["start_mode"] != "staggered" or self.cfg["stagger_mode"] != "manual":
-                raise ValueError("Kunci driver hanya dipakai pada staggered manual")
-            p = self._driver_for(uid)
-            if p["transponder"] is None:
-                raise ValueError("Driver belum memiliki transponder")
-            if p["finish_decoder_ts"] is not None:
-                raise ValueError("Driver sudah finish")
-            self.active_uid = uid
-            self._event("driver_lock", uid=uid, transponder=p["transponder"],
-                        tts_name=p["tts_name"])
-            return self.snapshot()
-
-    def lepas_driver(self):
-        with self.lock:
-            if self.status not in ("live", "paused"):
-                raise ValueError("Lepas driver hanya tersedia saat race berjalan")
-            self.active_uid = None
-            self._event("driver_unlock")
             return self.snapshot()
 
     def _real_lap_entries(self, p):
@@ -1049,10 +999,6 @@ class RaceEngine:
                         countdown_value=self._last_countdown if countdown else None,
                         countdown_remaining_ms=max(0,int((self._go_due-time.monotonic())*1000)) if countdown else 0,
                         global_laps=self._global_laps, global_best=dict(self._global_best) if self._global_best else None,
-                        active_uid=self.active_uid,
-                        can_lock=(self.status in ("live", "paused")
-                                  and self.cfg["start_mode"] == "staggered"
-                                  and self.cfg["stagger_mode"] == "manual"),
                         can_correct=can_correct,
                         warnings=self._warnings(),
                         corrections=[{k: v for k, v in item.items() if k != "before"}

@@ -44,8 +44,16 @@ function sigma(a){
 }
 function mmss(v){
   if(v == null || v === '') return '—';
-  if(v >= 60) return Math.round(v/60) + ' menit';
-  return v + ' detik';
+  const total = Math.max(0, Math.round(Number(v) || 0));
+  if(total >= 3600){
+    const h = Math.floor(total/3600), m = Math.floor(total%3600/60), s = total%60;
+    return h + ' jam' + (m ? ' ' + m + ' menit' : '') + (s ? ' ' + s + ' detik' : '');
+  }
+  if(total >= 60){
+    const m = Math.floor(total/60), s = total%60;
+    return m + ' menit' + (s ? ' ' + s + ' detik' : '');
+  }
+  return total + ' detik';
 }
 
 /* ============================================================================
@@ -54,7 +62,7 @@ function mmss(v){
 /* Rute yang memakai POST walau tanpa badan permintaan. Tanpa daftar ini,
    fetch memakai GET dan rute POST akan menjawab 404. */
 const RUTE_POST = ['/api/practice/close','/api/practice/delete','/api/race/track','/api/race/cfg','/api/race/peserta',
-  '/api/race/start','/api/race/go','/api/race/pass','/api/race/finish','/api/race/lap','/api/race/lock',
+  '/api/race/start','/api/race/go','/api/race/pass','/api/race/finish','/api/race/lap',
   '/api/race/reset','/api/race/resume','/api/race/save','/api/race/discard','/api/race/upload',
   '/api/track','/api/track/delete','/api/tracks/sync','/api/preset','/api/preset/delete'];
 async function api(path, body){
@@ -192,57 +200,35 @@ function renderPresetSelect(){
   sel.disabled=!!sesi&&sesi.status!=='idle';
   $('gearBtnTop').disabled=!!sesi&&sesi.status!=='idle';
 }
-function driverByUid(uid){
-  return ((sesi && sesi.klasemen) || []).find(p => p.uid === uid)
-    || ((sesi && sesi.peserta) || []).find(p => p.uid === uid)
-    || null;
-}
 function renderChips(){
   const c = (sesi && sesi.cfg) || {};
-  const target = c.target === 'time'
-    ? `waktu ${mmss(c.value)}`
-    : `${c.value} lap`;
-  const rank = RANK_LABEL[c.rank] || c.rank;
-  const mulai = c.start_mode === 'grid' ? 'grid bersamaan'
-    : c.stagger_mode === 'manual' ? 'bergiliran · manual' : 'bergiliran · otomatis';
-  const lapFinish = c.target === 'laps'
-    ? (c.lap_finish_mode === 'all_laps' ? 'semua lap' : 'lap berjalan') : null;
-  const chips = [
-    ['Target', target], ['Urutan', rank], ['Mulai', mulai],
-    ['Minimum lap', ((trackAktif()?.min_lap_ms||1500)/1000)+' detik'], ['Timing', 'YurLaps Decoder']
-  ];
-  if(lapFinish) chips.push(['Finis', lapFinish]);
-  let html = chips.map(([k,v]) => `<span class="chip">${k}: <b>${esc(v)}</b></span>`).join('');
   const t = trackAktif();
-  if(t && !t.loop_width_m) html += `<span class="chip warn">Lebar loop belum diisi — km/h tidak dihitung</span>`;
-  if(!state.peserta.length) html += `<span class="chip warn">Belum ada peserta</span>`;
+  const target = c.target === 'time'
+    ? `Batas waktu ${mmss(c.value)}`
+    : `${c.value} lap`;
+  const start = c.start_mode === 'grid' ? 'Grid' : 'Bergiliran';
+  const call = c.stagger_mode === 'auto'
+    ? 'Otomatis · ' + (Number(c.stagger_gap_ms || 10000) / 1000) + ' detik'
+    : 'Manual';
+  const finish = c.target === 'time' ? 'Waktu habis'
+    : (c.lap_finish_mode === 'all_laps' ? 'Semua lap' : 'Lap berjalan');
+  const items = [
+    ['Target', target],
+    ['Peringkat', RANK_LABEL[c.rank] || c.rank || '—'],
+    ['Start', start]
+  ];
+  if(c.start_mode === 'staggered') items.push(['Panggilan', call]);
+  items.push(['Finis', finish]);
+  items.push(['Minimum lap', ((t?.min_lap_ms || 1500) / 1000) + ' detik']);
+  let html = items.map(([k, v]) =>
+    `<span class="meta-item"><span>${esc(k)}</span><b>${esc(v)}</b></span>`).join('');
+  if(t && !t.loop_width_m)
+    html += '<span class="meta-item meta-warn"><span>Kecepatan</span><b>Lebar loop belum diisi</b></span>';
+  if(!state.peserta.length)
+    html += '<span class="meta-item meta-warn"><span>Peserta</span><b>Belum dipilih</b></span>';
   $('chipsInfo').innerHTML = html;
-  $('qrTitle').textContent = (c.nama || 'Quick Race') + (t ? ' · ' + t.name : '');
-  renderLockChip();
-}
-function renderLockChip(){
-  const chip=$('lockChip');
-  if(!chip)return;
-  const can=!!(sesi&&sesi.can_lock);
-  chip.hidden=!can;
-  if(!can)return;
-  const active=driverByUid(sesi.active_uid);
-  const select=$('lockDriver');
-  const choices=((sesi&&sesi.klasemen)||[]).filter(p=>p.transponder!=null&&!p.finish_decoder_ts);
-  $('lockName').textContent=active?(active.nick||active.name)
-    :(choices.length?'otomatis saat passing':'tidak ada driver tersisa');
-  const activeListed=choices.some(p=>p.uid===sesi.active_uid);
-  const signature=choices.map(p=>`${p.uid}:${p.result_status||''}:${p.finish_decoder_ts||''}`).join('|')
-    +`@${sesi.active_uid||''}`;
-  if(select.dataset.signature!==signature){
-    const placeholder=sesi.active_uid&&!activeListed
-      ?'<option value="">Driver aktif sudah finish — lepaskan</option>'
-      :'<option value="">Pilih driver</option>';
-    select.innerHTML=placeholder+choices.map(p=>`<option value="${esc(p.uid)}">${esc((p.nick||p.name))}${p.result_status==='DNS'?' · DNS':''}</option>`).join('');
-    select.dataset.signature=signature;
-  }
-  select.value=sesi.active_uid&&activeListed?sesi.active_uid:'';
-  $('lockRelease').disabled=!sesi.active_uid;
+  $('qrTitle').textContent = presetAktif()?.name || c.nama || 'Quick Race';
+  $('sessionSub').textContent = (t ? t.name : 'Track belum dipilih') + ' · ' + state.peserta.length + ' peserta';
 }
 function unresolvedWarnings(){
   return ((sesi && sesi.warnings) || []).filter(w=>!w.reviewed);
@@ -269,17 +255,23 @@ function raceCells(p,i){
   const nc=p.classification==='NC';
   const done=sesi&&sesi.status==='done';
   let status='';
-  if(nc)status+='<span class="badge-nc">NC</span>';
+  if(nc)status+=' <span class="badge-nc">NC</span>';
   if(p.result_status&&p.result_status!=='FIN'&&(done||!nc))
-    status+=`<span class="outside">${esc(p.result_status)}</span>`;
-  const medal=!nc&&p.pos<=3?['gold','silver','bronze'][p.pos-1]:null;
+    status+=` <span class="outside">${esc(p.result_status)}</span>`;
+  const pos=Number(p.pos)||i+1;
+  const change=p.change>0
+    ? `<span class="chg up" title="Naik ${p.change} posisi">▲${p.change}</span>`
+    : p.change<0
+      ? `<span class="chg down" title="Turun ${Math.abs(p.change)} posisi">▼${Math.abs(p.change)}</span>`
+      : '<span class="chg">—</span>';
   const lap=p.n_lap??(p.laps||[]).length;
   const est=p.synthetic_laps?` <span class="est-tag" title="${p.synthetic_laps} lap estimasi tidak dihitung untuk pace">+${p.synthetic_laps} est</span>`:'';
-  return `<td class="pos">${medal?`<span class="rank-dot ${medal}">${p.pos}</span>`:(p.pos||i+1)}</td>
-<td>${p.change>0?'▲'+p.change:p.change<0?'▼'+Math.abs(p.change):'—'}</td>
-<td class="nm">${esc(p.nick || p.name)} ${status}<small>#${p.no || i+1} · TP ${p.transponder ?? '—'}</small></td>
-<td class="num">${lap}${est}</td><td class="num metric">${fmtLap(p[meta.key])}</td>
-<td class="num">${fmtGap(p.gap_leader)}</td>`;
+  return `<td class="pos"><b>${pos}</b>${change}</td>
+<td class="nm"><span class="nm-line">${esc(p.nick || p.name)}${status}</span><small>#${p.no || i+1} · TP ${p.transponder ?? '—'}</small></td>
+<td class="num">${lap}${est}</td>
+<td class="num metric">${fmtLap(p[meta.key])}</td>
+<td class="num">${fmtGap(p.gap_leader)}</td>
+<td class="cue"><span class="cue-label">Detail</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></td>`;
 }
 function renderBoard(){
   const body = $('boardBody');
@@ -287,35 +279,64 @@ function renderBoard(){
   const baris = (sesi && sesi.klasemen) || [];
   if(!baris.length){
     kosong.style.display = ''; tabel.style.display = 'none';
+    state.selectedUid = null;
     $('detailCard').hidden = true;
+    $('boardHint').textContent = 'Klik baris driver untuk membuka detail.';
     return;
   }
   kosong.style.display = 'none'; tabel.style.display = '';
   const mode=(sesi&&sesi.cfg&&sesi.cfg.rank)||'result';
   const meta=RANK_META[mode]||RANK_META.result;
-  $('boardHead').innerHTML='<tr><th>Pos</th><th>Chg</th><th>Pembalap / transponder</th>'
-    +`<th>Lap</th><th>${esc(meta.label)}</th><th>Gap ∑</th></tr>`;
+  $('boardHead').innerHTML='<tr><th>Pos</th><th>Driver</th>'
+    +`<th>Lap</th><th>${esc(meta.label)}</th><th>Gap</th><th></th></tr>`;
   const positions=new Map([...body.querySelectorAll('tr.row')].map(row=>[row.dataset.uid,row.getBoundingClientRect().top]));
+  if(state.selectedUid&&!baris.some(p=>p.uid===state.selectedUid)) state.selectedUid=null;
   body.innerHTML=baris.map((p,i)=>{
     const flash=previousLaps.has(p.uid)&&p.n_lap>previousLaps.get(p.uid);previousLaps.set(p.uid,p.n_lap);
     const nc=p.classification==='NC';
-    return `<tr class="row ${state.selectedUid===p.uid?'sel':''} ${flash?'lap-flash':''} ${nc?'nc':''}" data-uid="${esc(p.uid)}">${raceCells(p,i)}</tr>`;
+    return `<tr class="row ${state.selectedUid===p.uid?'sel open':''} ${flash?'lap-flash':''} ${nc?'nc':''}" data-uid="${esc(p.uid)}" aria-expanded="${state.selectedUid===p.uid?'true':'false'}">${raceCells(p,i)}</tr>`;
   }).join('');
 
   body.querySelectorAll('tr.row').forEach(tr => {
-    const top=positions.get(tr.dataset.uid),delta=top==null?0:top-tr.getBoundingClientRect().top;
+    const uid=tr.dataset.uid;
+    const top=positions.get(uid),delta=top==null?0:top-tr.getBoundingClientRect().top;
     if(delta&&tr.animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)tr.animate([{transform:`translateY(${delta}px)`},{transform:'none'}],{duration:280,easing:'ease-out'});
-    tr.onclick = () => {state.selectedUid=tr.dataset.uid;renderBoard();renderDetail();};
+    tr.tabIndex=0;
+    tr.onclick = () => toggleDetail(uid);
+    tr.onkeydown = e => {
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleDetail(uid);}
+    };
+    if(tr.setAttribute)tr.setAttribute('aria-expanded',state.selectedUid===uid?'true':'false');
   });
+  $('boardHint').textContent=state.selectedUid
+    ? 'Klik baris lagi atau tekan Esc untuk menutup detail.'
+    : 'Klik baris driver untuk membuka detail.';
+}
+
+function toggleDetail(uid){
+  state.selectedUid = state.selectedUid===uid ? null : uid;
+  renderBoard();renderDetail();
+  if(state.selectedUid){
+    const card=$('detailCard');
+    if(card&&typeof card.scrollIntoView==='function')card.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
+}
+function tutupDetail(){
+  if(!state.selectedUid)return;
+  const uid=state.selectedUid;
+  state.selectedUid=null;
+  renderBoard();renderDetail();
+  let row=null;
+  $('boardBody').querySelectorAll('tr.row').forEach(tr=>{if(tr.dataset.uid===uid)row=tr;});
+  if(row&&typeof row.focus==='function')row.focus({preventScroll:true});
 }
 
 function renderDetail(){
-  const p = ((sesi && sesi.klasemen) || []).find(x => x.uid === state.selectedUid)
-         || ((sesi && sesi.klasemen) || [])[0];
+  const p = ((sesi && sesi.klasemen) || []).find(x => x.uid === state.selectedUid);
   const card = $('detailCard');
   if(!p){ card.hidden = true; return; }
   card.hidden = false;
-  $('dNama').textContent = p.no;
+  $('dNama').textContent = '#' + (p.no || '—');
   $('dAv').textContent = (p.nick || p.name).slice(0,2).toUpperCase();
   $('dPanggil').textContent = p.nick || p.name;
   $('dLengkap').textContent = p.transponder == null
@@ -350,8 +371,8 @@ function renderDetail(){
 function renderLog(){
   const log=sesi?.log||[];
   $('pLogN').textContent=log.length+' terakhir';
-  const labels={origin:'Start clock',lap:'Lap tercatat',finished:'Sudah finish',ignored:'Diabaikan'};
-  $('pLog').innerHTML=log.length?'<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Clock ms</th></tr></thead><tbody>'+log.map(e=>`<tr class="${e.skip?'skip':''}"><td class="nm">${esc(e.nama)}<small>TP ${esc(e.transponder)}</small></td><td title="${esc(e.alasan||'')}">${esc(e.alasan||labels[e.status]||(e.skip?'Diabaikan':'Lap '+e.lap))}</td><td class="num">${numeric(e.rssi,1)}</td><td class="num">${numeric(e.hit_count)}</td><td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')+'</tbody></table></div>':'<div class="note">Belum ada passing pada tampilan ini. Setiap passing, termasuk yang diabaikan, dicatat di sini.</div>';
+  const labels={origin:'Start clock',lap:'Lap tercatat',finished:'Finish',ignored:'Diabaikan'};
+  $('pLog').innerHTML=log.length?'<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Waktu decoder</th></tr></thead><tbody>'+log.map(e=>`<tr class="${e.skip?'skip':''}"><td class="nm">${esc(e.nama)}<small>TP ${esc(e.transponder)}</small></td><td title="${esc(e.alasan||'')}">${esc(e.alasan||labels[e.status]||(e.skip?'Diabaikan':'Lap '+e.lap))}</td><td class="num">${numeric(e.rssi,1)}</td><td class="num">${numeric(e.hit_count)}</td><td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')+'</tbody></table></div>':'<div class="note">Belum ada passing pada tampilan ini. Setiap passing, termasuk yang diabaikan, dicatat di sini.</div>';
 }
 
 /* ============================================================================
@@ -662,26 +683,27 @@ $('rSave').onclick = async () => {
    PRESET: satu editor untuk buat, ubah, duplikat, dan hapus.
    ========================================================================== */
 let editPresetId=null;
+let lastLapValue=10,lastTimeValue=180;
 const rankHelp={
-  result:'Result: total waktu race sampai crossing/finish terakhir. Grid dihitung dari GO; Staggered dari passing pertama masing-masing driver. Jumlah lap tetap menjadi urutan pertama.',
-  best:'Best lap: satu lap penuh tercepat. Cocok untuk qualifying; lap pembuka tidak dihitung.',
-  top3:'Top 3 laps average: rata-rata tiga lap penuh tercepat. Driver baru memiliki nilai setelah menyelesaikan tiga lap nyata.',
-  top5:'Top 5 laps average: rata-rata lima lap penuh tercepat. Driver baru memiliki nilai setelah menyelesaikan lima lap nyata.',
-  consecutive:'Top 3 consecutive laps: rata-rata terbaik dari tiga lap penuh berurutan. Mengutamakan pace yang konsisten.',
-  consecutive5:'Top 5 consecutive laps: rata-rata terbaik dari lima lap penuh berurutan. Lap estimasi memutus rangkaian.'
+  result:'Total waktu dari clock mulai sampai finis. Jumlah lap tetap menjadi urutan pertama.',
+  best:'Satu lap penuh tercepat. Lap pembuka tidak dihitung.',
+  top3:'Rata-rata tiga lap penuh tercepat. Butuh minimal tiga lap nyata.',
+  top5:'Rata-rata lima lap penuh tercepat. Butuh minimal lima lap nyata.',
+  consecutive:'Rata-rata tiga lap berurutan terbaik. Lap estimasi memutus rangkaian.',
+  consecutive5:'Rata-rata lima lap berurutan terbaik. Lap estimasi memutus rangkaian.'
 };
 const RANK_META={
   position:{label:'Posisi lintasan',key:'total_ms'},
-  result:{label:'Total',key:'total_ms'},
-  best:{label:'Best lap',key:'best_ms'},
-  top3:{label:'Top3 avg',key:'top3_ms'},
-  top5:{label:'Top5 avg',key:'top5_ms'},
-  consecutive:{label:'Top3 cons.',key:'consecutive_ms'},
-  consecutive5:{label:'Top5 cons.',key:'consecutive5_ms'}
+  result:{label:'Total waktu',key:'total_ms'},
+  best:{label:'Lap tercepat',key:'best_ms'},
+  top3:{label:'Rata-rata 3 lap',key:'top3_ms'},
+  top5:{label:'Rata-rata 5 lap',key:'top5_ms'},
+  consecutive:{label:'3 lap berurutan',key:'consecutive_ms'},
+  consecutive5:{label:'5 lap berurutan',key:'consecutive5_ms'}
 };
-const RANK_LABEL={position:'Posisi lintasan (lama)',result:'Result · total waktu',
-  best:'Best lap',top3:'Rata² 3 lap tercepat',top5:'Rata² 5 lap tercepat',
-  consecutive:'3 lap berurutan',consecutive5:'5 lap berurutan'};
+const RANK_LABEL={position:'Posisi lintasan (lama)',result:'Total waktu',
+  best:'Lap tercepat',top3:'Rata-rata 3 lap tercepat',top5:'Rata-rata 5 lap tercepat',
+  consecutive:'3 lap berurutan terbaik',consecutive5:'5 lap berurutan terbaik'};
 function presetConfig(p){
   const v=p||{},target=v.target||'time';
   const value=v.value ?? (target==='time'?180:10);
@@ -700,30 +722,42 @@ function presetConfig(p){
 }
 function pilihChip(wrapId,v){document.querySelectorAll('#'+wrapId+' button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(v)));}
 function targetChoice(){return document.querySelector('#setTarget button.on')?.dataset.v||'laps';}
+function durasiDetik(h,m,s){return Number(h||0)*3600+Number(m||0)*60+Number(s||0);}
 function isiNilai(target,value){
-  const el=$('setValue');
-  el.type=target==='time'?'text':'number';
-  if(target==='time'){
-    el.removeAttribute('min');el.removeAttribute('step');el.inputMode='numeric';el.placeholder='05:00';
-    el.value=pad(Math.floor(Number(value||180)/60))+':'+pad(Number(value||180)%60);
-  }else{el.min='1';el.step='1';el.inputMode='numeric';el.value=value||10;}
-  $('setTargetLbl').textContent=target==='time'?'Target waktu (menit:detik)':'Target lap';
-  $('setValueHelp').textContent=target==='time'?'Contoh: 05:30 untuk 5 menit 30 detik. Waktu habis selalu menyelesaikan lap yang sedang berjalan.':'Masukkan jumlah lap penuh. Passing pertama membuka clock; passing kedua menghasilkan lap 1.';
-  $('lapFinishField').hidden=target!=='laps';
+  const time=target==='time';
+  $('lapStepper').hidden=time;
+  $('durationField').hidden=!time;
+  $('setTargetLbl').textContent=time?'Batas waktu':'Jumlah lap';
+  if($('setTargetLbl').setAttribute)$('setTargetLbl').setAttribute('for',time?'setHours':'setValue');
+  if(time){
+    const sec=Math.max(1,Number(value)||180);
+    $('setHours').value=Math.floor(sec/3600);
+    $('setMinutes').value=Math.floor(sec%3600/60);
+    $('setSeconds').value=sec%60;
+  }else{
+    $('setValue').value=Math.max(1,Math.min(999,Number(value)||10));
+  }
 }
 function presetExplanations(){
   const stagger=$('setStart').value==='staggered';
-  const forceAll=stagger&&targetChoice()==='laps';
+  const target=targetChoice();
+  const forceAll=stagger&&target==='laps';
   $('staggerField').hidden=!stagger;
   $('staggerGapField').hidden=!stagger||$('setStagger').value!=='auto';
-  $('lapFinishField').hidden=targetChoice()!=='laps';
+  $('lapFinishField').hidden=target!=='laps';
   if(forceAll)$('setLapFinish').value='all_laps';
   $('setLapFinish').disabled=forceAll;
-  $('lapFinishHelp').textContent=forceAll
-    ?'Staggered memakai start satu per satu, jadi setiap driver wajib menyelesaikan semua lap target. Pilihan finis di lap berjalan hanya untuk Grid.'
-    :'Finis di lap berjalan: driver pertama yang mencapai target memicu semua driver menyelesaikan lap mereka saat itu; selisih bisa +1, +2 lap. Selesaikan semua lap: setiap driver harus mencapai jumlah lap target.';
-  $('setStartHelp').textContent=stagger?'Driver start satu per satu. Passing pertama membuka clock pribadi dan tidak dihitung sebagai lap.':'Semua driver start pada GO. Clock dan batas waktu berjalan global dari GO; passing pertama setiap driver adalah baseline lap, bukan lap 1.';
-  $('setRankHelp').textContent=rankHelp[$('setRank').value]||'';
+  $('lapFinishHelp').dataset.help=forceAll
+    ?'Format bergiliran mewajibkan semua driver menyelesaikan jumlah lap target.'
+    :'Lap berjalan: driver pertama yang mencapai target mengakhiri race; selisih lap bisa terjadi. Semua lap: setiap driver harus menyelesaikan jumlah lap target.';
+  $('clockTrigger').textContent=stagger?'Passing pertama':'GO';
+  $('clockHelp').dataset.help=stagger
+    ?'Clock mulai dari passing pertama masing-masing driver, bukan saat nama dipanggil.'
+    :'Clock Grid berjalan global sejak GO dan berhenti saat race dihentikan.';
+  $('setValueHelp').dataset.help=target==='time'
+    ?'Isi jam, menit, dan detik. Waktu habis tetap menyelesaikan lap yang sedang berjalan.'
+    :'Jumlah lap penuh yang harus diselesaikan. Passing pertama hanya membuka clock.';
+  $('setRankHelp').dataset.help=rankHelp[$('setRank').value]||'';
 }
 function fillPreset(p){
   const c=presetConfig(p);
@@ -755,21 +789,43 @@ $('presetDelete').onclick=async()=>{
   if(!confirm('Hapus preset "'+p.name+'"? Hasil race lama tetap tersimpan.'))return;
   try{const r=await api('/api/preset/delete',{id:p.id});DATA.preset=r.presets||[];state.presetId=DATA.preset[0]?.id||null;await applyPreset(state.presetId);bukaSetting(state.presetId);toast('Preset dihapus');}catch(e){gagal(e);}
 };
-$('setCancel').onclick=()=>{$('modalSetting').hidden=true;};
-document.querySelectorAll('#setTarget button').forEach(b=>b.onclick=()=>{pilihChip('setTarget',b.dataset.v);isiNilai(b.dataset.v,b.dataset.v==='time'?180:10);});
+function tutupPreset(){
+  $('modalSetting').hidden=true;
+  hideHelp();
+}
+$('setCancel').onclick=tutupPreset;
+$('setClose').onclick=tutupPreset;
+function ubahLap(delta){
+  const el=$('setValue');
+  el.value=Math.max(1,Math.min(999,(Number(el.value)||1)+delta));
+}
+$('lapMinus').onclick=()=>ubahLap(-1);
+$('lapPlus').onclick=()=>ubahLap(1);
+document.querySelectorAll('#setTarget button').forEach(b=>b.onclick=()=>{
+  if(targetChoice()==='time')lastTimeValue=durasiDetik($('setHours').value,$('setMinutes').value,$('setSeconds').value);
+  else lastLapValue=Number($('setValue').value)||10;
+  pilihChip('setTarget',b.dataset.v);
+  isiNilai(b.dataset.v,b.dataset.v==='time'?Math.max(1,lastTimeValue):Math.max(1,lastLapValue));
+  presetExplanations();
+});
 $('setStart').onchange=presetExplanations;
 $('setStagger').onchange=presetExplanations;$('setRank').onchange=presetExplanations;
 function readPresetForm(){
-  const target=targetChoice(),raw=$('setValue').value.trim();let value;
+  const target=targetChoice();let value;
   if(target==='time'){
-    const match=/^(\d{1,4}):([0-5]\d)$/.exec(raw);
-    if(!match){toast('Isi waktu dengan format menit:detik, misalnya 05:30');$('setValue').focus();return null;}
-    value=Number(match[1])*60+Number(match[2]);
-  }else value=Number(raw);
+    const h=Number($('setHours').value||0),m=Number($('setMinutes').value||0),s=Number($('setSeconds').value||0);
+    if(![h,m,s].every(Number.isInteger)||h<0||h>24||m<0||m>59||s<0||s>59){
+      toast('Isi batas waktu dengan jam, menit, dan detik yang benar');$('setHours').focus();return null;
+    }
+    value=durasiDetik(h,m,s);
+  }else{
+    value=Number($('setValue').value);
+    if(!Number.isInteger(value)||value<1||value>999){toast('Jumlah lap harus 1 sampai 999');$('setValue').focus();return null;}
+  }
   const cd=Number($('setCd').value),gap=Number($('setStaggerGap').value);
   if(!Number.isInteger(value)||value<1){toast('Target harus lebih dari nol');return null;}
-  if(target==='time'&&value>86400){toast('Target waktu maksimal 24 jam');$('setValue').focus();return null;}
-  if(!Number.isInteger(cd)||cd<5||cd>15){toast('Countdown harus 5 sampai 15 angka');return null;}
+  if(target==='time'&&value>86400){toast('Batas waktu maksimal 24 jam');$('setHours').focus();return null;}
+  if(!Number.isInteger(cd)||cd<5||cd>15){toast('Hitung mundur harus 5 sampai 15 angka');return null;}
   if(!Number.isFinite(gap)||gap<1){toast('Jeda panggilan minimal 1 detik');return null;}
   if(gap>600){toast('Jeda panggilan maksimal 600 detik');$('setStaggerGap').focus();return null;}
   const name=$('setName').value.trim();if(!name){toast('Nama preset wajib diisi');return null;}
@@ -785,7 +841,7 @@ $('presetForm').onsubmit=async e=>{
   e.preventDefault();const body=readPresetForm();if(!body)return;
   if(editPresetId)body.id=editPresetId;
   $('setSave').disabled=true;
-  try{const r=await api('/api/preset',body);DATA.preset=r.presets||[];state.presetId=r.preset.id;await applyPreset(state.presetId);$('modalSetting').hidden=true;toast('Preset disimpan dan aktif');}catch(err){gagal(err);}finally{$('setSave').disabled=false;}
+  try{const r=await api('/api/preset',body);DATA.preset=r.presets||[];state.presetId=r.preset.id;await applyPreset(state.presetId);tutupPreset();toast('Preset disimpan dan aktif');}catch(err){gagal(err);}finally{$('setSave').disabled=false;}
 };
 async function applyPreset(id){
   const p=DATA.preset.find(x=>x.id===id);if(!p)return;
@@ -1359,16 +1415,6 @@ async function lapAction(action,payload){
     if(before!=='done'&&sesi.status==='done')selesaiTampil();
   }catch(e){gagal(e);}
 }
-async function pullDriver(){
-  const uid=$('lockDriver').value;
-  if(!uid){toast('Pilih driver yang akan ditarik');return;}
-  try{sesi=(await api('/api/race/lock',{action:'set',uid})).race;renderAll();toast('Driver aktif dipindahkan');}
-  catch(e){gagal(e);}
-}
-async function releaseDriver(){
-  try{sesi=(await api('/api/race/lock',{action:'release'})).race;renderAll();toast('Kunci driver dilepas');}
-  catch(e){gagal(e);}
-}
 $('lapDriver').onchange=()=>{lapModalUid=$('lapDriver').value;renderLapModal();};
 $('lapClose').onclick=()=>{$('modalLap').hidden=true;};
 $('lapUndo').onclick=()=>lapAction('undo',{});
@@ -1387,8 +1433,67 @@ $('lapReviewAll').onclick=async()=>{
 };
 $('warnOpen').onclick=()=>openLapModal(unresolvedWarnings()[0]?.uid);
 $('dCorrect').onclick=()=>openLapModal(state.selectedUid);
-$('lockPull').onclick=pullDriver;
-$('lockRelease').onclick=releaseDriver;
+$('dClose').onclick=tutupDetail;
+
+/* ============================================================================
+   HELP: penjelasan singkat di balik tombol ?, tampil saat hover/fokus/klik.
+   ========================================================================== */
+let helpStuck=null;
+function helpButton(target){
+  return target&&target.closest?target.closest('.help[data-help]'):null;
+}
+function placeHelp(btn){
+  const tip=$('helpTip');
+  if(!tip)return;
+  tip.textContent=btn.dataset.help||'';
+  tip.hidden=false;
+  const rect=btn.getBoundingClientRect();
+  const vw=window.innerWidth||1024,vh=window.innerHeight||768;
+  const width=Math.min(280,vw-24);
+  tip.style.maxWidth=width+'px';
+  const tw=Math.min(width,tip.offsetWidth||width),th=tip.offsetHeight||60;
+  const left=Math.min(Math.max(12,rect.left+rect.width/2-tw/2),vw-tw-12);
+  let top=rect.bottom+8;
+  if(top+th>vh-12)top=Math.max(12,rect.top-th-8);
+  tip.style.left=left+'px';tip.style.top=top+'px';
+}
+function hideHelp(){
+  const tip=$('helpTip');if(tip)tip.hidden=true;
+  if(helpStuck){helpStuck.classList.remove('on');helpStuck=null;}
+}
+function toggleHelp(btn){
+  const tip=$('helpTip');
+  if(helpStuck===btn&&tip&&!tip.hidden){hideHelp();return;}
+  if(helpStuck)helpStuck.classList.remove('on');
+  helpStuck=btn;btn.classList.add('on');placeHelp(btn);
+}
+document.addEventListener('click',e=>{
+  const btn=helpButton(e.target);
+  if(btn){e.preventDefault();e.stopPropagation();toggleHelp(btn);return;}
+  if(helpStuck)hideHelp();
+});
+document.addEventListener('mouseover',e=>{
+  const btn=helpButton(e.target);
+  if(btn&&!helpStuck)placeHelp(btn);
+});
+document.addEventListener('mouseout',e=>{
+  const btn=helpButton(e.target);
+  if(btn&&!helpStuck){const tip=$('helpTip');if(tip)tip.hidden=true;}
+});
+document.addEventListener('focusin',e=>{
+  const btn=helpButton(e.target);
+  if(btn&&!helpStuck)placeHelp(btn);
+});
+document.addEventListener('focusout',e=>{
+  const btn=helpButton(e.target);
+  if(btn&&!helpStuck){const tip=$('helpTip');if(tip)tip.hidden=true;}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  if(state.selectedUid){tutupDetail();return;}
+  if(helpStuck){hideHelp();return;}
+  if(!$('modalSetting').hidden)tutupPreset();
+});
 
 /* ============================================================================
    AKSI TOMBOL QUICK RACE
@@ -1434,20 +1539,6 @@ function renderAll(){
   if(sesi){
     const belum = (DATA.ringkasan && DATA.ringkasan.belum_terkirim) || 0;
     $('pilltxt').textContent = 'Offline — ' + belum + ' sesi menunggu sinkronisasi';
-    if(sesi.status === 'live'){
-      $('liveTag').className = 'live';
-      $('liveTag').innerHTML = '<i></i>LIVE';
-    } else if(sesi.status === 'paused'){
-      $('liveTag').className='live idle';$('liveTag').innerHTML='<i></i>TIMING DIJEDA';
-    } else if(sesi.status === 'countdown'){
-      $('liveTag').className='live idle';$('liveTag').innerHTML='<i></i>COUNTDOWN';
-    } else if(sesi.status === 'done'){
-      $('liveTag').className = 'live idle';
-      $('liveTag').innerHTML = '<i></i>SELESAI';
-    } else {
-      $('liveTag').className = 'live idle';
-      $('liveTag').innerHTML = '<i></i>SIAP';
-    }
   }
   renderHistFilter();
   renderAccount();

@@ -1,7 +1,24 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'../app/static');
-function element(){return {value:'',checked:false,hidden:false,disabled:false,textContent:'',innerHTML:'',style:{},dataset:{},classList:{toggle(){},add(){},remove(){}},handlers:{},addEventListener(k,fn){this.handlers[k]=fn;},querySelectorAll(){return [];},replaceChildren(){},appendChild(){}};}
+function element(){return {value:'',checked:false,hidden:false,disabled:false,textContent:'',innerHTML:'',style:{},dataset:{},__rows:new Map(),__rowHtml:null,
+ classList:{toggle(){},add(){},remove(){},contains(){return false;}},handlers:{},addEventListener(k,fn){this.handlers[k]=fn;},
+ querySelectorAll(sel){
+  if(sel==='tr.row'){
+   const html=String(this.innerHTML||'');
+   if(html!==this.__rowHtml){
+    this.__rowHtml=html;this.__rows.clear();
+    for(const m of html.matchAll(/<tr class="row([^"]*)" data-uid="([^"]+)"/g)){
+     const row=element();row.dataset.uid=m[2];row.className='row'+m[1];
+     row.setAttribute=()=>{};row.focus=()=>{this.__focused=row;};row.getBoundingClientRect=()=>({top:0});
+     this.__rows.set(m[2],row);
+    }
+   }
+   return [...this.__rows.values()];
+  }
+  return [];
+ },
+ querySelector(){return null;},replaceChildren(){},appendChild(){}};}
 function harness(settings={}){
  const nodes=new Map(),intervals=[],spoken=[],tones=[],requests=[],sources=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
@@ -101,7 +118,7 @@ test('race controls enforce finish then explicit reset and lock paused settings'
 function appHarness(overrides={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
  const nodes=new Map(ids.map(id=>[id,{...element(),options:[],setAttribute(){},focus(){},getBoundingClientRect:()=>({top:0}),querySelector:()=>null}]));
- const intervals=[],calls=[],failures=[],lapBodies=[],lockBodies=[];
+ const intervals=[],calls=[],failures=[],lapBodies=[],listeners={};
  let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
  Object.assign(now,JSON.parse(JSON.stringify(overrides)));
  const practice={active:true,idle_seconds:120,session:{track_name:'Real track'},active_sessions:[{id:'s',track_name:'Real track',started_at:100,drivers:[{driver_id:'owner',transponder:12,name:'Irul original',nickname:'Irul',laps_ms:[10000,11000,9000],passings:[{seq:1,lap_ms:10000,rssi:-26,hit_count:5,pass_duration_us:90000,speed_kmh:12}]}]}]};
@@ -120,16 +137,16 @@ function appHarness(overrides={}){
    if(body.action==='review')now.warnings=(now.warnings||[]).map(w=>String(w.lap_id)===String(body.lap_id)?{...w,reviewed:true}:w);
    else now.corrections=[...(now.corrections||[]),{action:body.action,uid:body.uid}];
    data.race=clone(now);}
-  else if(route==='/api/race/lock'){lockBodies.push(body);now.active_uid=body.action==='release'?null:body.uid;data.race=clone(now);}
+  else if(route==='/api/race/lock'){data.error='Rute lock sudah dihapus';data.ok=false;}
   else if(route==='/api/race/discard'){now.discarded=true;now.can_reset=true;data.race=clone(now);}
   else if(route==='/api/race/save'){now.saved_id='saved';now.can_reset=true;data.tersimpan={nama:'Final'};}
   else if(route==='/api/race/reset'){now.status='idle';now.can_reset=false;data.race=clone(now);}
   else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}
   return {ok:true,status:200,json:async()=>data};};
- const document={getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
+ const document={getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
- context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true})};vm.createContext(context);vm.runInContext(quick,context);
- return {nodes,calls,failures,intervals,lapBodies,lockBodies,getRace:()=>now};
+ context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(quick,context);
+ return {nodes,calls,failures,intervals,lapBodies,listeners,getRace:()=>now};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -155,11 +172,21 @@ test('compact leaderboard uses the active rank and tags NC plus estimated laps',
   start_mode:'grid',rank:'top5',cd:5},klasemen:[row]});
  for(let i=0;i<12;i++)await settle();
  assert.deepEqual(h.failures,[]);
- assert.match(h.nodes.get('boardHead').innerHTML,/Top5 avg/);
+ assert.match(h.nodes.get('boardHead').innerHTML,/Rata-rata 5 lap/);
  assert.match(h.nodes.get('boardBody').innerHTML,/NC/);
  assert.match(h.nodes.get('boardBody').innerHTML,/DNF/);
  assert.match(h.nodes.get('boardBody').innerHTML,/\+1 est/);
+ assert.match(h.nodes.get('boardHint').textContent,/Klik baris driver/);
+ assert.equal(h.nodes.get('detailCard').hidden,true);
+ const first=h.nodes.get('boardBody').querySelectorAll('tr.row')[0];
+ first.onclick();
+ assert.equal(h.nodes.get('detailCard').hidden,false);
  assert.match(h.nodes.get('dStatus').textContent,/NC · DNF/);
+ first.onclick();
+ assert.equal(h.nodes.get('detailCard').hidden,true);
+ first.onclick();
+ h.listeners.keydown[0]({key:'Escape'});
+ assert.equal(h.nodes.get('detailCard').hidden,true);
 });
 test('warning strip persists until the reviewed snapshot and opens the correction modal',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
@@ -177,9 +204,9 @@ test('warning strip persists until the reviewed snapshot and opens the correctio
  await poll.fn();await settle();
  assert.equal(h.nodes.get('warnStrip').hidden,true);
 });
-test('correction modal sends plus/minus/review and lock controls send pull/release',async()=>{
+test('correction modal sends plus/minus/review and the detail panel closes explicitly',async()=>{
  const row=lapRow();
- const h=appHarness({status:'live',can_correct:true,can_lock:true,active_uid:'u1',
+ const h=appHarness({status:'live',can_correct:true,
   cfg:{name:'Final',nama:'Final',target:'laps',value:5,start_mode:'staggered',
    stagger_mode:'manual',rank:'best',cd:5},
   klasemen:[row,{...lapRow(),uid:'u2',no:2,name:'Two',nick:'Two',transponder:22,pos:2}]});
@@ -194,13 +221,11 @@ test('correction modal sends plus/minus/review and lock controls send pull/relea
  assert.deepEqual(h.lapBodies[1],{action:'minus',uid:'u1',index:1});
  review.onclick();await settle();
  assert.deepEqual(h.lapBodies[2],{action:'review',uid:'u1',lap_id:'7'});
- h.nodes.get('lockDriver').value='u2';
- await h.nodes.get('lockPull').onclick();await settle();
- assert.deepEqual(h.lockBodies[0],{action:'set',uid:'u2'});
- assert.equal(h.getRace().active_uid,'u2');
- await h.nodes.get('lockRelease').onclick();await settle();
- assert.deepEqual(h.lockBodies[1],{action:'release'});
- assert.equal(h.getRace().active_uid,null);
+ const first=h.nodes.get('boardBody').querySelectorAll('tr.row')[0];
+ first.onclick();
+ assert.equal(h.nodes.get('detailCard').hidden,false);
+ h.nodes.get('dClose').onclick();
+ assert.equal(h.nodes.get('detailCard').hidden,true);
 });
 test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
@@ -224,4 +249,29 @@ test('preset form exposes six ranks and forces all laps for staggered lap races'
   lap_finish_mode:'current_lap',rank:'top5'});
  assert.equal(cfg.lap_finish_mode,'all_laps');
  assert.equal(cfg.rank,'top5');
+});
+test('preset editor uses a timer, lap stepper, and click-to-open help',async()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['setHours','setMinutes','setSeconds','lapStepper','lapMinus','lapPlus','helpTip','dClose'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/Tutup detail/);
+ const helpCount=[...html.matchAll(/class="help"[^>]*data-help="[^"]+"/g)].length;
+ assert.ok(helpCount>=10,'setiap opsi punya tombol bantuan');
+ assert.ok(!quick.includes('/api/race/lock'),'rute lock driver sudah dihapus');
+ assert.doesNotMatch(html,/lockChip|Tarik driver|Lepas/);
+ const p=pure(['durasiDetik']);
+ assert.equal(p.durasiDetik(1,2,3),3723);
+ const h=appHarness();for(let i=0;i<12;i++)await settle();
+ h.nodes.get('helpTip').hidden=true;
+ const btn={dataset:{help:'Penjelasan singkat'},classList:{add(){},remove(){}},
+  getBoundingClientRect:()=>({left:100,top:80,width:18,height:18,bottom:98})};
+ h.listeners.click[0]({target:{closest:()=>btn},preventDefault(){},stopPropagation(){}});
+ assert.equal(h.nodes.get('helpTip').hidden,false);
+ assert.equal(h.nodes.get('helpTip').textContent,'Penjelasan singkat');
+ h.nodes.get('setCancel').onclick();
+ assert.equal(h.nodes.get('modalSetting').hidden,true);
+ assert.equal(h.nodes.get('helpTip').hidden,true);
+ h.nodes.get('modalSetting').hidden=false;
+ h.listeners.keydown[0]({key:'Escape'});
+ assert.equal(h.nodes.get('modalSetting').hidden,true);
 });

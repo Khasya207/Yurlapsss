@@ -19,10 +19,11 @@ Protokol rujukan: [YurLapsDecoder v260830.1](https://github.com/zsellera/YurLaps
   Ini adalah anchor status/passing terbaru, bukan sinyal GO yang disinkronkan ke
   perangkat; ada ketidakpastian sebesar jeda pelaporan. Nilai anchor dicantumkan
   pada arsip dan PDF. GUI mengumumkan GO setelah API mengonfirmasi start.
-- Staggered: passing pertama setiap pembalap menjadi titik nol, tidak menjadi lap.
-- Staggered manual: passing valid pertama mengunci driver yang lewat; lock dapat
-  dipindah lewat Tarik driver dan dilepas otomatis saat driver finish/reset.
-  Crossing pembalap lain tetap dicatat di log tetapi tidak dihitung.
+- Bergiliran (`start_mode=staggered`): passing pertama setiap pembalap menjadi titik nol, tidak menjadi lap.
+- Bergiliran manual dan otomatis memakai clock pribadi per driver. Tidak ada kunci
+  driver: beberapa pembalap boleh berada di lintasan bersamaan, dan setiap crossing
+  dihitung untuk transponder yang melintas. Panggilan manual/otomatis hanya mengatur
+  siapa yang memanggil nama; clock tetap mulai dari passing pertama.
 - Segmen start grid masuk lap count dan total waktu, tetapi dikecualikan dari
   statistik pace (best, top3, P80, consistency).
 - Timestamp duplikat/lebih tua untuk peserta yang sama dan lintasan di bawah

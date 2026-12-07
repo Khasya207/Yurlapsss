@@ -80,35 +80,31 @@ class OfflineRaceTests(unittest.TestCase):
         self.race.set_cfg({'start_mode':'staggered'});self.go();self.passing(11000);self.passing(22000)
         self.assertEqual(self.race.peserta[0]['laps'],[11000])
 
-    def test_staggered_lap_forces_all_laps_and_locks_one_driver(self):
+    def test_staggered_lap_forces_all_laps_and_finishes_each_driver(self):
         cfg=self.race.set_cfg({'target':'laps','value':1,'start_mode':'staggered',
                                'lap_finish_mode':'current_lap'})
         self.assertEqual(cfg['lap_finish_mode'],'all_laps')
         self.go()
         alpha,beta=self.race.peserta
-        self.assertIsNone(self.race.active_uid)
-        # The first valid pass claims the manual lock.
+        # Both drivers can be on track at once. Each first passing opens that
+        # driver's own clock, and neither pass is rejected.
         self.passing(11000,22)
-        self.assertEqual(self.race.active_uid,beta['uid'])
         self.assertEqual(beta['first_decoder_ts'],11000)
         self.passing(12000,11)
-        self.assertEqual(alpha['laps'],[])
-        self.assertIsNone(alpha['first_decoder_ts'])
-        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif: Beta')
-        # Tarik driver switches the lock; all_laps finishes each driver
-        # independently once their own target is reached. Finishing releases
-        # the lock so the next driver can claim it with a first pass.
-        self.race.kunci_driver(alpha['uid'])
-        self.assertEqual(self.race.active_uid,alpha['uid'])
-        self.race.kunci_driver(beta['uid'])
+        self.assertEqual(alpha['first_decoder_ts'],12000)
         self.passing(21000,22)
-        self.assertIsNotNone(beta['finish_decoder_ts'])
-        self.assertIsNone(self.race.active_uid)
         self.assertEqual(beta['laps'],[10000])
+        self.assertIsNotNone(beta['finish_decoder_ts'])
+        self.assertEqual(alpha['laps'],[])
         self.assertEqual(self.race.status,'live')
-        self.race.selesai()
+        self.passing(22000,11)
+        self.assertEqual(alpha['laps'],[10000])
+        self.assertIsNotNone(alpha['finish_decoder_ts'])
+        self.assertEqual(self.race.status,'done')
+        self.assertFalse(any((e.get('alasan') or '').startswith('Bukan driver aktif')
+                             for e in self.race.log))
         rows={row['uid']:row for row in self.race.klasemen()}
-        self.assertEqual(rows[alpha['uid']]['result_status'],'DNS')
+        self.assertEqual(rows[alpha['uid']]['result_status'],'FIN')
         self.assertEqual(rows[beta['uid']]['result_status'],'FIN')
 
     def test_manual_stop_labels_started_but_unfinished_drivers_dnf(self):
@@ -429,29 +425,29 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(rows[11]['result_status'],'FIN')
         self.assertEqual(rows[22]['result_status'],'DNS')
 
-    def test_manual_staggered_lock_rejects_other_drivers_and_can_release(self):
+    def test_manual_staggered_times_multiple_drivers_without_lock(self):
         self.race.set_cfg({'start_mode':'staggered'});self.go()
         alpha,beta=self.race.peserta
-        self.assertIsNone(self.race.active_uid)
-        self.passing(11000,11)
-        self.assertEqual(self.race.active_uid,alpha['uid'])
-        # A non-active driver is logged but cannot open a clock or a lap.
-        self.passing(12000,22)
-        self.assertEqual(beta['laps'],[])
-        self.assertEqual(beta['first_decoder_ts'],None)
-        self.assertEqual(self.race.log[0]['alasan'],'Bukan driver aktif: Alpha')
-        # Releasing allows the next valid pass to claim the lock again.
-        self.race.lepas_driver()
-        self.assertIsNone(self.race.active_uid)
-        self.passing(13000,22)
-        self.assertEqual(self.race.active_uid,beta['uid'])
-        self.passing(23000,22)
-        self.assertEqual(beta['laps'],[10000])
-        self.race.kunci_driver(alpha['uid'])
-        self.passing(24000,22)
-        self.assertEqual(beta['laps'],[10000])
-        with self.assertRaisesRegex(ValueError,'tidak ditemukan'):
-            self.race.kunci_driver('missing')
+        # Interleaved crossings: each driver builds a baseline and laps from
+        # their own transponder instead of waiting for a global active driver.
+        for ts,tp in [(11000,11),(11500,22),(21000,11),(21500,22),(31000,11),(31500,22)]:
+            self.passing(ts,tp)
+        self.assertEqual(alpha['laps'],[10000,10000])
+        self.assertEqual(beta['laps'],[10000,10000])
+        self.assertIsNone(alpha['finish_decoder_ts'])
+        self.assertIsNone(beta['finish_decoder_ts'])
+        # Both may cross on the same decoder timestamp; the clock is per
+        # driver, so one crossing must not shadow the other.
+        self.passing(41000,11)
+        self.passing(41000,22)
+        self.assertEqual(alpha['laps'],[10000,10000,10000])
+        self.assertEqual(beta['laps'],[10000,10000,9500])
+        self.assertEqual(self.race.status,'done')
+        snap=self.race.snapshot()
+        self.assertNotIn('active_uid',snap)
+        self.assertNotIn('can_lock',snap)
+        self.assertFalse(any((e.get('alasan') or '').startswith('Bukan driver aktif')
+                             for e in self.race.log))
 
     def test_lap_corrections_split_merge_undo_and_reset_start(self):
         self.race.set_cfg({'target':'laps','value':10});self.go()
