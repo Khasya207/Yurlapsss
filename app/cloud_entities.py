@@ -12,7 +12,6 @@ KINDS = {
                              "min_lap_ms": "min_lap_ms", "active": "is_active"}),
     "preset": ("club_presets", {"name": "name", "target": "target", "value": "value",
                                 "rank": "rank", "start_mode": "start_mode", "cd": "cd", "sound": "sound",
-                                "countdown_step_ms": "countdown_step_ms",
                                 "random_delay_max": "random_delay_max", "target_time_ms": "target_time_ms",
                                 "finish_current_lap": "finish_current_lap", "stagger_mode": "stagger_mode",
                                 "stagger_gap_ms": "stagger_gap_ms"}),
@@ -31,11 +30,31 @@ def _data(row, kind):
     if kind == "track":
         data["is_active"] = bool(row.get("active"))
     else:
-        data["finish_current_lap"] = bool(row.get("finish_current_lap"))
+        # Older website releases still store these fields. Keep sending a
+        # valid fixed countdown step even though v0.6.0 no longer stores it,
+        # and force current-lap time finishing as the only supported mode.
+        data["finish_current_lap"] = True
+        data["countdown_step_ms"] = 1500
     return data
 
 
+def _preset_for_local(row):
+    """Sanitize presets pulled from older website schema versions."""
+    row = dict(row)
+    if row.get("rank") in ("position", "lapsTime"):
+        row["rank"] = "result"
+    try:
+        cd = int(row.get("cd"))
+    except (TypeError, ValueError, OverflowError):
+        cd = 5
+    row["cd"] = max(5, min(15, cd))
+    row["finish_current_lap"] = 1
+    return row
+
+
 def _install(conn, kind, local_id, row):
+    if kind == "preset":
+        row = _preset_for_local(row)
     mapping = KINDS[kind][1]
     fields = list(mapping) + ["remote_revision", "synced", "deleted", "sync_error", "updated_at"]
     values = [row.get(mapping[k]) for k in mapping] + [row["revision"], 1, int(bool(row.get("deleted_at"))), None, time.time()]

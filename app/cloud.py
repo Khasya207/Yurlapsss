@@ -24,7 +24,6 @@ from .cloud_credentials import CredentialStore
 from .cloud_entities import sync_entities, conflicts
 from .member_sync import _read_all, refresh_members, refresh_visiting_drivers
 from .race_upload import SupabaseRaceClient, UploadError, upload_pending, upload_pending_practice, upload_pending_deletions
-from .event_sync import sync_events
 
 DEFAULT_URL = "https://imlgplouxmffcqktoiyv.supabase.co"
 # Publishable client key only; authorization is enforced by the user's JWT + RLS.
@@ -321,7 +320,6 @@ class CloudService:
                                 refresh_members(store, club["id"], client)
                                 refresh_visiting_drivers(store, club["id"], client)
                                 sync_entities(store, club["id"], client)
-                                sync_events(store, club["id"], client)
                                 store.set_club(name=club["name"], role="leader", synced_at=time.time())
                             except Exception as exc:
                                 # Entity/member refresh must not hide successful

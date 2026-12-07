@@ -1,11 +1,17 @@
 """Validated preset configuration shared by storage and the race engine."""
 
-RANKS = {"position", "result", "lapsTime", "best", "top3", "consecutive"}
+RANKS = {"result", "best", "top3", "consecutive"}
+LAP_FINISH_MODES = ("current_lap", "all_laps")
 DEFAULTS = {"name": "Quick Race", "target": "time", "value": 180,
-            "rank": "position", "start_mode": "grid", "cd": 5, "sound": 1,
-            "countdown_step_ms": 1500, "random_delay_max": 2, "target_time_ms": 180000,
-            "finish_current_lap": False, "stagger_mode": "manual",
+            "rank": "result", "start_mode": "grid", "cd": 5, "sound": 1,
+            "random_go": False, "target_time_ms": 180000,
+            "lap_finish_mode": "current_lap", "stagger_mode": "manual",
             "stagger_gap_ms": 10000}
+
+# Fields kept only by older databases/cloud rows. They are accepted while
+# reading an old preset but are not part of the current race contract.
+LEGACY_FIELDS = ("random_delay_min", "random_delay_max", "countdown_step_ms",
+                 "finish_current_lap")
 
 
 def _integer(value, label, low, high):
@@ -30,13 +36,25 @@ def _boolean(value):
 def normalize(data, base=None):
     result = dict(DEFAULTS, **(base or {}))
     incoming = dict(data)
-    for old, new in (("nama", "name"), ("random_delay", "random_delay_max"),
-                     ("finish_current", "finish_current_lap"), ("stagger_gap", "stagger_gap_ms")):
+    for old, new in (("nama", "name"), ("stagger_gap", "stagger_gap_ms")):
         if old in incoming and new not in incoming:
             incoming[new] = incoming[old]
+
+    # Older presets carried a random-delay range. Treat a positive upper
+    # bound as the equivalent of the single Random GO switch.
+    if "random_go" not in incoming and any(
+            key in incoming for key in ("random_delay_min", "random_delay_max")):
+        try:
+            result["random_go"] = float(incoming.get("random_delay_max") or 0) > 0
+        except (TypeError, ValueError, OverflowError):
+            result["random_go"] = False
+
     for key in DEFAULTS:
         if key in incoming and incoming[key] is not None:
             result[key] = incoming[key]
+    for key in LEGACY_FIELDS:
+        result.pop(key, None)
+
     result["name"] = str(result["name"] or "").strip()
     if not result["name"]:
         raise ValueError("Nama preset wajib diisi")
@@ -44,25 +62,20 @@ def normalize(data, base=None):
         raise ValueError("Target harus lap atau waktu")
     if result["start_mode"] not in ("grid", "staggered"):
         raise ValueError("Start harus grid atau staggered")
-    if "start_mode" in incoming and "rank" not in incoming:
-        result["rank"] = "position" if result["start_mode"] == "grid" else "result"
+    if result["rank"] in ("lapsTime", "position"):
+        result["rank"] = "result"
     if result["rank"] not in RANKS:
         raise ValueError("Penilaian tidak dikenal")
-    if result["rank"] == "lapsTime":
-        result["rank"] = "result"
     result["value"] = _integer(result["value"], "Target", 1, 86400)
-    result["cd"] = _integer(result["cd"], "Countdown", 0, 60)
-    result["countdown_step_ms"] = _integer(result["countdown_step_ms"], "Jeda countdown (ms)", 1000, 3000)
-    # Presets created before the 2-second minimum used 1 as the legacy
-    # default. Upgrade that value transparently when the preset is loaded.
-    if "random_delay_max" not in incoming and result.get("random_delay_max") in (None, "", 1, "1"):
-        result["random_delay_max"] = 2
-    result["random_delay_max"] = _integer(result["random_delay_max"], "Random delay maksimum", 2, 4)
+    result["cd"] = _integer(result["cd"], "Countdown", 5, 15)
+    result["lap_finish_mode"] = str(result.get("lap_finish_mode") or "current_lap")
+    if result["lap_finish_mode"] not in LAP_FINISH_MODES:
+        raise ValueError("Mode finish lap tidak dikenal")
     result["stagger_gap_ms"] = _integer(result["stagger_gap_ms"], "Jeda panggilan (ms)", 1000, 600000)
     result["stagger_mode"] = "manual" if result["stagger_mode"] == "passing" else result["stagger_mode"]
     if result["stagger_mode"] not in ("manual", "auto"):
-        raise ValueError("Start staggered harus manual atau otomatis")
-    for key in ("sound", "finish_current_lap"):
+        raise ValueError("Pemicu start staggered harus manual atau otomatis")
+    for key in ("sound", "random_go"):
         result[key] = _boolean(result[key])
     if result["target"] == "time":
         if ("target_time_ms" not in incoming or incoming.get("target_time_ms") in (None, "")) and ("value" in incoming or not result.get("target_time_ms")):

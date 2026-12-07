@@ -27,7 +27,7 @@ test('repeated snapshots do not replay countdown, laps or finish',async()=>{
  const h=harness({announce_lap:true});await settle();
  const race={session_id:'one',events:[{id:1,kind:'countdown',value:5},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1},{id:3,kind:'driver_finish',tts_name:'Irul',position:1}]};
  h.sound.processEvents(race);h.sound.processEvents(race);h.sound.processEvents(race);
- assert.deepEqual(h.drain(),['lima','Irul lap 1','Irul finish posisi 1']);
+ assert.deepEqual(h.drain(),['lima','Irul lap 1','Irul finish']);
  h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='tiga').length,1);
 });
 test('new global record is retained until Nth global lap even when that lap is not best',async()=>{
@@ -46,6 +46,29 @@ test('position mode uses only crossing driver; missing TTS is never fabricated',
  const h=harness({announce_position_mode:'passing'});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'driver_passing',tts_name:'Irul',position:2},{id:2,kind:'position_change',tts_name:'Budi',position:3},{id:3,kind:'driver_finish',name:'Account without TTS',position:1}]});
  assert.deepEqual(h.drain(),['Irul posisi 2']);
+});
+test('first passing announces only for staggered manual, never for grid or staggered auto',async()=>{
+ const grid=harness();await settle();
+ grid.sound.processEvents({session_id:'g',cfg:{start_mode:'grid'},events:[{id:1,kind:'driver_passing',origin:true,tts_name:'Irul'}]});
+ assert.deepEqual(grid.drain(),[]);
+ const manual=harness();await settle();
+ manual.sound.processEvents({session_id:'m',cfg:{start_mode:'staggered',stagger_mode:'manual'},events:[{id:1,kind:'driver_passing',origin:true,tts_name:'Irul'}]});
+ assert.deepEqual(manual.drain(),['Irul']);
+ const auto=harness();await settle();
+ auto.sound.processEvents({session_id:'a',cfg:{start_mode:'staggered',stagger_mode:'auto'},events:[{id:1,kind:'driver_passing',origin:true,tts_name:'Irul'}]});
+ assert.deepEqual(auto.drain(),[]);
+});
+test('time up and remaining scope respect first-started filter and disabled state',async()=>{
+ const h=harness({announce_time_up:true,announce_remaining_scope:'first'});await settle();
+ h.sound.processEvents({session_id:'one',cfg:{start_mode:'staggered'},events:[
+  {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:60000,first_started:true},
+  {id:2,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000,first_started:false},
+  {id:3,kind:'time_up',tts_name:'Budi'}]});
+ assert.deepEqual(h.drain(),['Irul sisa 1 menit','Budi waktu habis']);
+ const off=harness({announce_time_up:false,announce_remaining_scope:'off'});await settle();
+ off.sound.processEvents({session_id:'one',cfg:{start_mode:'grid'},events:[
+  {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:10000},{id:2,kind:'time_up'}]});
+ assert.deepEqual(off.drain(),[]);
 });
 function functionText(source,name){const start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');

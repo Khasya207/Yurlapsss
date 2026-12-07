@@ -11,6 +11,9 @@ from typing import Optional
 from .club import ClubStore
 from .race_config import normalize
 
+COUNTDOWN_STEP_S = 1.5  # fixed so the spoken number finishes before the next one
+TIME_REMAINING_THRESHOLDS = (300000, 60000, 30000, 10000)
+
 
 def kmh(loop_width_m, passing_us):
     if not loop_width_m or not passing_us or loop_width_m <= 0 or passing_us <= 0:
@@ -52,7 +55,7 @@ class RaceEngine:
     def _clear_driver(self, p):
         p.update(laps=[], passings=[], dur_us=None, terakhir_mono=0.0,
                  first_decoder_ts=None, last_decoder_ts=None, finish_decoder_ts=None,
-                 finish_order=None, crossing_seq=None, last_crossing_seq=None,
+                 finish_order=None, finish_at_lap=None, crossing_seq=None, last_crossing_seq=None,
                  last_race_crossing_ts=None, time_due=False, needs_baseline=False)
 
     def _clear_session(self):
@@ -75,6 +78,9 @@ class RaceEngine:
         self._best_lap_ms = None
         self._global_best = None
         self._last_positions = {}
+        self._lap_triggered = False
+        self._grid_time_up = False
+        self._remaining_sent = {}
         self.log = []
         self.events = []
         for p in self.peserta:
@@ -183,6 +189,11 @@ class RaceEngine:
                         driver["needs_baseline"] = True
             self._last_clock_ts = timestamp
             self.decoder_ts = max(timestamp, self.decoder_ts if self.decoder_ts is not None else timestamp)
+            # A GO before the first status packet must not freeze the shared
+            # clock. The first valid status becomes the decoder-time anchor.
+            if (self.status == "live" and self.cfg["start_mode"] == "grid"
+                    and self.start_decoder_ts is None):
+                self.start_decoder_ts = timestamp
             self.decoder_received_mono = now
 
     def clock_reset(self):
@@ -248,9 +259,12 @@ class RaceEngine:
             self.mulai_wall = time.time()
             self._countdown_started = time.monotonic()
             cd = self.cfg["cd"]
-            delay = random.uniform(2, self.cfg["random_delay_max"]) if cd else 0
-            step = self.cfg.get("countdown_step_ms", 1500) / 1000.0
-            self._go_due = self._countdown_started + max(0, cd - 1) * step + delay
+            if cd:
+                number_one = self._countdown_started + max(0, cd - 1) * COUNTDOWN_STEP_S
+                extra = random.uniform(1.5, 3.0) if self.cfg["random_go"] else 1.5
+                self._go_due = number_one + extra
+            else:
+                self._go_due = self._countdown_started
             self._countdown_tick()
             return self.snapshot()
 
@@ -258,7 +272,7 @@ class RaceEngine:
         if self.status != "countdown":
             return
         now = time.monotonic()
-        step = self.cfg.get("countdown_step_ms", 1500) / 1000.0
+        step = COUNTDOWN_STEP_S
         value = max(1, self.cfg["cd"] - int((now - self._countdown_started) / step)) if self.cfg["cd"] else 0
         if value and value != self._last_countdown:
             self._last_countdown = value
@@ -281,7 +295,9 @@ class RaceEngine:
             self.status = "live"
             self.mulai_mono = time.monotonic()
             self.mulai_wall = time.time()
-            self._event("go")
+            # Staggered starts have no shared horn; each driver starts on the
+            # trigger/first passing instead.
+            self._event("go", horn=self.cfg["start_mode"] == "grid")
             self._stagger_calls()
             return self.snapshot()
 
@@ -289,7 +305,9 @@ class RaceEngine:
         if self.status != "live" or self.cfg["start_mode"] != "staggered" or self.cfg["stagger_mode"] != "auto":
             return
         participants = [p for p in self.peserta if p["transponder"] is not None]
-        while self._next_call < len(participants) and self.elapsed_ms() >= self._next_call * self.cfg["stagger_gap_ms"]:
+        elapsed = max(0.0, time.monotonic() - self.mulai_mono)
+        gap = self.cfg["stagger_gap_ms"] / 1000.0
+        while self._next_call < len(participants) and elapsed >= self._next_call * gap:
             p = participants[self._next_call]
             self._event("stagger_call", uid=p["uid"], transponder=p["transponder"], tts_name=p["tts_name"])
             self._next_call += 1
@@ -299,13 +317,110 @@ class RaceEngine:
         return max(0, end - self.start_decoder_ts) if self.start_decoder_ts is not None and end is not None else 0
 
     def sisa_ms(self):
-        if self.cfg["target"] != "time":
+        if self.cfg["target"] != "time" or self.cfg["start_mode"] != "grid":
             return None
         return max(0, self.cfg["target_time_ms"] - self.elapsed_ms())
 
     def _deadline(self, p):
         origin = self.start_decoder_ts if self.cfg["start_mode"] == "grid" else p["first_decoder_ts"]
         return origin + self.cfg["target_time_ms"] if origin is not None and self.cfg["target"] == "time" else None
+
+    def _finish_driver(self, p, timestamp, *, dns=False):
+        if p.get("finish_decoder_ts") is not None:
+            return False
+        p["finish_decoder_ts"] = timestamp
+        if not dns:
+            p["finish_order"] = timestamp
+        return True
+
+    def _emit_driver_finish(self, p):
+        if p.get("first_decoder_ts") is None:
+            return
+        position = next((row["pos"] for row in self.klasemen() if row["uid"] == p["uid"]), None)
+        self._event("driver_finish", uid=p["uid"], tts_name=p["tts_name"],
+                    transponder=p.get("transponder"), position=position)
+
+    def _trigger_current_lap_finish(self, timestamp):
+        if self._lap_triggered:
+            return
+        self._lap_triggered = True
+        for p in self.peserta:
+            if p["transponder"] is None or p["finish_decoder_ts"] is not None:
+                continue
+            if p["first_decoder_ts"] is None:
+                # A driver who never started has no current lap to finish.
+                self._finish_driver(p, timestamp, dns=True)
+            else:
+                p["finish_at_lap"] = len(p["laps"]) + 1
+
+    def _apply_time_deadlines(self, clock):
+        if self.cfg["target"] != "time" or clock is None:
+            return
+        if self.cfg["start_mode"] == "grid":
+            deadline = self._deadline(self.peserta[0]) if self.peserta else None
+            if deadline is None or clock < deadline:
+                return
+            if not self._grid_time_up:
+                self._grid_time_up = True
+                self._event("time_up", remaining_ms=0)
+            for p in self.peserta:
+                if p["transponder"] is None or p["finish_decoder_ts"] is not None:
+                    continue
+                p["time_due"] = True
+                if p["first_decoder_ts"] is None:
+                    self._finish_driver(p, deadline, dns=True)
+            return
+        for p in self.peserta:
+            if p["transponder"] is None or p["finish_decoder_ts"] is not None:
+                continue
+            deadline = self._deadline(p)
+            if deadline is None or clock < deadline or p["time_due"]:
+                continue
+            p["time_due"] = True
+            self._event("time_up", uid=p["uid"], tts_name=p["tts_name"], remaining_ms=0)
+
+    def _announce_remaining(self, clock):
+        if self.cfg["target"] != "time" or clock is None:
+            return
+        target = self.cfg["target_time_ms"]
+        thresholds = [value for value in TIME_REMAINING_THRESHOLDS if value < target]
+        if not thresholds:
+            return
+
+        def crossed(key, remaining):
+            sent = self._remaining_sent.setdefault(key, set())
+            hit = [value for value in thresholds if value not in sent and remaining <= value]
+            if not hit:
+                return None
+            sent.update(hit)
+            return min(hit)
+
+        if self.cfg["start_mode"] == "grid":
+            if self.start_decoder_ts is None:
+                return
+            remaining = self.start_decoder_ts + target - clock
+            if remaining <= 0:
+                return
+            threshold = crossed("grid", remaining)
+            if threshold is not None:
+                self._event("time_remaining", remaining_ms=max(0, remaining), threshold_ms=threshold)
+            return
+
+        active = [p for p in self.peserta if p["transponder"] is not None
+                  and p["first_decoder_ts"] is not None and p["finish_decoder_ts"] is None
+                  and not p["time_due"]]
+        if not active:
+            return
+        earliest = min(active, key=lambda p: (p["first_decoder_ts"], p["no"]))
+        for p in active:
+            remaining = p["first_decoder_ts"] + target - clock
+            if remaining <= 0:
+                continue
+            threshold = crossed(p["uid"], remaining)
+            if threshold is not None:
+                self._event("time_remaining", uid=p["uid"], tts_name=p["tts_name"],
+                            remaining_ms=max(0, remaining), threshold_ms=threshold,
+                            first_started=p["uid"] == earliest["uid"])
 
     def catat(self, transponder, *, decoder_ts=None, rssi=None, hit_count=None, dur_us=None, **unused):
         with self.lock:
@@ -334,16 +449,13 @@ class RaceEngine:
                 return reject("Timing dijeda" if self.status == "paused" else "Sesi tidak berjalan")
             # A race may be started before the decoder has emitted its first
             # clock packet. Anchor the shared race clock to the first valid
-            # passing instead of comparing an integer with None (which used
-            # to abort the decoder callback and make the UI appear frozen).
+            # passing instead of comparing an integer with None.
             if self.start_decoder_ts is None:
                 self.start_decoder_ts = decoder_ts
             if decoder_ts < self.start_decoder_ts:
                 return reject("Lintasan sebelum GO")
-            if (self.cfg["target"] == "time" and self.cfg["start_mode"] == "grid"
-                    and p["first_decoder_ts"] is None and decoder_ts >= self._deadline(p)):
-                self._mark_time_finished(p, self._deadline(p))
-                self._check_finished()
+            self._apply_time_deadlines(decoder_ts)
+            if p.get("finish_decoder_ts") is not None:
                 return reject("Waktu habis sebelum driver mulai", "finished")
             previous = p["last_decoder_ts"]
             if previous is not None and decoder_ts <= previous:
@@ -351,11 +463,6 @@ class RaceEngine:
             lap_ms = decoder_ts - previous if previous is not None else None
             if lap_ms is not None and lap_ms < self.cfg["min_lap_ms"]:
                 return reject("Di bawah minimum lap")
-            deadline = self._deadline(p)
-            if deadline is not None and decoder_ts > deadline and not self.cfg["finish_current_lap"]:
-                self._mark_time_finished(p, deadline)
-                self._check_finished()
-                return reject("Waktu habis", "finished")
             origin = previous is None
             if p["first_decoder_ts"] is None:
                 p["first_decoder_ts"] = decoder_ts
@@ -373,13 +480,28 @@ class RaceEngine:
             p["passings"].append(dict(decoder_timecode=decoder_ts, rssi=rssi, hit_count=hit_count,
                                       pass_duration_us=dur_us, speed_kmh=speed,
                                       lap_ms=lap_ms, origin=origin))
-            entry.update(lap=len(p["laps"]), skip=False, kmh=speed, origin=origin, status="origin" if origin else "lap")
+            entry.update(lap=len(p["laps"]), skip=False, kmh=speed, origin=origin,
+                         status="origin" if origin else "lap")
+
             deadline = self._deadline(p)
-            finished = ((self.cfg["target"] == "laps" and len(p["laps"]) >= self.cfg["value"])
-                        or (deadline is not None and decoder_ts >= deadline))
+            finished = False
+            if self.cfg["target"] == "time":
+                if deadline is not None and decoder_ts >= deadline:
+                    p["time_due"] = True
+                    finished = True
+            elif self.cfg["target"] == "laps":
+                if self.cfg["lap_finish_mode"] == "current_lap":
+                    if not self._lap_triggered and len(p["laps"]) >= self.cfg["value"]:
+                        self._trigger_current_lap_finish(decoder_ts)
+                        finished = True
+                    elif self._lap_triggered:
+                        finish_at = p.get("finish_at_lap")
+                        finished = finish_at is not None and len(p["laps"]) >= finish_at
+                else:
+                    finished = len(p["laps"]) >= self.cfg["value"]
             if finished:
-                p["finish_decoder_ts"] = decoder_ts
-                p["finish_order"] = decoder_ts
+                self._finish_driver(p, decoder_ts)
+
             rows = self.klasemen()
             current = next((row for row in rows if row.get("uid") == p["uid"]), None)
             position = current.get("pos") if current else None
@@ -397,15 +519,17 @@ class RaceEngine:
                 self._event("best_lap", uid=p["uid"], tts_name=p["tts_name"],
                             lap_ms=lap_ms, global_lap=self._global_laps,
                             position=position, transponder=transponder)
+            finish_target = p.get("finish_at_lap") if self._lap_triggered else self.cfg["value"]
             last_lap = (self.cfg["target"] == "laps" and not finished
-                        and len(p["laps"]) == self.cfg["value"] - 1)
+                        and self.cfg["lap_finish_mode"] == "current_lap"
+                        and finish_target is not None and len(p["laps"]) == finish_target - 1)
+            if not last_lap and self.cfg["target"] == "laps" and not finished and not self._lap_triggered:
+                last_lap = len(p["laps"]) == self.cfg["value"] - 1
             if last_lap:
                 self._event("last_lap", uid=p["uid"], tts_name=p["tts_name"],
                             position=position, transponder=transponder)
             if finished:
-                self._event("driver_finish", uid=p["uid"], tts_name=p["tts_name"],
-                            transponder=transponder,
-                            position=(position if self.cfg["start_mode"] == "grid" and self.cfg["rank"] == "position" else None))
+                self._emit_driver_finish(p)
             crossing = dict(uid=p["uid"], tts_name=p["tts_name"], transponder=transponder,
                             lap=len(p["laps"]), lap_ms=lap_ms, position=position,
                             global_lap=self._global_laps, last_lap=last_lap, finished=finished,
@@ -420,21 +544,10 @@ class RaceEngine:
     def _check_finished(self):
         active = [p for p in self.peserta if p["transponder"] is not None]
         if self.status == "live" and active and all(p["finish_decoder_ts"] is not None for p in active):
-            self._selesai("Semua driver menyelesaikan target")
+            reason = "Waktu habis" if self.cfg["target"] == "time" else "Semua driver menyelesaikan target"
+            self._selesai(reason)
             return True
         return False
-
-    def _mark_time_finished(self, p, deadline):
-        """Close one driver at a time-target boundary and announce it once."""
-        if p.get("finish_decoder_ts") is not None:
-            return False
-        p.update(finish_decoder_ts=deadline, time_due=True)
-        if p["first_decoder_ts"] is not None:
-            position = next((row["pos"] for row in self.klasemen() if row["uid"] == p["uid"]), None)
-            self._event("driver_finish", uid=p["uid"], tts_name=p["tts_name"],
-                        transponder=p.get("transponder"),
-                        position=position if self.cfg["start_mode"] == "grid" and self.cfg["rank"] == "position" else None)
-        return True
 
     def cek_waktu(self):
         with self.lock:
@@ -446,12 +559,8 @@ class RaceEngine:
                 return False
             self._stagger_calls()
             if self.cfg["target"] == "time" and self.decoder_ts is not None:
-                for p in self.peserta:
-                    deadline = self._deadline(p)
-                    if p["transponder"] is not None and deadline is not None and self.decoder_ts >= deadline:
-                        p["time_due"] = True
-                        if not self.cfg["finish_current_lap"] or p["first_decoder_ts"] is None:
-                            self._mark_time_finished(p, deadline)
+                self._apply_time_deadlines(self.decoder_ts)
+                self._announce_remaining(self.decoder_ts)
                 return self._check_finished()
             return False
 
@@ -476,11 +585,18 @@ class RaceEngine:
     def klasemen(self):
         from .race_results import result_rows
         with self.lock:
-            rows = result_rows([dict(p, laps=list(p["laps"]), passings=list(p["passings"])) for p in self.peserta], self.cfg)
+            drivers = []
+            for p in self.peserta:
+                d = dict(p, laps=list(p["laps"]), passings=list(p["passings"]))
+                d["result_origin_ts"] = (self.start_decoder_ts
+                                         if self.cfg["start_mode"] == "grid"
+                                         else p["first_decoder_ts"])
+                drivers.append(d)
+            rows = result_rows(drivers, self.cfg)
             clock = self.end_decoder_ts if self.status == "done" else self._paused_decoder_ts if self.status == "paused" else self.decoder_ts
             for row in rows:
                 deadline = self._deadline(row)
-                origin = self.start_decoder_ts if self.cfg["start_mode"] == "grid" else row["first_decoder_ts"]
+                origin = row.get("result_origin_ts")
                 end = row["finish_decoder_ts"] if row["finish_decoder_ts"] is not None else clock
                 row["elapsed_ms"] = max(0, end-origin) if origin is not None and end is not None else None
                 row["remaining_ms"] = max(0, deadline-clock) if deadline is not None and clock is not None else None

@@ -1,5 +1,6 @@
 """Regression coverage for decoder -> race -> archive -> PDF."""
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,13 +27,16 @@ class OfflineRaceTests(unittest.TestCase):
         self.ctx._club=self.store;self.race=self.ctx.race;self.decoder=DecoderClient(self.engine,'inproc://test')
         self.race.set_peserta([{'member_id':'Alpha','transponder':11},
                               {'member_id':'Beta','transponder':22}])
-        self.race.set_cfg({'target':'laps','value':3,'start_mode':'grid','cd':0})
+        self.race.set_cfg({'target':'laps','value':3,'start_mode':'grid','cd':5})
 
     def status(self,ts):self.decoder._dispatch_message(f'S {ts} -41.25 5.08 77 52')
     def passing(self,ts,tp=11,duration=90000):self.decoder._dispatch_message(f'P {ts} YUL {tp} -35.5 64 {duration}')
     def go(self):
         self.status(10000)
         self.race.mulai()
+        # The helper tests race behaviour, not the countdown wall clock.
+        self.race._go_due = 0
+        self.race.go()
         self.assertEqual(self.race.status, 'live')
 
     def test_unknown_transponder_is_logged_without_registration(self):
@@ -83,6 +87,8 @@ class OfflineRaceTests(unittest.TestCase):
 
     def test_race_can_start_without_decoder_status(self):
         self.race.mulai()
+        self.race._go_due = 0
+        self.race.go()
         self.assertEqual(self.race.status, 'live')
 
     def test_speed_is_passing_duration_and_cable_spacing(self):
@@ -143,19 +149,35 @@ class OfflineRaceTests(unittest.TestCase):
         self.store.save_member({'id':'web-remote1','name':'Edited offline','transponder':[333]})
         self.assertEqual(self.store.member_for_transponder(333)['name'],'Edited offline')
 
-    def test_time_target_stops_at_decoder_cutoff(self):
+    def test_time_target_waits_for_current_lap_then_finishes(self):
         self.race.set_cfg({'target':'time','value':10});self.go();self.passing(11000)
-        self.passing(19999)
         self.status(20000);self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertIsNone(self.race.peserta[0]['finish_decoder_ts'])
+        # Beta never started before the deadline: DNS, and does not block GO.
+        self.assertIsNotNone(self.race.peserta[1]['finish_decoder_ts'])
+        self.passing(22000)
         self.assertEqual(self.race.status,'done')
-        self.passing(21000)
-        self.assertEqual(self.race.peserta[0]['laps'],[8999])
-        self.assertEqual(self.race.peserta[1]['first_decoder_ts'],None)
+        self.assertEqual(self.race.peserta[0]['laps'],[11000])
+        self.assertEqual(self.race.peserta[0]['finish_decoder_ts'],22000)
         saved=self.store.race(self.race.simpan()['id'])
         self.assertEqual(saved['drivers'][1]['result_status'],'DNS')
 
-    def test_each_grid_driver_completes_own_target(self):
-        self.race.set_cfg({'target':'laps','value':2});self.go()
+    def test_time_target_keeps_race_live_until_every_started_driver_crosses(self):
+        self.race.set_cfg({'target':'time','value':10});self.go()
+        self.passing(11000,11);self.passing(12000,22)
+        self.status(20000);self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.passing(22000,11)
+        self.assertEqual(self.race.status,'live')
+        self.passing(23000,22)
+        self.assertEqual(self.race.status,'done')
+        rows=self.race.klasemen()
+        self.assertEqual([d['transponder'] for d in rows],[11,22])
+        self.assertEqual([d['n_lap'] for d in rows],[1,1])
+
+    def test_each_grid_driver_completes_own_target_in_all_laps_mode(self):
+        self.race.set_cfg({'target':'laps','value':2,'lap_finish_mode':'all_laps'});self.go()
         for ts,tp in [(11000,11),(12000,22),(21000,11),(31000,11)]:self.passing(ts,tp)
         self.assertEqual(self.race.status,'live')
         self.assertEqual(self.race.peserta[0]['finish_decoder_ts'],31000)
@@ -166,67 +188,116 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(self.race.log[0]['status'],'finished')
         self.assertEqual(len(self.race.peserta[0]['laps']),2)
 
+    def test_current_lap_finish_stops_trailing_drivers_after_one_more_lap(self):
+        self.race.set_cfg({'target':'laps','value':3,'lap_finish_mode':'current_lap'});self.go()
+        self.passing(11000,11);self.passing(11500,22)
+        for ts in (13000,15000,17000):self.passing(ts,11)
+        self.assertEqual(self.race.status,'live')
+        self.assertIsNotNone(self.race.peserta[0]['finish_decoder_ts'])
+        self.assertEqual(self.race.peserta[1]['finish_at_lap'],1)
+        self.passing(23000,22)
+        self.assertEqual(self.race.status,'done')
+        rows=self.race.klasemen()
+        self.assertEqual([d['n_lap'] for d in rows],[3,1])
+        self.assertEqual(rows[1]['gap_leader'],{'laps':2})
+
     def test_delayed_finish_packets_rank_by_global_timestamp(self):
         self.race.set_cfg({'value':1});self.go()
         self.passing(11000,11);self.passing(12000,22)
         self.passing(22000,11);self.passing(21000,22)
         self.assertEqual([d['transponder'] for d in self.race.klasemen()],[22,11])
 
-    def test_grid_position_does_not_rank_by_personal_total(self):
-        self.go();self.passing(11000,11);self.passing(15000,22)
+    def test_grid_result_total_includes_go_to_first_crossing(self):
+        self.race.set_cfg({'value':1,'rank':'result'});self.go()
+        self.passing(11000,11);self.passing(15000,22)
         self.passing(21000,11);self.passing(22000,22)
         rows=self.race.klasemen()
         self.assertEqual(rows[0]['transponder'],11)
-        self.assertEqual(rows[1]['total_ms'],7000)
+        self.assertEqual(rows[0]['total_ms'],11000)
+        self.assertEqual(rows[1]['total_ms'],12000)
         self.assertEqual(rows[1]['gap_leader'],{'ms':1000})
 
-    def test_grid_time_finish_current_lap_waits_for_each_active_driver(self):
-        self.race.set_cfg({'target':'time','value':10,'finish_current_lap':True});self.go()
-        self.passing(11000,11);self.status(20000);self.race.cek_waktu()
-        self.assertEqual(self.race.status,'live')
-        self.assertIsNotNone(self.race.peserta[1]['finish_decoder_ts'])
-        self.passing(22000,11)
-        self.assertEqual(self.race.status,'done')
-        self.assertEqual(self.race.peserta[0]['laps'],[11000])
-
     def test_grid_time_cannot_start_an_unstarted_driver_after_deadline(self):
-        self.race.set_cfg({'target':'time','value':10,'finish_current_lap':True});self.go()
+        self.race.set_cfg({'target':'time','value':10});self.go()
         self.passing(21000,11)
         self.assertIsNone(self.race.peserta[0]['first_decoder_ts'])
         self.assertEqual(self.race.log[0]['status'],'finished')
 
-    def test_staggered_time_deadlines_are_per_driver(self):
+    def test_staggered_time_deadlines_are_per_driver_and_wait_for_current_lap(self):
         self.race.set_cfg({'start_mode':'staggered','target':'time','value':10});self.go()
         self.passing(11000,11);self.passing(16000,22)
         self.status(21000);self.race.cek_waktu()
         self.assertEqual(self.race.status,'live')
-        self.assertEqual(self.race.peserta[0]['finish_decoder_ts'],21000)
+        self.assertIsNone(self.race.peserta[0]['finish_decoder_ts'])
+        self.assertTrue(self.race.peserta[0]['time_due'])
         self.assertIsNone(self.race.peserta[1]['finish_decoder_ts'])
+        self.passing(22000,11)
         self.status(26000);self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertIsNotNone(self.race.peserta[0]['finish_decoder_ts'])
+        self.assertIsNone(self.race.peserta[1]['finish_decoder_ts'])
+        self.passing(27000,22)
         self.assertEqual(self.race.status,'done')
-        self.assertEqual(self.race.peserta[1]['finish_decoder_ts'],26000)
         self.assertEqual(len([e for e in self.race.events if e['kind']=='driver_finish']),2)
 
-    def test_staggered_auto_calls_do_not_start_personal_clock(self):
+    def test_staggered_auto_calls_use_wall_clock_not_decoder_start(self):
         self.race.set_cfg({'start_mode':'staggered','stagger_mode':'auto','stagger_gap_ms':3000});self.go()
         self.assertEqual([e['transponder'] for e in self.race.events if e['kind']=='stagger_call'],[11])
-        self.status(13000);self.race.cek_waktu()
+        with patch('app.race.time.monotonic',return_value=self.race.mulai_mono+3.1):
+            self.race.cek_waktu()
         self.assertEqual([e['transponder'] for e in self.race.events if e['kind']=='stagger_call'],[11,22])
         self.assertTrue(all(p['first_decoder_ts'] is None for p in self.race.peserta))
 
-    def test_countdown_one_to_go_has_configured_random_delay(self):
-        self.race.set_cfg({'cd':3,'random_delay_max':3})
-        with patch('app.race.time.monotonic',return_value=100),patch('app.race.random.uniform',return_value=2.5):
-            self.race.observe_clock(10000);self.race.mulai()
-        for wall,ts,value in [(101,11000,3),(102,12000,2),(103,13000,1),(104,14000,1)]:
+    def test_countdown_random_go_contract(self):
+        with patch('app.race.time.monotonic',return_value=100),patch('app.race.random.uniform') as uni:
+            self.status(10000);self.race.set_cfg({'cd':5,'random_go':False});self.race.mulai()
+        uni.assert_not_called()
+        self.assertEqual(self.race._go_due,100+5*1.5)
+        for wall,value in [(100,5),(101.5,4),(103,3),(104.5,2),(106,1),(107.4,1)]:
             with patch('app.race.time.monotonic',return_value=wall):
-                self.race.observe_clock(ts);self.race.cek_waktu()
+                self.race.cek_waktu()
                 self.assertEqual(self.race.status,'countdown')
                 self.assertEqual(self.race.snapshot()['countdown_value'],value)
-        with patch('app.race.time.monotonic',return_value=105.5):
-            self.race.observe_clock(15500);self.race.cek_waktu()
-            self.assertEqual(self.race.status,'live')
-        self.assertEqual([e['value'] for e in self.race.events if e['kind']=='countdown'],[3,2,1])
+        with patch('app.race.time.monotonic',return_value=107.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertEqual([e['value'] for e in self.race.events if e['kind']=='countdown'],[5,4,3,2,1])
+
+    def test_random_go_adds_1500_to_3000_ms_after_number_one(self):
+        with patch('app.race.time.monotonic',return_value=100),patch('app.race.random.uniform',return_value=2.75) as uni:
+            self.status(10000);self.race.set_cfg({'cd':5,'random_go':True});self.race.mulai()
+        uni.assert_called_once_with(1.5,3.0)
+        self.assertEqual(self.race._go_due,100+4*1.5+2.75)
+
+    def test_go_horn_only_for_grid(self):
+        self.go()
+        self.assertTrue(self.race.events[-1]['horn'])
+        self.race._clear_session()
+        self.race.set_peserta([{'member_id':'Alpha','transponder':11}])
+        self.race.set_cfg({'start_mode':'staggered'})
+        self.status(20000);self.race.mulai();self.race._go_due=0;self.race.go()
+        self.assertFalse(self.race.events[-1]['horn'])
+
+    def test_time_up_and_remaining_events(self):
+        self.race.set_cfg({'target':'time','value':360});self.go()
+        self.passing(11000,11);self.passing(12000,22)
+        self.status(70000);self.race.cek_waktu()
+        self.status(310000);self.race.cek_waktu()
+        self.status(340000);self.race.cek_waktu()
+        self.status(360000);self.race.cek_waktu()
+        self.status(370000);self.race.cek_waktu()
+        remaining=[e['threshold_ms'] for e in self.race.events if e['kind']=='time_remaining']
+        self.assertEqual(remaining,[300000,60000,30000,10000])
+        self.assertEqual(len([e for e in self.race.events if e['kind']=='time_up']),1)
+        self.assertEqual(self.race.status,'live')
+
+    def test_staggered_remaining_marks_only_earliest_started_driver(self):
+        self.race.set_cfg({'start_mode':'staggered','target':'time','value':120});self.go()
+        self.passing(11000,11);self.passing(16000,22)
+        self.status(76000);self.race.cek_waktu()
+        events=[e for e in self.race.events if e['kind']=='time_remaining']
+        self.assertEqual([(e['transponder'] if 'transponder' in e else e['uid'],e['first_started']) for e in events],
+                         [(self.race.peserta[0]['uid'],True),(self.race.peserta[1]['uid'],False)])
 
     def test_decoder_gap_does_not_pause_race(self):
         self.go();self.passing(11000);self.passing(21000)
@@ -280,15 +351,49 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual([e['position'] for e in finishes],[1,2])
         self.assertEqual([e['position'] for e in self.race.events[-1]['results']],[1,2])
 
-    def test_preset_start_defaults_and_validation(self):
-        self.assertEqual(normalize({'start_mode':'grid'})['rank'],'position')
+    def test_preset_defaults_and_validation(self):
+        grid=normalize({'start_mode':'grid'})
+        self.assertEqual(grid['rank'],'result')
+        self.assertEqual(grid['lap_finish_mode'],'current_lap')
+        self.assertFalse(grid['random_go'])
         self.assertEqual(normalize({'start_mode':'staggered'})['rank'],'result')
         self.assertEqual(normalize({'target':'time','value':95})['target_time_ms'],95000)
-        for data in ({'value':0},{'value':1.5},{'random_delay_max':1},{'random_delay_max':5},{'stagger_gap_ms':100}):
+        self.assertEqual(normalize({'rank':'position'})['rank'],'result')
+        self.assertEqual(normalize({'random_delay_max':3})['random_go'],True)
+        for data in ({'value':0},{'value':1.5},{'cd':4},{'cd':16},{'lap_finish_mode':'nope'},{'stagger_gap_ms':100}):
             with self.assertRaises(ValueError):normalize(data)
 
+    def test_v11_database_migrates_to_random_go_and_current_lap(self):
+        path=Path(self.temp.name)/'legacy11.sqlite3'
+        db=sqlite3.connect(path)
+        db.execute("PRAGMA journal_mode=WAL")
+        # v0.5.9 shipped schema version 11 without random_delay_min/random_go/
+        # lap_finish_mode. The migration must add them before save_preset runs.
+        db.execute("CREATE TABLE preset (id TEXT PRIMARY KEY,name TEXT NOT NULL,target TEXT DEFAULT 'time',"
+                   "value INTEGER DEFAULT 180,rank TEXT DEFAULT 'lapsTime',start_mode TEXT DEFAULT 'grid',"
+                   "cd INTEGER DEFAULT 5,sound INTEGER DEFAULT 1,countdown_step_ms INTEGER NOT NULL DEFAULT 1500,"
+                   "random_delay_max INTEGER NOT NULL DEFAULT 1,target_time_ms INTEGER,"
+                   "finish_current_lap INTEGER NOT NULL DEFAULT 0,stagger_mode TEXT NOT NULL DEFAULT 'manual',"
+                   "stagger_gap_ms INTEGER NOT NULL DEFAULT 10000,updated_at REAL)")
+        db.execute("INSERT INTO preset(id,name,target,value,rank,start_mode,cd,random_delay_max,updated_at)"
+                   " VALUES('old','Old preset','laps',7,'position','grid',3,4,0)")
+        db.execute('PRAGMA user_version=11');db.commit();db.close()
+        migrated=ClubStore(path)
+        try:
+            row=migrated.preset('old')
+            self.assertEqual(row['rank'],'result')
+            self.assertEqual(row['random_go'],1)
+            self.assertEqual(row['lap_finish_mode'],'current_lap')
+            self.assertEqual(row['cd'],5)
+            saved=migrated.save_preset({'id':'old','name':'Renamed','target':'laps','value':7,
+                                        'rank':'result','cd':6,'random_go':False,
+                                        'lap_finish_mode':'all_laps'})
+            self.assertEqual(saved['name'],'Renamed')
+            self.assertEqual(saved['random_go'],0)
+            self.assertEqual(saved['lap_finish_mode'],'all_laps')
+        finally:migrated._conn.close()
+
     def test_v1_database_migration_preserves_members_and_does_not_invent_loop_width(self):
-        import sqlite3
         from app.club import SCHEMA
         path=Path(self.temp.name)/'legacy.sqlite3'
         db=sqlite3.connect(path);db.executescript(SCHEMA)

@@ -4,10 +4,11 @@
 const api=window.YurLapsUI.api;
 const $=id=>document.getElementById(id);
 const queue=[];
-let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false;
+let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={};
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
-  announce_last_lap:false,announce_finish:true,tts_rate:1,tts_voice:'',tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
+  announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
+  tts_rate:1,tts_voice:'',tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
   horn_enabled:true,horn_file:'builtin'};
 function audioContext(){
   const AC=window.AudioContext||window.webkitAudioContext;
@@ -86,25 +87,48 @@ function practiceAnnouncement(e){
   say(name+' lap '+(settings.tts_language.startsWith('id')?time.replace('.',',')+' detik':time+' seconds'));
 }
 function bestAnnouncement(e){if(ttsName(e))say(`${ttsName(e)} best lap ${(Number(e.lap_ms)/1000).toFixed(3)}`);}
+function remainingWords(threshold){
+  const ms=Number(threshold);
+  if(settings.tts_language.startsWith('id')){
+    if(ms>=60000)return Math.round(ms/60000)+' menit';
+    return Math.round(ms/1000)+' detik';
+  }
+  if(ms>=60000)return Math.round(ms/60000)+(Math.round(ms/60000)===1?' minute':' minutes');
+  return Math.round(ms/1000)+(Math.round(ms/1000)===1?' second':' seconds');
+}
 function processEvents(race){
   const sid=race.session_id;
   if(sid!==sessionId){sessionId=sid;pendingBest=null;}
+  raceCfg=race.cfg||raceCfg||{};
+  const staggered=raceCfg.start_mode==='staggered';
   // IDs are monotonic for the engine lifetime, even across Reset. Never reset
   // this cursor while iterating old events or announcements would replay.
   for(const e of race.events||[]){
     if(!Number.isFinite(e.id)||e.id<=lastEvent)continue;
     lastEvent=e.id;
     const name=ttsName(e),pos=settings.announce_position_mode,best=settings.announce_best_lap_mode;
+    const livePosition=!staggered&&pos!=='off';
     if(e.kind==='countdown'&&settings.sound_countdown){countdownTone(e.value);const words=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh'];say(settings.tts_language.startsWith('id')?(words[e.value]||String(e.value)):String(e.value));}
-    else if(e.kind==='go'&&settings.sound_countdown)playHorn();
+    else if(e.kind==='go'&&settings.sound_countdown&&e.horn!==false)playHorn();
     else if(e.kind==='stagger_call'&&settings.announce_driver&&name)say(name);
-    else if(e.kind==='driver_passing'&&!e.finished&&!e.last_lap&&name){
+    else if(e.kind==='driver_passing'&&name){
+      if(e.origin){
+        // Grid: the passing only opens the clock, so beep is enough.
+        // Staggered manual: the driver has not been called yet.
+        // Staggered auto: the trigger already called the name.
+        if(staggered&&raceCfg.stagger_mode!=='auto')say(name);
+        continue;
+      }
+      if(e.finished||e.last_lap)continue;
       const parts=[];
       // `changed` is announced by the separate position_change event, so a
       // single passing cannot produce the same position announcement twice.
-      if(e.position&&pos==='passing')parts.push('posisi '+e.position);
+      if(e.position&&pos==='passing'&&livePosition)parts.push('posisi '+e.position);
       if(settings.announce_lap&&!e.origin)parts.push('lap '+e.lap);
       if(parts.length)say(name+' '+parts.join(' '));
+    }
+    else if(e.kind==='position_change'&&livePosition&&pos==='changed'&&name){
+      say(`${name} posisi ${e.position}`);
     }
     else if(e.kind==='best_lap'){
       if(best==='immediate')bestAnnouncement(e);
@@ -112,12 +136,18 @@ function processEvents(race){
     }else if(e.kind==='lap'){
       if(pendingBest&&best==='interval'&&e.global_lap>0&&e.global_lap%settings.announce_best_lap_every===0){bestAnnouncement(pendingBest);pendingBest=null;}
     }else if(e.kind==='last_lap'&&settings.announce_last_lap&&name){
-      say(`${name}${pos!=='off'&&e.position?' posisi '+e.position:''} last lap`);
+      say(`${name}${livePosition&&e.position?' posisi '+e.position:''} last lap`);
     }else if(e.kind==='driver_finish'&&settings.announce_finish&&name){
       // The packet can arrive after another packet with an earlier decoder
       // timestamp. Its live position is provisional; announce final positions
       // once from the session-level `finish` event below.
       say(`${name} finish`);
+    }else if(e.kind==='time_up'&&settings.announce_time_up){
+      say(name?`${name} waktu habis`:'Waktu habis');
+    }else if(e.kind==='time_remaining'&&settings.announce_remaining_scope!=='off'){
+      if(staggered&&settings.announce_remaining_scope==='first'&&!e.first_started)continue;
+      const words=remainingWords(e.threshold_ms??e.remaining_ms);
+      say(`${name?name+' ':''}sisa ${words}`);
     }else if(e.kind==='finish'&&settings.announce_finish){
       say('Race selesai');
       for(const row of e.results||[])if(ttsName(row)&&row.position)say(`${ttsName(row)} posisi ${row.position}`);
@@ -136,11 +166,12 @@ function refreshVoices(){
   select.value=settings.tts_voice;
 }
 function renderSettings(){
-  const checks={soundCountdown:'sound_countdown',soundDriver:'announce_driver',soundPracticeLap:'announce_practice_lap',soundLap:'announce_lap',soundLastLap:'announce_last_lap',soundFinish:'announce_finish'};
+  const checks={soundCountdown:'sound_countdown',soundDriver:'announce_driver',soundPracticeLap:'announce_practice_lap',soundLap:'announce_lap',soundLastLap:'announce_last_lap',soundFinish:'announce_finish',soundTimeUp:'announce_time_up'};
   Object.entries(checks).forEach(([id,key])=>$(id).checked=!!settings[key]);
   $('soundPositionMode').value=settings.announce_position_mode;
   $('soundBestMode').value=settings.announce_best_lap_mode;
   $('soundBestEvery').value=settings.announce_best_lap_every;
+  $('soundRemainingScope').value=settings.announce_remaining_scope;
   $('soundRate').value=settings.tts_rate;$('soundLanguage').value=settings.tts_language;$('soundVolume').value=settings.beep_volume;
   $('soundBeepMs').value=settings.beep_duration_ms||80;
   $('hornEnabled').checked=!!settings.horn_enabled;
@@ -167,11 +198,12 @@ function save(){
     announce_position_change:$('soundPositionMode').value==='changed',announce_lap:$('soundLap').checked,
     announce_best_lap_mode:$('soundBestMode').value,announce_best_lap:$('soundBestMode').value!=='off',
     announce_best_lap_every:n,announce_last_lap:$('soundLastLap').checked,announce_finish:$('soundFinish').checked,
+    announce_time_up:$('soundTimeUp').checked,announce_remaining_scope:$('soundRemainingScope').value,
     tts_rate:rate,tts_voice:$('soundVoice').value,tts_language:$('soundLanguage').value,beep_volume:volume,beep_duration_ms:beepMs};
   $('soundSaved').textContent='menyimpan…';
   saveChain=saveChain.then(async()=>{try{await api('/api/settings',body);settings={...settings,...body};pendingBest=null;$('soundSaved').textContent='tersimpan';}catch(e){$('soundSaved').textContent='Gagal: '+e.message;}});
 }
-['soundCountdown','hornEnabled','soundDriver','soundPracticeLap','soundPositionMode','soundLap','soundBestMode','soundLastLap','soundFinish','soundBestEvery','soundLanguage','soundRate','soundVoice','soundVolume','soundBeepMs'].forEach(id=>$(id).addEventListener('change',save));
+['soundCountdown','hornEnabled','soundDriver','soundPracticeLap','soundPositionMode','soundLap','soundBestMode','soundLastLap','soundFinish','soundBestEvery','soundTimeUp','soundRemainingScope','soundLanguage','soundRate','soundVoice','soundVolume','soundBeepMs'].forEach(id=>$(id).addEventListener('change',save));
 $('soundTest').addEventListener('click',()=>{beep(false);playHorn();say('Tes suara YurLaps');});
 $('hornBuiltin').addEventListener('click',()=>{settings.horn_file='builtin';save();renderSettings();});
 $('hornFile').addEventListener('change',async()=>{

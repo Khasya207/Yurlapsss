@@ -32,7 +32,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -88,9 +88,12 @@ CREATE TABLE IF NOT EXISTS preset (
     start_mode  TEXT DEFAULT 'grid',
     cd          INTEGER DEFAULT 5,
     sound       INTEGER DEFAULT 1,
-    random_delay_max INTEGER NOT NULL DEFAULT 1,
+    random_delay_min INTEGER NOT NULL DEFAULT 1,
+    random_delay_max INTEGER NOT NULL DEFAULT 2,
+    random_go INTEGER NOT NULL DEFAULT 0,
     target_time_ms INTEGER,
-    finish_current_lap INTEGER NOT NULL DEFAULT 0,
+    finish_current_lap INTEGER NOT NULL DEFAULT 1,
+    lap_finish_mode TEXT NOT NULL DEFAULT 'current_lap',
     stagger_mode TEXT NOT NULL DEFAULT 'manual',
     stagger_gap_ms INTEGER NOT NULL DEFAULT 10000,
     updated_at  REAL
@@ -220,9 +223,12 @@ class ClubStore:
                 "race": {"club_id": "TEXT", "result_json": "TEXT"},
                 "preset": {"remote_revision": "INTEGER DEFAULT 0", "mutation_id": "TEXT",
                            "deleted": "INTEGER DEFAULT 0", "sync_error": "TEXT", "synced": "INTEGER DEFAULT 0",
-                           "countdown_step_ms": "INTEGER NOT NULL DEFAULT 1500",
-                           "random_delay_max": "INTEGER NOT NULL DEFAULT 2", "target_time_ms": "INTEGER",
-                           "finish_current_lap": "INTEGER NOT NULL DEFAULT 0", "stagger_mode": "TEXT NOT NULL DEFAULT 'manual'",
+                           "random_delay_min": "INTEGER NOT NULL DEFAULT 1",
+                           "random_delay_max": "INTEGER NOT NULL DEFAULT 2",
+                           "random_go": "INTEGER NOT NULL DEFAULT 0", "target_time_ms": "INTEGER",
+                           "finish_current_lap": "INTEGER NOT NULL DEFAULT 1",
+                           "lap_finish_mode": "TEXT NOT NULL DEFAULT 'current_lap'",
+                           "stagger_mode": "TEXT NOT NULL DEFAULT 'manual'",
                            "stagger_gap_ms": "INTEGER NOT NULL DEFAULT 10000"},
                 "member": {"source": "TEXT DEFAULT 'local'", "tts_name": "TEXT", "avatar_url": "TEXT",
                            "transponder_details": "TEXT DEFAULT '[]'"},
@@ -240,10 +246,21 @@ class ClubStore:
                 for column, definition in columns.items():
                     if column not in present:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
-            # Presets created by 0.4.2 used 1 as the old default. The current
-            # contract starts the GO random delay at 2 seconds, so upgrade
-            # legacy rows before the stricter validator reads them.
-            conn.execute("UPDATE preset SET random_delay_max=2 WHERE random_delay_max IS NULL OR random_delay_max < 2")
+            if v < 12:
+                # Preserve the old random GO behaviour as one switch, move all
+                # presets to the only supported result ranking, and apply the
+                # final countdown/lap-finish contract.
+                conn.execute("UPDATE preset SET random_delay_min=1 WHERE random_delay_min IS NULL OR random_delay_min < 0")
+                conn.execute("UPDATE preset SET random_delay_max=random_delay_min+1 "
+                             "WHERE random_delay_max IS NULL OR random_delay_max <= random_delay_min")
+                conn.execute("UPDATE preset SET random_go=1 WHERE COALESCE(random_delay_max,0) > 0")
+                conn.execute("UPDATE preset SET rank='result' WHERE rank IN ('position','lapsTime')")
+                conn.execute("UPDATE preset SET lap_finish_mode='current_lap' "
+                             "WHERE lap_finish_mode NOT IN ('current_lap','all_laps')")
+                conn.execute("UPDATE preset SET cd=5 WHERE cd IS NULL OR cd < 5")
+                conn.execute("UPDATE preset SET cd=15 WHERE cd > 15")
+                conn.execute("UPDATE preset SET finish_current_lap=1 "
+                             "WHERE finish_current_lap IS NULL OR finish_current_lap != 1")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_race_pending ON race(club_id, sync, status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_practice_pending ON practice_session(club_id, sync, started_at)")
             if conn.execute("SELECT COUNT(*) FROM track WHERE deleted=0 AND active=1").fetchone()[0] == 0:
@@ -567,28 +584,28 @@ class ClubStore:
         nama, target, nilai = cfg["name"], cfg["target"], cfg["value"]
         start, rank = cfg["start_mode"], cfg["rank"]
         cd, sound = cfg["cd"], int(cfg["sound"])
-        random_delay_max = cfg["random_delay_max"]
-        countdown_step_ms = cfg["countdown_step_ms"]
+        random_go = int(cfg["random_go"])
         target_time_ms = cfg["target_time_ms"]
-        finish_current_lap = int(cfg["finish_current_lap"])
+        lap_finish_mode = cfg["lap_finish_mode"]
         stagger_mode = cfg["stagger_mode"]
         stagger_gap_ms = cfg["stagger_gap_ms"]
 
         if pid and self.preset(pid):
             self._conn.execute(
                 "UPDATE preset SET name=?, target=?, value=?, rank=?, start_mode=?,"
-                " cd=?, sound=?, countdown_step_ms=?, random_delay_max=?, target_time_ms=?, finish_current_lap=?,"
-                " stagger_mode=?, stagger_gap_ms=?, updated_at=? WHERE id=?",
-                (nama, target, nilai, rank, start, cd, sound, countdown_step_ms, random_delay_max, target_time_ms,
-                 finish_current_lap, stagger_mode, stagger_gap_ms, now, pid))
+                " cd=?, sound=?, random_go=?, target_time_ms=?, finish_current_lap=1,"
+                " lap_finish_mode=?, stagger_mode=?, stagger_gap_ms=?, updated_at=? WHERE id=?",
+                (nama, target, nilai, rank, start, cd, sound, random_go, target_time_ms,
+                 lap_finish_mode, stagger_mode, stagger_gap_ms, now, pid))
         else:
             pid = pid or str(uuid.uuid4())
             self._conn.execute(
                 "INSERT INTO preset (id, name, target, value, rank, start_mode, cd,"
-                " sound, countdown_step_ms, random_delay_max, target_time_ms, finish_current_lap, stagger_mode, stagger_gap_ms, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (pid, nama, target, nilai, rank, start, cd, sound, countdown_step_ms, random_delay_max, target_time_ms,
-                 finish_current_lap, stagger_mode, stagger_gap_ms, now))
+                " sound, random_go, target_time_ms, finish_current_lap, lap_finish_mode,"
+                " stagger_mode, stagger_gap_ms, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)",
+                (pid, nama, target, nilai, rank, start, cd, sound, random_go, target_time_ms,
+                 lap_finish_mode, stagger_mode, stagger_gap_ms, now))
         self._conn.execute("UPDATE preset SET synced=0, mutation_id=?, sync_error=NULL WHERE id=?",
                            (str(uuid.uuid4()), pid))
         self._conn.commit()

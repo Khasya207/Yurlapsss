@@ -56,7 +56,10 @@ def race_payload(race: dict, user_id: str) -> dict:
             "nickname": d.get("nick"), "class": d.get("kelas"),
             "user_id": account_id, "driver_id": account_id, "member_id": account_id,
             "total_laps": len(d.get("laps") or []),
-            "total_ms": sum(d.get("laps") or []),
+            # New result rows carry race time (Grid from GO, Staggered from
+            # the driver's first passing). Legacy archives only had lap sums.
+            "total_ms": (d.get("total_ms") if d.get("total_ms") is not None
+                         else sum(d.get("laps") or [])),
             "transponder": d.get("transponder"), "best_ms": d.get("best_ms"),
             "top3_ms": d.get("top3_ms"), "consecutive_ms": d.get("consecutive_ms"),
             "p80_ms": d.get("p80_ms"), "consistency": d.get("consistency"),

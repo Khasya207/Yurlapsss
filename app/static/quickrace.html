@@ -105,57 +105,6 @@
     letter-spacing:0;font-weight:500}
   .empty{text-align:center;padding:26px 10px;color:var(--muted)}
   .empty b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}
-  .event-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:10px 0 17px}
-  .event-tabs button{padding:10px 14px;border-bottom:2px solid transparent;font-weight:600;color:var(--muted)}
-  .event-tabs button.on{border-color:var(--blue);color:var(--ink)}
-  .event-layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:15px}
-  .event-list{display:grid;gap:8px}
-  .event-item{display:block;width:100%;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:#fff}
-  .event-item:hover,.event-item.on{border-color:var(--blue);background:var(--blue-xl)}
-  .event-item b,.event-item small{display:block}.event-item small{color:var(--muted);margin-top:3px}
-  .event-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2)}
-  .event-row:last-child{border-bottom:0}.event-row .actions{display:flex;gap:5px;flex-wrap:wrap}
-  .event-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-  .event-form label{display:block;font-size:12px;font-weight:600;color:var(--ink)}
-  .event-form input,.event-form select{display:block;width:100%;margin-top:5px;padding:9px;border:1px solid var(--line);border-radius:7px;background:#fff}
-  .event-form .wide{grid-column:1/-1}.event-form .foot{grid-column:1/-1;display:flex;justify-content:flex-end}
-  .event-board{overflow-x:auto}.event-board table{min-width:600px}
-  .event-board td:first-child{font-weight:600;color:var(--ink)}
-  .event-timing-strip{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid var(--line2);margin-bottom:12px}
-  .event-timing-strip>div:first-child{min-width:150px;flex:1}.event-timing-strip strong,.event-timing-strip span{display:block}.event-timing-strip span{color:var(--muted);font-size:12px;margin-top:3px}
-  .event-timing-clock{text-align:right;font-variant-numeric:tabular-nums}.event-timing-clock b{display:block;font-size:25px;line-height:1.1}.event-timing-clock small{color:var(--muted)}
-  .event-passing-title{margin:22px 0 8px!important}
-  .event-muted{color:var(--muted);font-size:12px}.event-status{font-size:11px;font-weight:700;color:var(--blue)}
-  @media(max-width:900px){.event-layout{grid-template-columns:1fr}.event-form{grid-template-columns:1fr}}
-  .event-workflow{display:flex;gap:0;margin:14px 0 18px;border:1px solid #cbd6dc;border-radius:10px;overflow:auto;background:#f8fafb}
-  .event-workflow button{display:flex;align-items:center;gap:9px;flex:1;min-width:130px;padding:12px 14px;border-right:1px solid #d9e1e5;text-align:left;color:#61737d;font-size:12px;font-variant-numeric:tabular-nums}
-  .event-workflow button:last-child{border-right:0}.event-workflow button b{font-size:13px;color:#253e4a;font-weight:650}
-  .event-workflow button.on{background:#123c4e;color:#86d6e5}.event-workflow button.on b{color:#fff}
-  .event-workspace{display:grid;grid-template-columns:220px minmax(0,1fr);align-items:start;gap:16px}
-  .event-rail{background:#edf2f4;border:1px solid #d8e2e6;border-radius:10px;padding:10px;position:sticky;top:16px}
-  .event-rail-head{display:flex;justify-content:space-between;align-items:center;margin:5px 4px 9px;color:#345361;font-size:12px;letter-spacing:.02em}
-  .event-rail .event-list{margin-bottom:13px}.event-rail .event-item{border-radius:7px;padding:10px 11px;background:transparent}
-  .event-rail .event-item.on{background:#fff;border-color:#4d95ab;box-shadow:inset 3px 0 #147c99}
-  .event-main{min-width:0}.event-main h2{font-size:18px;margin:0 0 7px}.event-main h3{margin:0 0 10px}
-  .event-main .card{margin-bottom:14px}.event-hero{display:flex;justify-content:space-between;gap:22px;align-items:start;border-top:3px solid #1b7894}
-  .event-hero h2{font-size:22px;margin:4px 0 9px}.event-hero .actions{margin-top:13px}
-  .event-kicker{font-size:10px;font-weight:800;letter-spacing:.12em;color:#416b7a}
-  .event-editor summary{cursor:pointer;font-weight:700;color:#164d63;list-style:none;padding:2px 0}.event-editor summary::before{content:'＋';display:inline-block;margin-right:8px}.event-editor[open] summary{margin-bottom:16px}
-  .event-competition-summary{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #e1e8eb}.event-competition-summary:first-child{border-top:0}
-  .event-inline-add{display:flex;align-items:center;gap:8px;border-top:1px solid #dce6e9;padding-top:14px;margin-top:10px;flex-wrap:wrap}
-  .event-inline-add label{font-size:12px;font-weight:700;color:#345361}.event-inline-add input{flex:1;min-width:170px;border:1px solid #9db0b8;border-radius:7px;padding:9px}
-  .event-competition-summary span,.event-competition small{font-size:12px;color:#526c79}
-  .event-path{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border:1px solid #b8d5dc;border-radius:10px;background:#eff7f8;margin-bottom:14px}
-  .event-path b,.event-path span{display:block}.event-path b{font-size:14px;color:#153e4a}.event-path span{font-size:12px;color:#45626b;margin-top:4px}
-  .event-path .btn{flex:none}.event-meeting-settings[hidden]{display:none}
-  .event-create-note{grid-column:1/-1;margin:0;color:#526c79;font-size:12px}
-  .event-main [data-event-pane][hidden],.event-editor[hidden],.event-path[hidden]{display:none}
-  .event-competition{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #e0e8eb;padding:14px 0}
-  .event-competition b,.event-competition small{display:block}.event-competition .actions{justify-content:flex-end}
-  .event-section-head{margin-bottom:10px}.event-config-form{border-top:1px solid #d5e1e5;padding-top:18px;margin-top:4px}
-  .event-config-form h3{padding:10px 0 4px;border-bottom:1px solid #d5e1e5;color:#123c4e}
-  #eventError{padding:11px 13px;background:#fff2ed;color:#8e3522;border:1px solid #e8aa96;border-radius:7px;margin-bottom:14px}
-  @media(max-width:920px){.event-workspace{grid-template-columns:1fr}.event-rail{position:static}.event-rail .event-list{display:flex;overflow:auto}.event-rail .event-item{min-width:180px}.event-competition{align-items:start;flex-direction:column}.event-path{align-items:start;flex-direction:column}}
 
   /* ---------- track + preset bar ---------- */
   .barrow{display:flex;align-items:center;gap:13px;background:#fff;border:1px solid var(--line);
@@ -467,9 +416,6 @@
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <path d="M5 21V4l7 4 7-4v11l-7 4-7-2z"/></svg> Quick Race
     </button>
-    <button class="tab" data-view="event">
-      <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h3"/></svg> Event aktif
-    </button>
     <button class="tab" data-view="history">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> History Race
@@ -625,61 +571,6 @@
       </div>
     </div>
 
-    <!-- ==================== EVENT ==================== -->
-    <div class="page" id="view-event" style="display:none">
-      <div class="head"><div><h1>Event</h1><div class="lead">Buat meeting, pilih peserta, susun sesi, lalu jalankan timing.</div></div><div class="right"><button class="btn" id="eventSyncNow" type="button">Ambil dari website</button></div></div>
-      <nav class="event-workflow" aria-label="Alur event">
-        <button type="button" data-event-pane-tab="meeting" class="on">01 <b>Meeting</b></button>
-        <button type="button" data-event-pane-tab="drivers">02 <b>Peserta</b></button>
-        <button type="button" data-event-pane-tab="schedule">03 <b>Jadwal</b></button>
-        <button type="button" data-event-pane-tab="timing">04 <b>Timing</b></button>
-        <button type="button" data-event-pane-tab="results">05 <b>Hasil</b></button>
-      </nav>
-      <div class="event-workspace">
-        <aside class="event-rail"><div class="event-rail-head"><strong>Meetings</strong><span id="eventMeetingCount"></span></div><div id="eventActiveList" class="event-list"></div><div class="event-rail-head"><strong>Archive</strong></div><div id="eventHistoryList" class="event-list"></div></aside>
-        <div class="event-main">
-          <div id="eventError" role="alert" hidden></div>
-          <section data-event-pane="meeting">
-            <div class="card event-hero"><div><span class="event-kicker">CURRENT MEETING</span><h2 id="eventTitle">Pilih meeting</h2><div id="eventMeta" class="event-muted"></div><div id="eventSync" class="event-muted"></div></div><div><span id="eventState" class="event-status"></span><div id="eventActions" class="actions"></div></div></div>
-            <div id="eventNextStep" class="event-path"></div>
-            <details id="eventCreateDetails" class="card event-editor"><summary>Buat meeting baru</summary><form id="eventCreateForm" class="event-form"><label>Nama meeting<input id="eventName" required maxlength="100" placeholder="Nama event"></label><label>Tanggal<input id="eventDate" type="date" required></label><label>Track<select id="eventTrack" required></select></label><label>Lokasi<input id="eventLocation" maxlength="100" placeholder="Opsional"></label><label>Seri<input id="eventSeries" maxlength="60" placeholder="Opsional"></label><p class="event-create-note">Kelas, peserta, format ronde, dan poin diatur setelah meeting dibuat.</p><div class="foot"><button class="btn primary" type="submit">Buat meeting</button></div></form></details>
-            <details id="eventMeetingSettings" class="card event-editor event-meeting-settings" hidden><summary>Pengaturan meeting</summary><form id="eventMeetingForm" class="event-form"><label>Nama meeting<input id="eventEditName" required maxlength="100"></label><label>Tanggal<input id="eventEditDate" type="date" required></label><label>Track<select id="eventEditTrack" required></select></label><label>Lokasi<input id="eventEditLocation" maxlength="100"></label><label>Seri<input id="eventEditSeries" maxlength="60"></label><label>Format<select id="eventEditFormat"><option value="qualifying_main">Qualifier + Final</option><option value="heat_final">Heat + Final</option></select></label><label>Leg terbaik dihitung<input id="eventEditBestLegs" type="number" min="1" max="10" required></label><label class="wide">Poin per posisi<input id="eventEditPoints" required></label><div class="foot"><button class="btn primary" type="submit">Simpan pengaturan</button></div></form></details>
-            <div class="card"><h3>Competition / kelas</h3><p class="event-muted">Tambahkan kelas satu per satu. Format tiap kelas diatur di Jadwal.</p><div id="eventCompetitionSummary"></div><form id="eventCompetitionAddForm" class="event-inline-add"><label for="eventCompetitionNewName">Kelas baru</label><input id="eventCompetitionNewName" maxlength="60" placeholder="Nama kelas" required><button class="btn" type="submit">Tambahkan</button></form></div>
-          </section>
-          <section data-event-pane="drivers" hidden>
-            <div class="card"><h2>Peserta & transponder</h2><p class="event-muted">Pilih satu mobil per pembalap untuk tiap kelas. Setujui pendaftaran, lalu check-in saat peserta hadir.</p><div id="eventEntries"></div><form id="eventEntryForm" class="event-form"><label>Competition<select id="eventEntryClass" required></select></label><label>Driver<select id="eventEntryMember" required></select></label><label class="wide">Mobil / transponder<select id="eventEntryCar" required></select></label><div class="foot"><button class="btn primary" type="submit">Tambahkan driver</button></div></form></div>
-          </section>
-          <section data-event-pane="schedule" hidden>
-            <div class="card"><div class="event-section-head"><div><h2>Competitions</h2><p class="event-muted">Atur format setiap kelas, lalu buat ronde dari roster yang disetujui.</p></div></div><div id="eventCompetitionList"></div>
-              <form id="eventCompetitionForm" class="event-form event-config-form" hidden>
-                <h3 class="wide" id="eventCompetitionHeading">Competition</h3>
-                <input id="eventCompetitionId" type="hidden">
-                <label class="wide">Nama competition<input id="eventCompetitionName" maxlength="60" required></label>
-                <label>Practice<select id="eventCompetitionPractice"><option value="false">Tidak terjadwal</option><option value="true">Aktif</option></select></label>
-                <label>Pembagian awal<select id="eventCompetitionStack"><option value="even">Even: sebar merata</option><option value="front">Front: unggulan di grup depan</option></select></label>
-                <label>Minimum driver per grup<input id="eventCompetitionMin" type="number" min="1" max="30" value="4" required></label><label>Maksimum driver per grup<input id="eventCompetitionMax" type="number" min="2" max="30" value="12" required></label>
-                <h3 class="wide">Qualifiers</h3><label>Ronde<input id="eventQualRounds" type="number" min="0" max="10" value="3" required></label><label>Durasi per heat (detik)<input id="eventQualTime" type="number" min="1" max="36000" value="300" required></label><label>Start<select id="eventQualStart"><option value="staggered">Staggered</option><option value="grid">Grid</option></select></label><label>Ranking<select id="eventQualRank"><option value="result">Lap + waktu</option><option value="best">Best lap</option><option value="top3">Top 3 average</option><option value="consecutive">Top 3 consecutive</option><option value="position">Posisi lintasan</option></select></label>
-                <h3 class="wide">Finals</h3><label>Ronde<input id="eventFinalRounds" type="number" min="0" max="10" value="3" required></label><label>Durasi per main (detik)<input id="eventFinalTime" type="number" min="1" max="36000" value="300" required></label><label>Start<select id="eventFinalStart"><option value="grid">Grid</option><option value="staggered">Staggered</option></select></label><label>Ranking<select id="eventFinalRank"><option value="position">Posisi lintasan</option><option value="result">Lap + waktu</option><option value="best">Best lap</option><option value="top3">Top 3 average</option><option value="consecutive">Top 3 consecutive</option></select></label>
-                <div class="foot"><button class="btn" type="button" id="eventCompetitionCancel">Batal</button><button class="btn primary" type="submit">Simpan format</button></div>
-              </form>
-            </div>
-            <div class="card"><div class="event-section-head"><div><h2>Run order</h2><p class="event-muted">Sesi terjadwal bisa dinaikkan atau diturunkan. Sesi yang sudah berjalan terkunci.</p></div></div><div id="eventStages"></div></div>
-            <details id="eventStageDetails" class="card event-editor"><summary>Tambah sesi khusus</summary><form id="eventStageForm" class="event-form">
-              <label>Competition<select id="eventStageClass" required></select></label><label>Jenis sesi<select id="eventStageKind"><option value="qualifying">Qualifier</option><option value="heat">Heat</option><option value="main">Main</option><option value="final">Final</option><option value="practice">Practice terjadwal</option></select></label>
-              <label>Nama sesi<input id="eventStageName" required></label><label>Grup<input id="eventStageGroup" value="Semua" required></label>
-              <label class="wide">Preset<select id="eventStagePreset"><option value="">Atur langsung</option></select></label>
-              <label>Target<select id="eventStageTarget"><option value="time">Waktu</option><option value="laps">Lap</option></select></label><label>Target (detik atau lap)<input id="eventStageValue" type="number" min="1" value="300" required></label>
-              <label>Start<select id="eventStageStart"><option value="grid">Grid</option><option value="staggered">Staggered</option></select></label><label>Ranking<select id="eventStageRank"><option value="position">Posisi lintasan</option><option value="result">Lap + waktu</option><option value="best">Best lap</option><option value="top3">Top 3 average</option><option value="consecutive">Top 3 consecutive</option></select></label>
-              <label>Countdown (detik)<input id="eventStageCountdown" type="number" min="0" max="60" value="5"></label><label>Random delay (detik)<input id="eventStageDelay" type="number" min="2" max="4" value="2"></label><label>Ketukan countdown (ms)<input id="eventStageStep" type="number" min="1000" max="3000" value="1500"></label><label>Jeda staggered (detik)<input id="eventStageGap" type="number" min="1" value="10"></label><label>Mode staggered<select id="eventStageStagger"><option value="manual">By passing</option><option value="auto">Panggilan otomatis</option></select></label><label class="wide"><input id="eventStageFinishLap" type="checkbox" style="display:inline;width:auto;margin-right:6px">Selesaikan lap yang sedang berjalan saat waktu habis</label>
-              <div class="wide"><span class="event-muted">Kosongkan untuk seluruh driver yang check-in.</span><div id="eventStageEntries"></div></div><div class="foot"><button class="btn" type="submit">Tambahkan sesi</button></div>
-            </form></details>
-          </section>
-          <section data-event-pane="timing" hidden><div class="card"><h2>Timing</h2><div id="eventTiming"></div><div id="eventLive"></div></div></section>
-          <section data-event-pane="results" hidden><div class="card"><h2>Results</h2><div id="eventResults"></div></div></section>
-        </div>
-      </div>
-    </div>
-
     <!-- ==================== HISTORY RACE ==================== -->
     <div class="page" id="view-history" style="display:none">
       <div class="head">
@@ -815,36 +706,46 @@
       <div class="head"><div><h1>Suara</h1><div class="lead">Beep realtime untuk setiap passing. Pengumuman suara dibaca bergantian.</div></div></div>
       <div class="grid"><div class="big"><div class="big-bar"><span>Pengaturan pengumuman</span><span class="chip" id="soundSaved">Memuat pengaturan…</span></div>
         <div style="padding:16px">
-          <div class="card"><h3>Passing dan start</h3><p class="note">Beep selalu aktif untuk setiap passing. Nada berbeda menandai passing yang diabaikan, terlalu cepat, bukan peserta, atau driver sudah finish. Beep langsung berbunyi meskipun TTS sedang berbicara.</p>
+          <div class="card"><h3>Start &amp; Countdown</h3><p class="note">Beep selalu aktif untuk setiap passing. Nada berbeda menandai passing yang diabaikan, terlalu cepat, bukan peserta, atau driver sudah finish. Beep langsung berbunyi meskipun TTS sedang berbicara.</p>
             <label class="check-label"><input id="soundCountdown" type="checkbox"> Hitungan suara countdown dan horn saat GO</label>
-            <label class="check-label"><input id="hornEnabled" type="checkbox"> Gunakan suara horn saat GO</label>
+            <label class="check-label"><input id="hornEnabled" type="checkbox"> Gunakan suara horn saat GO (Grid)</label>
             <div class="field"><label>File horn race</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <button class="btn" id="hornBuiltin" type="button">Gunakan horn bawaan</button>
               <label class="btn" for="hornFile">Tambahkan MP3</label><input id="hornFile" type="file" accept="audio/mpeg,.mp3" hidden>
               <span class="note" id="hornFileName">Horn bawaan YurLaps</span>
-            </div><p class="note">MP3 disimpan di komputer ini dan dipakai setiap kali countdown mencapai GO. Maksimal 5 MB.</p></div>
-            <label class="check-label"><input id="soundDriver" type="checkbox"> Panggil nama driver saat start staggered otomatis</label>
+            </div><p class="note">MP3 disimpan di komputer ini dan dipakai saat GO pada start Grid. Maksimal 5 MB.</p></div>
+            <label class="check-label"><input id="soundDriver" type="checkbox"> Panggil nama driver saat pemicu start otomatis (Staggered)</label>
+            <p class="note">Grid: passing pertama hanya beep. Staggered manual: passing pertama menyebut nama. Staggered otomatis: nama sudah dipanggil pemicu, jadi passing pertama hanya beep.</p>
           </div>
-          <div class="two">
-            <div class="field"><label for="soundPositionMode">Pengumuman posisi</label><select id="soundPositionMode"><option value="off">Nonaktif</option><option value="passing">Setiap driver passing</option><option value="changed">Hanya saat posisi driver berubah</option></select><p class="note">Hanya driver yang sedang passing yang disebut. Driver lain yang bergeser menunggu passing berikutnya.</p></div>
-            <div class="field"><label for="soundBestMode">Best lap global sesi race</label><select id="soundBestMode"><option value="off">Nonaktif</option><option value="interval">Periksa setiap N lap global</option><option value="immediate">Langsung ketika rekor baru tercipta</option></select><p class="note">Rekor mencakup semua peserta dalam sesi race ini. Practice tidak ikut.</p></div>
-            <div class="field" id="soundBestEveryField"><label for="soundBestEvery">Periksa setiap (lap global)</label><input id="soundBestEvery" type="number" min="1" max="999" step="1" value="3"><p class="note">Hanya diumumkan jika ada rekor baru sejak pengumuman terakhir. Semua lap sah peserta menambah hitungan global.</p></div>
+          <div class="card"><h3>Passing &amp; Lap</h3>
+            <div class="sound-grid">
+              <label class="check-label"><input id="soundLap" type="checkbox"> Umumkan jumlah lap driver</label>
+              <label class="check-label"><input id="soundLastLap" type="checkbox"> Umumkan last lap saat target lap</label>
+              <label class="check-label"><input id="soundFinish" type="checkbox"> Umumkan finish driver dan klasemen akhir saat sesi selesai</label>
+            </div>
+            <div class="two">
+              <div class="field"><label for="soundPositionMode">Pengumuman posisi live (Grid)</label><select id="soundPositionMode"><option value="off">Nonaktif</option><option value="passing">Setiap driver passing</option><option value="changed">Hanya saat posisi driver berubah</option></select><p class="note">Hanya driver yang sedang passing yang disebut. Pada Staggered posisi live tidak diumumkan; klasemen akhir tetap diumumkan saat sesi selesai.</p></div>
+              <div class="field"><label for="soundBestMode">Best lap global sesi race</label><select id="soundBestMode"><option value="off">Nonaktif</option><option value="interval">Periksa setiap N lap global</option><option value="immediate">Langsung ketika rekor baru tercipta</option></select><p class="note">Rekor mencakup semua peserta dalam sesi race ini. Practice tidak ikut.</p></div>
+              <div class="field" id="soundBestEveryField"><label for="soundBestEvery">Periksa setiap (lap global)</label><input id="soundBestEvery" type="number" min="1" max="999" step="1" value="3"><p class="note">Hanya diumumkan jika ada rekor baru sejak pengumuman terakhir. Semua lap sah peserta menambah hitungan global.</p></div>
+            </div>
           </div>
-          <div class="sound-grid">
-            <label class="check-label"><input id="soundPracticeLap" type="checkbox"> Practice: umumkan nama TTS atau ID transponder dan waktu lap</label>
-            <label class="check-label"><input id="soundLap" type="checkbox"> Umumkan jumlah lap driver</label>
-            <label class="check-label"><input id="soundLastLap" type="checkbox"> Umumkan last lap saat target lap</label>
-            <label class="check-label"><input id="soundFinish" type="checkbox"> Umumkan finish driver dan klasemen akhir saat sesi selesai</label>
+          <div class="card"><h3>Waktu</h3>
+            <label class="check-label"><input id="soundTimeUp" type="checkbox"> Umumkan waktu habis</label>
+            <div class="field"><label for="soundRemainingScope">Pengumuman sisa waktu</label><select id="soundRemainingScope"><option value="off">Tidak ada</option><option value="first">Driver pertama</option><option value="all">Semua driver</option></select><p class="note">Ambang sisa waktu: 5 menit, 1 menit, 30 detik, dan 10 detik. Pada Staggered, pilihan “Driver pertama” hanya memakai driver aktif yang paling awal start.</p></div>
           </div>
-          <p class="note">Last lap atau finish menggantikan pengumuman lap biasa. Grid dengan penilaian posisi menyebut posisi finish; Staggered menyebut nama dan finish, lalu posisi diumumkan setelah seluruh sesi selesai.</p>
-          <div class="two" style="margin-top:16px">
-            <div class="field"><label for="soundLanguage">Bahasa</label><select id="soundLanguage"><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></div>
-            <div class="field"><label for="soundVoice">Voice perangkat</label><select id="soundVoice"></select></div>
-            <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.5" max="2" step="0.1" value="1"></div>
-            <div class="field"><label for="soundVolume">Volume beep dan horn</label><input id="soundVolume" type="range" min="0.1" max="1" step="0.1" value="0.6"></div>
-            <div class="field"><label for="soundBeepMs">Durasi beep passing (ms)</label><input id="soundBeepMs" type="number" min="20" max="300" step="10" value="80"><p class="note">Karakter suara square-wave seperti buzzer 5V. Setiap passing tetap menghasilkan satu beep.</p></div>
+          <div class="card"><h3>Practice</h3>
+            <label class="check-label"><input id="soundPracticeLap" type="checkbox"> Umumkan nama TTS atau ID transponder dan waktu lap</label>
           </div>
-          <button class="btn primary" id="soundTest" type="button">Tes suara</button>
+          <div class="card"><h3>Bahasa &amp; Audio</h3>
+            <div class="two">
+              <div class="field"><label for="soundLanguage">Bahasa</label><select id="soundLanguage"><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></div>
+              <div class="field"><label for="soundVoice">Voice perangkat</label><select id="soundVoice"></select></div>
+              <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.5" max="2" step="0.1" value="1"></div>
+              <div class="field"><label for="soundVolume">Volume beep dan horn</label><input id="soundVolume" type="range" min="0.1" max="1" step="0.1" value="0.6"></div>
+              <div class="field"><label for="soundBeepMs">Durasi beep passing (ms)</label><input id="soundBeepMs" type="number" min="20" max="300" step="10" value="80"><p class="note">Karakter suara square-wave seperti buzzer 5V. Setiap passing tetap menghasilkan satu beep.</p></div>
+            </div>
+            <button class="btn primary" id="soundTest" type="button">Tes suara</button>
+          </div>
         </div>
       </div><div><div class="side-card"><h3>Nama pengumuman</h3><p class="note">Race memakai nama TTS member. Practice memakai nama TTS jika tersedia, lalu ID transponder sebagai cadangan.</p></div><div class="side-card"><h3>Audio perangkat</h3><p class="note" id="soundAudioState">Suara memakai output perangkat yang aktif, termasuk speaker Bluetooth. Jika membuka melalui browser, tekan Tes suara sekali untuk mengaktifkan audio.</p></div></div></div>
     </div>
@@ -931,21 +832,20 @@
     <div class="preset-manager"><select id="editPresetSelect" aria-label="Pilih preset yang diatur"></select><button class="btn sm" id="presetNew" type="button">+ Baru</button><button class="btn sm" id="presetDuplicate" type="button">Duplikat</button><button class="btn sm danger" id="presetDelete" type="button">Hapus</button></div>
     <div class="field"><label for="setName">Nama preset</label><input id="setName" required maxlength="100" placeholder="Nama format race"></div>
     <div class="two">
-      <div class="field"><label for="setCd">Countdown (angka)</label><input id="setCd" type="number" min="1" max="60" step="1" required><p class="note">Jumlah ketukan suara sebelum GO: lima, empat, tiga, dua, satu.</p></div>
-      <div class="field"><label for="setCountdownStep">Jeda antar angka (detik)</label><input id="setCountdownStep" type="number" min="1" max="3" step="0.1" value="1.5" required><p class="note">Default 1,5 detik agar suara selesai sebelum angka berikutnya.</p></div>
-      <div class="field"><label for="setRandom">Random delay maksimum (detik)</label><input id="setRandom" type="number" min="2" max="4" step="1" required><p class="note">Jeda dari hitungan satu ke GO diacak mulai 2 detik. Nilai 3 berarti 2–3 detik; nilai 4 berarti 2–4 detik.</p></div>
+      <div class="field"><label for="setCd">Countdown (angka)</label><input id="setCd" type="number" min="5" max="15" step="1" required><p class="note">Jumlah ketukan suara sebelum GO. Angka berjarak tetap 1,5 detik.</p></div>
+      <div class="field"><label class="check-label"><input id="setRandomGo" type="checkbox"> Random GO</label><p class="note">Tanpa Random GO, horn dan clock mulai tepat 1,5 detik setelah angka 1. Dengan Random GO, 1,5–3 detik setelah angka 1.</p></div>
     </div>
     <div class="two">
-      <div class="field"><label>Target</label><div class="chipsel" id="setTarget"><button type="button" data-v="laps">Lap</button><button type="button" data-v="time">Waktu</button></div><p class="note">Setiap driver harus mencapai targetnya sendiri. Sesi selesai setelah seluruh peserta finish atau dihentikan operator.</p></div>
+      <div class="field"><label>Target</label><div class="chipsel" id="setTarget"><button type="button" data-v="laps">Lap</button><button type="button" data-v="time">Waktu</button></div><p class="note">Setiap driver mencapai targetnya sendiri. Target waktu selalu menyelesaikan lap yang sedang berjalan.</p></div>
       <div class="field"><label id="setTargetLbl" for="setValue">Target lap</label><input id="setValue" type="number" min="1" step="1" required><p class="note" id="setValueHelp">Masukkan jumlah lap penuh; passing pertama membuka clock dan bukan lap 1.</p></div>
     </div>
-    <div class="field" id="finishCurrentField" hidden><label class="check-label"><input id="setFinishCurrent" type="checkbox"> Selesaikan lap yang sedang berjalan saat waktu habis</label><p class="note">Jika tidak dicentang, pencatatan berhenti tepat pada batas waktu. Grid memakai batas waktu dari GO; Staggered dari passing pertama setiap driver.</p></div>
+    <div class="field" id="lapFinishField" hidden><label for="setLapFinish">Finis target lap</label><select id="setLapFinish"><option value="current_lap">Finis di lap berjalan</option><option value="all_laps">Selesaikan semua lap</option></select><p class="note">Finis di lap berjalan: driver pertama yang mencapai target memicu semua driver menyelesaikan lap mereka saat itu; selisih bisa +1, +2 lap. Selesaikan semua lap: setiap driver harus mencapai jumlah lap target.</p></div>
     <div class="two">
       <div class="field"><label for="setStart">Cara start</label><select id="setStart"><option value="grid">Grid · start bersama</option><option value="staggered">Staggered · satu per satu</option></select><p class="note" id="setStartHelp"></p></div>
-      <div class="field" id="staggerField" hidden><label for="setStagger">Pemanggilan Staggered</label><select id="setStagger"><option value="manual">Manual / by passing</option><option value="auto">Otomatis · panggil nama driver</option></select><p class="note">Clock setiap driver selalu dimulai dari passing pertamanya, bukan dari saat nama dipanggil.</p></div>
+      <div class="field" id="staggerField" hidden><label for="setStagger">Pemicu start</label><select id="setStagger"><option value="manual">Manual / by passing</option><option value="auto">Otomatis</option></select><p class="note">Clock setiap driver selalu dimulai dari passing pertamanya, bukan dari saat nama dipanggil.</p></div>
     </div>
-    <div class="field" id="staggerGapField" hidden><label for="setStaggerGap">Jeda pemanggilan driver (detik)</label><input id="setStaggerGap" type="number" min="1" max="120" step="0.1" value="10"><p class="note">Urutan panggilan mengikuti nomor peserta. Nama TTS wajib tersedia untuk setiap driver.</p></div>
-    <div class="field"><label for="setRank">Penilaian leaderboard</label><select id="setRank"><option value="position">Posisi lintasan</option><option value="result">Result · lap count dan total time</option><option value="best">Best lap</option><option value="top3">Top 3 laps average</option><option value="consecutive">Top 3 consecutive laps</option></select><p class="note" id="setRankHelp"></p></div>
+    <div class="field" id="staggerGapField" hidden><label for="setStaggerGap">Jeda panggilan driver (detik)</label><input id="setStaggerGap" type="number" min="1" max="120" step="0.1" value="10"><p class="note">Urutan panggilan mengikuti nomor peserta. Pemicu otomatis memanggil nama driver dengan jeda ini.</p></div>
+    <div class="field"><label for="setRank">Penilaian leaderboard</label><select id="setRank"><option value="result">Result · total waktu race</option><option value="best">Best lap</option><option value="top3">Top 3 laps average</option><option value="consecutive">Top 3 consecutive laps</option></select><p class="note" id="setRankHelp"></p></div>
     <div class="foot"><button class="btn" id="setCancel" type="button">Batal</button><button class="btn primary" id="setSave" type="submit">Simpan preset</button></div>
   </form>
 </div>
@@ -1046,6 +946,6 @@
 </div>
 
 <div class="modal" id="modalUpdates" hidden><div class="dlg"><h2>Pembaruan YurLaps</h2><p class="sub" id="updateVersion"></p><p id="updateStatus" role="status">Memuat status pembaruan…</p><progress id="updateProgress" max="100" value="0" hidden style="width:100%"></progress><p class="note" id="updateNotes" style="white-space:pre-wrap"></p><p class="note">Pembaruan diunduh dari website YurLaps. Data lokal tetap tersimpan. Pasang pembaruan setelah race selesai.</p><div class="foot"><button class="btn" id="updateClose">Tutup</button><button class="btn primary" id="updateAction">Cek pembaruan</button></div></div></div>
-<script src="/static/quickrace.js"></script><script src="/static/event.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script>
+<script src="/static/quickrace.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script>
 </body>
 </html>

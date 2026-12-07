@@ -1,4 +1,4 @@
-# YurLaps 0.5.9
+# YurLaps 0.6.0
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1, menjalankan Practice dan
 Quick Race, menyimpan hasil lokal, lalu menyinkronkannya ke website YurLaps.
@@ -13,7 +13,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-0.5.9.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-0.6.0.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -24,15 +24,18 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 
 - **Practice**: aktif ketika tidak ada race; leaderboard, session log per member,
   detail per sesi/per lap, penutupan sesi setelah idle, dan antrean sinkronisasi.
-- **Quick Race**: track aktif, preset, peserta, countdown, grid/staggered, target
-  lap/waktu, pilihan ranking, leaderboard, detail driver, dan passing log.
+- **Quick Race**: track aktif, preset, peserta, countdown 5–15 dengan Random GO,
+  Grid/Staggered, Pemicu start manual/otomatis, target lap/waktu, finis lap
+  berjalan atau semua lap, ranking Result, leaderboard, detail driver, dan
+  passing log.
 - **History Race**: hasil tersimpan, status sinkronisasi otomatis, PDF, dan hapus.
 - **Member**: cache member club, nama/nick/TTS/foto/mobil/transponder dan driver offline.
 - **Track**: tambah/edit/hapus, track aktif, lebar loop dalam meter, minimum lap
   time dalam detik. Hasil lama memakai snapshot track dan peserta.
 - **Decoder**: noise dBFS, gain, diagnostik perangkat, dan passing log.
-- **Suara**: beep normal/ignore, countdown/GO, TTS berurutan, posisi, lap,
-  last lap, finish, dan best lap global.
+- **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
+  berurutan, posisi Grid, lap, last lap, finish, best lap global, waktu habis,
+  dan sisa waktu 5 menit/1 menit/30 detik/10 detik.
 
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
@@ -52,8 +55,11 @@ termasuk dalam ZIP produksi.
    menghentikan race. Reset tersedia setelah sesi diputuskan.
 
 Passing pertama menjadi titik awal waktu driver, bukan lap 1. Passing berikutnya
-menghasilkan lap. Passing terlalu cepat tidak menjadi lap tetapi tetap tercatat
-di log dan berbunyi ignore. Gangguan timing tidak boleh menghasilkan lap yang
+menghasilkan lap. Grid memakai clock global dari GO; Staggered memakai clock
+pribadi dari passing pertama. Saat target waktu habis, driver yang sudah start
+menyelesaikan lap berjalan; driver yang belum start menjadi DNS. Stop manual
+mengakhiri seluruh race dan driver yang belum selesai menjadi DNF. Passing
+terlalu cepat tidak menjadi lap tetapi tetap tercatat di log dan berbunyi ignore. Gangguan timing tidak boleh menghasilkan lap yang
 melintasi restart decoder; lihat checklist untuk skenario pengujian perangkat.
 
 ## Akun, data, dan sinkronisasi

@@ -90,7 +90,6 @@ const state = { trackId:null, presetId:null, peserta:[] };
 let sesi = null;        // snapshot dari server
 let dirty = false;
 let toastTimer = null;
-let eventTimingActive = false;
 
 function toast(msg){
   const t = $('toast');
@@ -123,8 +122,6 @@ async function muatAwal(){
   DATA.member = b.members || [];
   DATA.preset = b.presets || [];
   sesi = b.race;
-  eventTimingActive = !!b.active_event;
-  document.querySelector('[data-view="event"]').hidden=false;
   state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
   const c = sesi.cfg || {};
   const cocok = DATA.preset.find(p => p.name === c.nama);
@@ -132,7 +129,6 @@ async function muatAwal(){
   pulihkanPeserta();
   renderAll();
   renderHistory();
-  if(eventTimingActive) show('event');
 }
 
 /* Peserta sesi di server -> bentuk yang dipakai daftar peserta. */
@@ -153,15 +149,12 @@ async function segarkanSesi(){
 /* ============================================================================
    NAVIGASI
    ========================================================================== */
-const VIEWS = ['practice','quickrace','event','history','member','guest','track','decoder','sound'];
-window.YurLapsEventTimingLock = active => { eventTimingActive = !!active; document.querySelector('[data-view="event"]').hidden=false; };
+const VIEWS = ['practice','quickrace','history','member','guest','track','decoder','sound'];
 function show(v){
-  if(v === 'quickrace' && eventTimingActive){ v = 'event'; toast('Sesi Event sedang memakai timing'); }
   VIEWS.forEach(k => { const s = $('view-' + k); if(s) s.style.display = (k === v) ? '' : 'none'; });
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo(0,0);
   if(v === 'history') renderHistory();
-  if(v === 'event' && window.YurLapsEventPage) window.YurLapsEventPage.open();
   if(v === 'practice'){renderPractice();refreshPractice();}
   if(v === 'member') renderMember();
   if(v === 'guest') { renderGuest(); refreshGuestCapture(); }
@@ -203,7 +196,7 @@ function renderChips(){
   const target = c.target === 'time'
     ? `waktu ${mmss(c.value)}`
     : `${c.value} lap`;
-  const rank = ({position:'Posisi lintasan', result:'Result · lap / total', lapsTime:'Result · lap / total', best:'Best lap', top3:'Rata² 3 lap tercepat',
+  const rank = ({position:'Posisi lintasan (lama)', result:'Result · total waktu', lapsTime:'Result · total waktu', best:'Best lap', top3:'Rata² 3 lap tercepat',
     consecutive:'3 lap berurutan'})[c.rank] || c.rank;
   const mulai = c.start_mode === 'grid' ? 'grid bersamaan' : 'bergiliran';
   const chips = [
@@ -579,20 +572,22 @@ $('rSave').onclick = async () => {
    ========================================================================== */
 let editPresetId=null;
 const rankHelp={
-  position:'Posisi lintasan: lap terbanyak lalu urutan melintasi garis pada clock global. Finish Grid dengan penilaian ini menetapkan posisi finish.',
-  result:'Result: lap terbanyak lalu total waktu driver terendah. Total dihitung dari passing pertama driver, cocok untuk Staggered.',
+  result:'Result: total waktu race sampai crossing/finish terakhir. Grid dihitung dari GO; Staggered dari passing pertama masing-masing driver. Jumlah lap tetap menjadi urutan pertama.',
   best:'Best lap: satu lap penuh tercepat. Cocok untuk qualifying; lap pembuka tidak dihitung.',
   top3:'Top 3 laps average: rata-rata tiga lap penuh tercepat. Driver baru memiliki nilai setelah menyelesaikan tiga lap.',
   consecutive:'Top 3 consecutive laps: rata-rata terbaik dari tiga lap penuh berurutan. Mengutamakan pace yang konsisten.'
 };
 function presetConfig(p){
-  const v=p||{};
-  return {name:v.name||v.nama||'Quick Race',target:v.target||'laps',value:v.value||10,
-    target_time_ms:v.target_time_ms||(v.target==='time'?(v.value||180)*1000:null),
-    rank:v.rank==='lapsTime'?'result':(v.rank||(v.start_mode==='staggered'?'result':'position')),
-    start_mode:v.start_mode||'grid',cd:v.cd||5,countdown_step_ms:v.countdown_step_ms||1500,random_delay_max:Math.max(2,v.random_delay_max||2),
-    finish_current_lap:!!v.finish_current_lap,stagger_mode:v.stagger_mode==='auto'?'auto':'manual',
-    stagger_gap_ms:v.stagger_gap_ms||10000,sound:v.sound===0?0:1};
+  const v=p||{},target=v.target||'laps';
+  const value=v.value ?? (target==='time'?180:10);
+  return {name:v.name||v.nama||'Quick Race',target,value,
+    target_time_ms:v.target_time_ms ?? (target==='time'?Number(value)*1000:null),
+    rank:(v.rank==='lapsTime'||v.rank==='position')?'result':(v.rank||'result'),
+    start_mode:v.start_mode||'grid',cd:v.cd ?? 5,
+    random_go:!!v.random_go,
+    lap_finish_mode:v.lap_finish_mode==='all_laps'?'all_laps':'current_lap',
+    stagger_mode:v.stagger_mode==='auto'?'auto':'manual',
+    stagger_gap_ms:v.stagger_gap_ms ?? 10000,sound:v.sound===0?0:1};
 }
 function pilihChip(wrapId,v){document.querySelectorAll('#'+wrapId+' button').forEach(b=>b.classList.toggle('on',b.dataset.v===String(v)));}
 function targetChoice(){return document.querySelector('#setTarget button.on')?.dataset.v||'laps';}
@@ -604,21 +599,22 @@ function isiNilai(target,value){
     el.value=pad(Math.floor(Number(value||180)/60))+':'+pad(Number(value||180)%60);
   }else{el.min='1';el.step='1';el.inputMode='numeric';el.value=value||10;}
   $('setTargetLbl').textContent=target==='time'?'Target waktu (menit:detik)':'Target lap';
-  $('setValueHelp').textContent=target==='time'?'Contoh: 05:30 untuk 5 menit 30 detik.':'Masukkan jumlah lap penuh. Passing pertama membuka clock; passing kedua menghasilkan lap 1.';
-  $('finishCurrentField').hidden=target!=='time';
+  $('setValueHelp').textContent=target==='time'?'Contoh: 05:30 untuk 5 menit 30 detik. Waktu habis selalu menyelesaikan lap yang sedang berjalan.':'Masukkan jumlah lap penuh. Passing pertama membuka clock; passing kedua menghasilkan lap 1.';
+  $('lapFinishField').hidden=target!=='laps';
 }
 function presetExplanations(){
   const stagger=$('setStart').value==='staggered';
   $('staggerField').hidden=!stagger;
   $('staggerGapField').hidden=!stagger||$('setStagger').value!=='auto';
-  $('setStartHelp').textContent=stagger?'Driver start satu per satu. Passing pertama membuka clock pribadi dan tidak dihitung sebagai lap.':'Semua driver start pada GO. Lap time dihitung dari passing pertama setiap driver agar adil; passing pertama bukan lap 1.';
+  $('lapFinishField').hidden=targetChoice()!=='laps';
+  $('setStartHelp').textContent=stagger?'Driver start satu per satu. Passing pertama membuka clock pribadi dan tidak dihitung sebagai lap.':'Semua driver start pada GO. Clock dan batas waktu berjalan global dari GO; passing pertama setiap driver adalah baseline lap, bukan lap 1.';
   $('setRankHelp').textContent=rankHelp[$('setRank').value]||'';
 }
 function fillPreset(p){
   const c=presetConfig(p);
   $('setName').value=c.name; pilihChip('setTarget',c.target); isiNilai(c.target,c.value);
   $('setRank').value=c.rank;$('setStart').value=c.start_mode;$('setCd').value=c.cd;
-  $('setRandom').value=c.random_delay_max;$('setCountdownStep').value=(c.countdown_step_ms||1500)/1000;$('setFinishCurrent').checked=c.finish_current_lap;
+  $('setRandomGo').checked=c.random_go;$('setLapFinish').value=c.lap_finish_mode;
   $('setStagger').value=c.stagger_mode;$('setStaggerGap').value=c.stagger_gap_ms/1000;
   presetExplanations();
 }
@@ -636,7 +632,7 @@ function bukaSetting(id=state.presetId){
 }
 $('gearBtnTop').onclick=()=>bukaSetting();
 $('editPresetSelect').onchange=()=>{editPresetId=$('editPresetSelect').value||null;fillPreset(DATA.preset.find(p=>p.id===editPresetId));renderEditPresetSelect();};
-$('presetNew').onclick=()=>{editPresetId=null;fillPreset({name:'Preset baru',target:'laps',value:10,rank:'position'});renderEditPresetSelect();$('setName').focus();};
+$('presetNew').onclick=()=>{editPresetId=null;fillPreset({name:'Preset baru',target:'laps',value:10,rank:'result',lap_finish_mode:'current_lap'});renderEditPresetSelect();$('setName').focus();};
 $('presetDuplicate').onclick=()=>{const c=readPresetForm();if(!c)return;editPresetId=null;fillPreset({...c,name:c.name+' (salinan)'});renderEditPresetSelect();$('setName').focus();};
 $('presetDelete').onclick=async()=>{
   const p=DATA.preset.find(x=>x.id===editPresetId);if(!p||DATA.preset.length<=1)return;
@@ -645,7 +641,7 @@ $('presetDelete').onclick=async()=>{
 };
 $('setCancel').onclick=()=>{$('modalSetting').hidden=true;};
 document.querySelectorAll('#setTarget button').forEach(b=>b.onclick=()=>{pilihChip('setTarget',b.dataset.v);isiNilai(b.dataset.v,b.dataset.v==='time'?180:10);});
-$('setStart').onchange=()=>{$('setRank').value=$('setStart').value==='grid'?'position':'result';presetExplanations();};
+$('setStart').onchange=presetExplanations;
 $('setStagger').onchange=presetExplanations;$('setRank').onchange=presetExplanations;
 function readPresetForm(){
   const target=targetChoice(),raw=$('setValue').value.trim();let value;
@@ -654,15 +650,15 @@ function readPresetForm(){
     if(!match){toast('Isi waktu dengan format menit:detik, misalnya 05:30');$('setValue').focus();return null;}
     value=Number(match[1])*60+Number(match[2]);
   }else value=Number(raw);
-  const cd=Number($('setCd').value),step=Number($('setCountdownStep').value),random=Number($('setRandom').value),gap=Number($('setStaggerGap').value);
+  const cd=Number($('setCd').value),gap=Number($('setStaggerGap').value);
   if(!Number.isInteger(value)||value<1){toast('Target harus lebih dari nol');return null;}
-  if(!Number.isInteger(cd)||cd<1||cd>60){toast('Countdown harus 1 sampai 60 detik');return null;}
-  if(!Number.isFinite(step)||step<1||step>3){toast('Jeda countdown harus 1 sampai 3 detik');return null;}
-  if(!Number.isInteger(random)||random<2||random>4){toast('Random delay maksimum harus 2 sampai 4 detik');return null;}
+  if(!Number.isInteger(cd)||cd<5||cd>15){toast('Countdown harus 5 sampai 15 angka');return null;}
   if(!Number.isFinite(gap)||gap<1){toast('Jeda panggilan minimal 1 detik');return null;}
   const name=$('setName').value.trim();if(!name){toast('Nama preset wajib diisi');return null;}
-  return {name,target,value,target_time_ms:target==='time'?value*1000:null,cd,countdown_step_ms:Math.round(step*1000),random_delay_max:random,
-    finish_current_lap:$('setFinishCurrent').checked,rank:$('setRank').value,start_mode:$('setStart').value,
+  return {name,target,value,target_time_ms:target==='time'?value*1000:null,cd,
+    random_go:$('setRandomGo').checked,
+    lap_finish_mode:target==='laps'?$('setLapFinish').value:'current_lap',
+    rank:$('setRank').value,start_mode:$('setStart').value,
     stagger_mode:$('setStagger').value,stagger_gap_ms:Math.round(gap*1000),sound:1};
 }
 $('presetForm').onsubmit=async e=>{
@@ -1379,7 +1375,8 @@ const reportColors=['#e65a43','#4988db','#19a56a','#a769dc','#da8e20','#24a9b4',
 function reportCharts(drivers,cfg){
  const legend=drivers.map((d,i)=>`<span style="color:${reportColors[i%reportColors.length]}">● ${esc(d.nick||d.name)}</span>`).join('');
  const gridPosition=cfg.start_mode==='grid'&&cfg.rank==='position';
- const all=drivers.map(d=>{const passings=(d.passings||[]).filter(p=>!p.origin&&p.lap_ms!=null);return (d.laps||[]).map((_,i)=>{const elapsed=d.laps.slice(0,i+1).reduce((a,b)=>a+b,0);return gridPosition?(passings[i]?.decoder_timecode??elapsed+Number(d.first_decoder_ts||0)):elapsed;});});
+ const raceTime=!gridPosition&&(!cfg.rank||cfg.rank==='result'||cfg.rank==='lapsTime');
+ const all=drivers.map(d=>{const passings=(d.passings||[]).filter(p=>!p.origin&&p.lap_ms!=null);const origin=Number(d.result_origin_ts);return (d.laps||[]).map((_,i)=>{const elapsed=d.laps.slice(0,i+1).reduce((a,b)=>a+b,0);if(gridPosition)return passings[i]?.decoder_timecode??elapsed+Number(d.first_decoder_ts||0);return raceTime&&Number.isFinite(origin)?origin+elapsed:elapsed;});});
  const count=Math.max(1,...all.map(a=>a.length));
  function chart(title,type){
   const series=drivers.map(()=>[]); let ymax=type==='pos'?Math.max(1,drivers.length):1;
