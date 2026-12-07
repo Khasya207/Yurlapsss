@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 0.6.0
+# Checklist produksi YurLaps 0.6.1
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -36,12 +36,14 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Identitas | Nama/akun snapshot tidak mengikuti pemilik transponder baru | app/club.py, app/race_upload.py |
 | PDF | Download PDF asli, leaderboard/data yang sama, header/tabel tidak terpotong, total memakai total waktu race | app/race_report.py |
 | Website | Community publik tanpa login, card dapat dibuka, foto club, personal dashboard, top 10 race-only per track | repository website |
-| Update | Download via website, unduh di aplikasi, larang install saat race aktif/belum disimpan, data dipertahankan | desktop/src/main/updates.js |
+| Update | Download via website, unduh di aplikasi, larang install saat race aktif/belum disimpan, data dipertahankan; `publish.url` harus `https://www.yurlaps.com/releases/`, bukan URL deployment Vercel | desktop/src/main/updates.js, desktop/package.json |
 
 ## Gerbang tes otomatis
 
 Jalankan `python3 tools/verifikasi_file.py`, `node --check app/static/quickrace.js`,
 `node --check app/static/sounds.js`, kemudian seluruh unittest di `tests/`.
+`verifikasi_file.py` menolak `publish.url` yang bukan `https://www.yurlaps.com/releases/`
+atau yang masih memakai domain deployment Vercel, agar rilis tidak kehilangan jalur update.
 Script legacy `test_smoke.py`, `test_integration.py`, dan `test_manager.py` juga
 harus dijalankan langsung karena sebagian pengujiannya bukan kelas unittest.
 CI memeriksa sintaks JavaScript, membangun mesin, memuat UI melalui Electron,
@@ -79,11 +81,11 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v0.6.0 memakai
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v0.6.1 memakai
 skema 12. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
 data untuk melakukan update.
 
-v0.6.0 tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
+v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
 sinkronisasi preset tetap memakai kontrak website lama. Tidak ada migration
 Supabase baru yang diwajibkan oleh rilis desktop ini. Migration website yang
 sudah ada hanya diterapkan jika release website terkait memang memerlukannya;

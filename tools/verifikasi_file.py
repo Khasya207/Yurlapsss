@@ -643,6 +643,27 @@ def check_versions() -> bool:
     return True
 
 
+def check_update_url() -> bool:
+    """Rilis harus menunjuk domain publik, bukan URL deployment Vercel."""
+    package_text = (ROOT / "desktop/package.json").read_text(encoding="utf-8")
+    package = json.loads(package_text)
+    urls = [entry.get("url", "") for entry in package.get("build", {}).get("publish", [])
+            if isinstance(entry, dict)]
+    expected = "https://www.yurlaps.com/releases/"
+    ok = expected in [url.rstrip("/") + "/" for url in urls]
+    if not ok:
+        print(f"  GAGAL    publish.url Electron harus {expected} (ditemukan: {urls})")
+    if "vercel" in package_text.lower():
+        print("  GAGAL    desktop/package.json masih menyebut URL deployment Vercel")
+        ok = False
+    updater = (ROOT / "app/updater.py").read_text(encoding="utf-8")
+    if 'DEFAULT_MANIFEST_URL = "https://www.yurlaps.com/releases/manifest.json"' not in updater:
+        print("  GAGAL    DEFAULT_MANIFEST_URL harus https://www.yurlaps.com/releases/manifest.json")
+        ok = False
+    if ok:
+        print(f"  ok       URL pembaruan memakai domain publik {expected}")
+    return ok
+
 def main() -> int:
     print("Verifikasi versi & kelengkapan file\n" + "-" * 56)
     ok = check_required()
@@ -650,6 +671,7 @@ def main() -> int:
     ok = check_workflow_quotes() and ok
     ok = check_package_marker() and ok
     ok = check_versions() and ok
+    ok = check_update_url() and ok
     ok = check_workflow_tools() and ok
     ok = check_no_external_imports() and ok
     ok = check_decoder_workflow() and ok
