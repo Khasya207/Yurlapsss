@@ -67,7 +67,7 @@ nantinya disediakan website. Tidak ada permintaan jaringan atau sinkron otomatis
 
 ID sumber diarsipkan dengan prefix `web-` agar tidak berbenturan dengan ID lokal.
 Impor bersifat transaksional: konflik satu baris membatalkan seluruh impor.
-Member impor tetap bisa diedit manual. Kontrak API live yurlaps-website.vercel.app belum
+Member impor tetap bisa diedit manual. Kontrak API live www.yurlaps.com belum
 tersedia/terverifikasi; tombol impor ini memakai berkas JSON lokal.
 
 ## Laporan

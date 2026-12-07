@@ -68,7 +68,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://yurlaps-website.vercel.app/releases/"
+        "url": "https://www.yurlaps.com/releases/"
       }
     ]
   },

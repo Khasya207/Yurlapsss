@@ -92,7 +92,7 @@ Migration tambahan:
 File tersebut harus diterapkan pada proyek Supabase yang digunakan; keberadaan
 file dalam paket tidak berarti migration sudah dijalankan di server.
 
-Installer Electron membaca rilis dari `https://yurlaps-website.vercel.app/releases/`.
+Installer Electron membaca rilis dari `https://www.yurlaps.com/releases/`.
 Pembaruan diunduh dari domain website, lalu dipasang dengan restart tanpa
 uninstall. Gunakan menu Pembaruan. Source/browser mode tidak memasang update
 Windows. Rilis baru baru tersedia setelah build dan publikasi berhasil.
