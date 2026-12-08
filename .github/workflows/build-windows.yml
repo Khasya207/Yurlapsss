@@ -235,8 +235,9 @@ jobs:
         shell: pwsh
         run: |
           $env:YURLAPS_DATA = "$env:RUNNER_TEMP\yl-driver-status"
-          $lines = & "desktop\engine\YurLapsEngine.exe" --driver-status 2>&1 |
-                   ForEach-Object { "$_" }
+          # Tanpa 2>&1: pwsh dapat mengubah native exit code yang memang
+          # diharapkan (3 = decoder tidak terhubung) menjadi kegagalan step.
+          $lines = & "desktop\engine\YurLapsEngine.exe" --driver-status
           $code = $LASTEXITCODE
           Write-Host "exit=$code"
           $lines | ForEach-Object { Write-Host $_ }
@@ -253,6 +254,9 @@ jobs:
             throw "Payload --driver-status tidak memuat status perangkat"
           }
           Write-Host "OK: kontrak status driver mesin bekerja"
+          # Exit code 3 normal di runner tanpa hardware. Setelah kontrak
+          # divalidasi, jangan biarkan $LASTEXITCODE mewarnai status step.
+          exit 0
 
       - name: Uji mesin mengirim port (protokol ke Electron)
         working-directory: ${{ steps.detect.outputs.root }}
