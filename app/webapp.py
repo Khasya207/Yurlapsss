@@ -454,14 +454,14 @@ def make_handler(ctx: AppContext):
                 return self._json(snap)
 
             if path == "/api/device":
-                from .devices import detect, can_install_driver, windows_driver_help
-                info = detect(cfg.driver_vid, cfg.driver_pid)
-                ok, why = can_install_driver()
+                from .devices import device_payload, windows_driver_help
+                payload = device_payload(cfg.driver_vid, cfg.driver_pid)
                 return self._json({
-                    "ok": True, "device": info.to_dict(),
+                    "ok": True, "device": payload,
                     "decoder_args": cfg.effective_decoder_args(),
                     "decoder_gain": cfg.decoder_gain,
-                    "can_install": ok, "install_reason": why,
+                    "can_install": payload["can_install"],
+                    "install_reason": payload["install_reason"],
                     "help": windows_driver_help(),
                     "platform": os.name,
                 })
@@ -1116,19 +1116,48 @@ def make_handler(ctx: AppContext):
                                    "state": engine.snapshot()})
 
             if path == "/api/device/install-driver":
-                from .devices import install_driver
-                res = install_driver(cfg.driver_vid, cfg.driver_pid)
+                from .devices import device_payload, install_driver
+                if ctx.race.status in ("live", "countdown", "paused"):
+                    return self._err(409, "Selesaikan sesi sebelum memasang driver.")
+                before = device_payload(cfg.driver_vid, cfg.driver_pid)
+                if not before["present"]:
+                    message = ("YurLaps Decoder belum terhubung. Hubungkan decoder "
+                               "ke port USB, lalu coba lagi.")
+                    return self._err(409, message)
+                if before.get("driver_ok") is True:
+                    return self._json({"ok": True,
+                                       "message": "Driver WinUSB sudah siap.",
+                                       "device": before})
+                manager = ctx.decoder_manager
+                if manager is not None:
+                    manager.pause_for_driver_install()
+                try:
+                    res = install_driver(cfg.driver_vid, cfg.driver_pid,
+                                         interface_id=before.get("interface_id"))
+                finally:
+                    if manager is not None:
+                        manager.resume_after_driver_install()
+                after = device_payload(cfg.driver_vid, cfg.driver_pid)
+                after["devices"] = engine.device_info.get("devices", [])
+                engine.device_info = after
+                engine.version += 1
                 engine.log("ok" if res.ok else "error", res.message)
-                return self._json({"ok": res.ok, "message": res.message,
-                                   "log": res.log[-4000:],
-                                   "needs_admin": res.needs_admin})
+                body = {"ok": res.ok, "message": res.message,
+                        "log": res.log[-4000:],
+                        "needs_admin": res.needs_admin,
+                        "device": after}
+                if not res.ok:
+                    body["error"] = res.message
+                return self._json(body)
 
             if path == "/api/device/redetect":
-                from .devices import detect
-                info = detect(cfg.driver_vid, cfg.driver_pid)
-                engine.device_info = info.to_dict()
-                engine.log("info", f"Perangkat: {info.message}")
-                return self._json({"ok": True, "device": info.to_dict()})
+                from .devices import device_payload
+                payload = device_payload(cfg.driver_vid, cfg.driver_pid)
+                payload["devices"] = engine.device_info.get("devices", [])
+                engine.device_info = payload
+                engine.version += 1
+                engine.log("info", f"Perangkat: {payload['message']}")
+                return self._json({"ok": True, "device": payload})
 
             if path in ("/api/decoder/gain", "/api/decoder/restart", "/api/decoder/select") and ctx.race.status in ("live", "countdown", "paused"):
                 return self._err(409, "Selesaikan sesi sebelum mengubah gain atau restart decoder.")

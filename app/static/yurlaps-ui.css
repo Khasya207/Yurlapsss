@@ -782,6 +782,37 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 #decDiagnostic { margin-top: 5px; min-height: 20px; }
 #noiseChart { display: block; width: 100%; height: 100px; margin-top: 10px; background: #f5f9fb; }
 .decoder-controls { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: 14px; margin-bottom: 14px; }
+.driver-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 13px 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.driver-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8a98aa;
+  box-shadow: 0 0 0 4px rgba(138, 152, 170, .13);
+}
+.driver-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.driver-copy b { color: var(--ink); font-size: 13px; }
+.driver-copy span { color: var(--muted); font-size: 12px; }
+.driver-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.driver-service { color: var(--muted); font-size: 11px; }
+.driver-card[data-state="ok"] { background: #f7fdf9; border-color: #bfe6d1; }
+.driver-card[data-state="ok"] .driver-dot { background: #12b76a; box-shadow: 0 0 0 4px rgba(18, 183, 106, .14); }
+.driver-card[data-state="warn"] { background: #fffcf4; border-color: #efd49a; }
+.driver-card[data-state="warn"] .driver-dot { background: #d99a2b; box-shadow: 0 0 0 4px rgba(217, 154, 43, .15); }
+.driver-card[data-state="idle"] { background: #f8fbfd; border-color: #d7e1ea; }
+.driver-card[data-state="idle"] .driver-dot { background: #8a98aa; }
+.driver-card[data-state="unknown"] { background: #fbfcfd; border-color: #dde6ee; }
+
 .decoder-devices, .decoder-gain { min-width: 0; }
 .decoder-devices .big-bar .note { margin-left: auto; }
 #decSerialList { padding: 10px 18px; min-height: 86px; }
@@ -844,6 +875,10 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   .barrow.track #trackMeta { grid-column: 1 / -1; grid-row: 6; }
   .barrow.track .lbl span { display: none; }
   .decoder-overview, .decoder-controls { gap: 10px; margin-bottom: 10px; }
+  .driver-card { align-items: flex-start; flex-wrap: wrap; gap: 9px; margin-bottom: 10px; }
+  .driver-dot { margin-top: 5px; }
+  .driver-actions { width: 100%; justify-content: flex-start; }
+  .driver-service { width: 100%; }
   #view-decoder .decoder-bottom { grid-template-columns: 1fr; }
   #view-decoder .stat .cell { padding: 14px 11px; min-height: 85px; }
   #view-decoder .stat .cell b { font-size: 19px; }

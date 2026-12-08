@@ -1174,13 +1174,43 @@ $('guestForm').onsubmit=async e=>{
 
 let decOnline = false;
 let decoderBusy = false;
+let driverBusy = false;
+let driverDevice = null;
 let decoderListMarkup = null;
+function renderDriver(device){
+  const card = $('driverCard');
+  if(!card) return;
+  driverDevice = device || {};
+  const status = driverDevice.status || 'unknown';
+  const present = !!driverDevice.present;
+  const canInstall = !!driverDevice.can_install;
+  let state = 'unknown', title = 'Status driver belum dapat dipastikan';
+  if(status === 'ok'){ state = 'ok'; title = 'Driver WinUSB siap'; }
+  else if(status === 'no_driver'){ state = 'warn'; title = 'Driver WinUSB belum terpasang'; }
+  else if(status === 'not_plugged'){ state = 'idle'; title = 'Decoder belum terhubung'; }
+  card.dataset.state = state;
+  $('driverTitle').textContent = title;
+  let message = driverDevice.message || 'Status driver YurLaps Decoder belum tersedia.';
+  if(!canInstall && status !== 'ok' && driverDevice.install_reason){
+    message += ' ' + driverDevice.install_reason;
+  }
+  $('driverMessage').textContent = message;
+  const service = driverDevice.service ? ('Layanan: ' + driverDevice.service) : '';
+  $('driverService').textContent = service;
+  const install = $('btnDriverInstall');
+  install.hidden = !(canInstall && present && status !== 'ok');
+  install.disabled = driverBusy || sedangJalan();
+  install.title = canInstall ? 'Memasang driver membutuhkan izin administrator (UAC).'
+                             : (driverDevice.install_reason || 'Pemasang driver tidak tersedia.');
+  $('btnDriverCheck').disabled = driverBusy;
+}
 async function segarkanDecoder(){
-  if(decoderBusy) return;
+  if(decoderBusy || driverBusy) return;
   decoderBusy = true;
   try{
     const st = await api('/api/state');
     const d = st.decoder || {}, status = d.status || {}, manager = d.manager || {};
+    renderDriver(d.device || {});
     decOnline = !!d.online;
     $('decDev').textContent = 'YurLaps Decoder';
     $('decSelectedSerial').textContent = d.selected_serial || 'Belum dipilih';
@@ -1236,6 +1266,43 @@ $('decSerialList').onclick = async event => {
     toast(enabled ? 'Serial disimpan. Decoder sedang diaktifkan.' : 'Decoder dinonaktifkan.');
   }catch(err){gagal(err);}
   await segarkanDecoder();
+};
+$('btnDriverInstall').onclick = async () => {
+  if(driverBusy) return;
+  const ya = confirm('Pasang driver WinUSB untuk YurLaps Decoder?\n\n'
+    + 'Windows akan menampilkan dialog izin administrator (UAC). Setujui agar '
+    + 'driver dapat dipasang. Decoder akan dijeda sebentar.');
+  if(!ya) return;
+  driverBusy = true;
+  $('btnDriverInstall').disabled = true;
+  $('btnDriverCheck').disabled = true;
+  $('btnDriverInstall').textContent = 'Memasang…';
+  $('driverMessage').textContent = 'Menunggu izin Windows dan memasang driver…';
+  try{
+    const r = await api('/api/device/install-driver', {});
+    toast(r.message || 'Driver WinUSB selesai dipasang.');
+  }catch(err){
+    gagal(err);
+  }finally{
+    driverBusy = false;
+    $('btnDriverInstall').textContent = 'Pasang driver';
+    await segarkanDecoder();
+  }
+};
+$('btnDriverCheck').onclick = async () => {
+  if(driverBusy) return;
+  driverBusy = true;
+  $('btnDriverCheck').disabled = true;
+  $('driverMessage').textContent = 'Memeriksa driver YurLaps Decoder…';
+  try{
+    const r = await api('/api/device/redetect', {});
+    toast((r.device && r.device.message) || 'Pemeriksaan perangkat selesai.');
+  }catch(err){
+    gagal(err);
+  }finally{
+    driverBusy = false;
+    await segarkanDecoder();
+  }
 };
 /* Gain: geser = angka di layar; lepas = konfirmasi lalu simpan.
    Tanpa jeda/debounce: satu gerakan = satu konfirmasi (sebelumnya konfirmasi

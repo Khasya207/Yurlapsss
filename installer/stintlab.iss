@@ -1,5 +1,5 @@
 ; ===========================================================================
-;  Inno Setup script — installer YurLaps untuk Windows
+;  Inno Setup script - installer YurLaps untuk Windows
 ;
 ;  Cara pakai:
 ;    1. Build dulu aplikasinya:  pyinstaller --noconfirm --clean stintlab.spec
@@ -13,7 +13,7 @@
 ;    * mendukung **pembaruan dalam satu klik**: aplikasi mengunduh zip versi baru
 ;      lalu menjalankan installer ini dengan /UPDATEZIP=<file.zip>, dan installer
 ;      memasang versi tersebut tanpa unduh ulang,
-;    * menawarkan **pasang driver YurLaps Decoder (WinUSB)** — bisa dilewati,
+;    * menawarkan **pasang driver YurLaps Decoder (WinUSB)** - bisa dilewati,
 ;      dan bisa diulang kapan saja dari dalam aplikasi (halaman Decoder),
 ;    * mendaftarkan YurLaps di "Apps & features" supaya mudah di-uninstall.
 ;
@@ -22,7 +22,7 @@
 ; ===========================================================================
 
 #define AppName "YurLaps"
-#define AppVersion "0.6.1"
+#define AppVersion "0.6.2"
 #define AppPublisher "YurLaps"
 #define AppExeName "YurLaps.exe"
 
@@ -40,10 +40,10 @@ AppPublisher={#AppPublisher}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=..\dist
-// Nama sengaja BEDA dari installer utama (electron-builder) supaya tidak
-// tertimpa: electron-builder menghasilkan YurLaps-Setup-<versi>.exe lebih dulu,
-// Inno menulis sesudahnya. Installer ini hanya dipakai untuk mode pembaruan
-// /UPDATEZIP (memasang paket penuh + memperbarui lewat zip).
+; Nama sengaja BEDA dari installer utama (electron-builder) supaya tidak
+; tertimpa: electron-builder menghasilkan YurLaps-Setup-<versi>.exe lebih dulu,
+; Inno menulis sesudahnya. Installer ini hanya dipakai untuk mode pembaruan
+; /UPDATEZIP (memasang paket penuh + memperbarui lewat zip).
 OutputBaseFilename=YurLaps-Setup-{#AppVersion}-full
 Compression=lzma2/max
 SolidCompression=yes
@@ -67,7 +67,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Buat shortcut di Desktop"; GroupDescription: "Shortcut:"
-Name: "installdriver"; Description: "Pasang driver YurLaps Decoder (WinUSB) — butuh perangkat tercolok"; GroupDescription: "YurLaps Decoder:"; Flags: checkedonce
+Name: "installdriver"; Description: "Pasang driver YurLaps Decoder (WinUSB) - hubungkan decoder lebih dulu"; GroupDescription: "YurLaps Decoder:"; Flags: checkedonce
 
 [Files]
 Source: "..\dist\YurLaps\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -79,24 +79,17 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-; 1) Pasang driver WinUSB (kalau diminta pengguna)
-Filename: "{app}\vendor\win\wdi-simple.exe"; \
-  Parameters: "--type 0 --name YurLapsDecoder --manufacturer Realtek --vid 0x0bda --pid 0x2838 --silent"; \
-  StatusMsg: "Memasang driver YurLaps Decoder (WinUSB)..."; \
-  Flags: runhidden waituntilterminated; Tasks: installdriver; Check: UseWdiSimple
+; Driver WinUSB ditangani di [Code] (EnsureDriver) supaya bisa memberi tahu
+; pengguna ketika decoder belum terhubung dan melewati mode pembaruan senyap.
 
-Filename: "{app}\vendor\win\zadig.exe"; \
-  StatusMsg: "Membuka Zadig: pilih YurLaps Decoder, lalu klik Install Driver"; \
-  Flags: nowait postinstall skipifsilent; Tasks: installdriver; Check: UseZadigAndNotUpdate
-
-; 2) Jalankan aplikasi
+; Jalankan aplikasi
 ;    Saat dipanggil sebagai pembaruan (/UPDATEZIP) aplikasi TIDAK dijalankan:
 ;    pengguna membuka YurLaps sendiri, jadi tidak ada jendela yang muncul tiba-tiba.
 Filename: "{app}\{#AppExeName}"; Description: "Jalankan {#AppName}"; \
   Flags: nowait postinstall skipifsilent; Check: not IsUpdateMode
 
 [UninstallDelete]
-; JANGAN hapus %APPDATA%\YurLaps — data sesi & pembalap milik pengguna.
+; JANGAN hapus %APPDATA%\YurLaps - data sesi & pembalap milik pengguna.
 Type: filesandordirs; Name: "{app}\vendor"
 
 [Code]
@@ -115,23 +108,50 @@ begin
   Result := '''' + S + '''';
 end;
 
-// Entri [Run] hanya dijalankan kalau alatnya benar-benar ikut terpasang.
-function UseWdiSimple: Boolean;
+// Jalankan mesin YurLaps tanpa jendela dan ambil exit code-nya.
+// Exit code CLI: 0 driver siap, 2 perlu dipasang, 3 decoder belum terhubung,
+// 4 status tidak dapat dipastikan.
+function RunEngine(const Params: String; var Code: Integer): Boolean;
+var
+  EngineExe: String;
 begin
-  Result := FileExists(ExpandConstant('{app}\vendor\win\wdi-simple.exe'));
+  EngineExe := ExpandConstant('{app}\resources\engine\YurLapsEngine.exe');
+  Result := FileExists(EngineExe) and
+            Exec(EngineExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-// UseZadig harus ditulis sebelum dipakai: Pascal Script tidak mengenal
-// pemanggilan fungsi yang baru dideklarasikan belakangan.
-function UseZadig: Boolean;
+// Tawarkan pemasangan driver hanya jika decoder terhubung. Pemasangan tetap
+// memakai mesin YurLaps (wdi-simple), bukan path vendor yang bisa berubah.
+procedure EnsureDriver;
+var
+  Code: Integer;
 begin
-  Result := (not FileExists(ExpandConstant('{app}\vendor\win\wdi-simple.exe')))
-            and FileExists(ExpandConstant('{app}\vendor\win\zadig.exe'));
-end;
-
-function UseZadigAndNotUpdate: Boolean;
-begin
-  Result := UseZadig() and (not IsUpdateMode());
+  if not RunEngine('--driver-status', Code) then
+  begin
+    MsgBox('Mesin YurLaps tidak ditemukan. Pasang ulang aplikasi, lalu buka ' +
+           'YurLaps > Decoder untuk memasang driver.', mbError, MB_OK);
+    exit;
+  end;
+  case Code of
+    0: Log('Driver WinUSB sudah siap.');
+    2:
+      begin
+        if MsgBox('Driver WinUSB untuk YurLaps Decoder belum terpasang.' + #13#10 +
+                  #13#10 + 'Pasang sekarang? Windows akan meminta izin administrator.',
+                  mbConfirmation, MB_YESNO) = IDYES then
+        begin
+          if (not RunEngine('--install-driver', Code)) or (Code <> 0) then
+            MsgBox('Pemasangan driver belum berhasil. Buka YurLaps, lalu gunakan ' +
+                   'halaman Decoder > Pasang driver.', mbError, MB_OK);
+        end;
+      end;
+    3:
+      MsgBox('YurLaps Decoder belum terhubung. Hubungkan decoder ke port USB, ' +
+             'lalu buka YurLaps > Decoder > Pasang driver.', mbInformation, MB_OK);
+  else
+    MsgBox('Status driver WinUSB belum dapat dipastikan. Buka YurLaps > Decoder ' +
+           'untuk petunjuk pemasangan.', mbInformation, MB_OK);
+  end;
 end;
 
 // Catatan: JANGAN memeriksa folder 'dist' di sini.
@@ -181,6 +201,8 @@ begin
   begin
     Log('YurLaps ' + '{#AppVersion}' + ' terpasang di ' + ExpandConstant('{app}'));
     if IsUpdateMode() then
-      ApplyUpdateZip();
+      ApplyUpdateZip()
+    else if (not WizardSilent()) and WizardIsTaskSelected('installdriver') then
+      EnsureDriver();
   end;
 end;

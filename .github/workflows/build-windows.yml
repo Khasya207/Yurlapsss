@@ -44,10 +44,11 @@ jobs:
       - name: Pastikan paket yang diunggah versi terbaru
         run: |
           test -f VERSI-PAKET.txt || { echo "VERSI-PAKET.txt tidak ada: zip lama"; exit 1; }
-          grep -q "tanpa-hook-nsis" VERSI-PAKET.txt || { echo "penanda paket tidak cocok: zip lama"; exit 1; }
+          grep -q "driver-wdi-simple" VERSI-PAKET.txt || { echo "penanda paket tidak cocok: zip lama"; exit 1; }
+          test -f desktop/build/driver.nsh || { echo "desktop/build/driver.nsh tidak ada"; exit 1; }
+          grep -q '"include": "build/driver.nsh"' desktop/package.json || { echo "package.json belum memakai driver.nsh"; exit 1; }
           if [ -f desktop/build/installer-hooks.nsh ]; then echo "hook NSIS lama masih ada"; exit 1; fi
-          grep -q '"include"' desktop/package.json && { echo "package.json masih memakai nsis.include"; exit 1; }
-          echo "OK: paket terbaru"
+          echo "OK: paket terbaru (driver wdi-simple + NSIS include)"
       - name: Cek cepat Python polos (tanpa paket apa pun)
         run: python -S tools/verifikasi_file.py
       - name: Verifikasi kelengkapan file
@@ -148,17 +149,20 @@ jobs:
             throw "VERSI-PAKET.txt tidak ada: zip yang diunggah adalah paket lama. Unggah ulang ZIP sumber YurLaps versi terbaru."
           }
           $t = Get-Content "VERSI-PAKET.txt" -Raw
-          if ($t -notmatch "tanpa-hook-nsis") {
+          if ($t -notmatch "driver-wdi-simple") {
             throw "Penanda paket tidak cocok: unggah ulang zip terbaru (lihat VERSI-PAKET.txt)."
           }
           if (Test-Path "desktop/build/installer-hooks.nsh") {
-            throw "Masih ada desktop/build/installer-hooks.nsh: paket lama. File itu sudah dihapus di versi terbaru."
+            throw "Masih ada desktop/build/installer-hooks.nsh: paket lama. File itu sudah dihapus."
+          }
+          if (-not (Test-Path "desktop/build/driver.nsh")) {
+            throw "desktop/build/driver.nsh tidak ada: langkah driver NSIS hilang."
           }
           $pkg = Get-Content "desktop/package.json" -Raw
-          if ($pkg -match '"include"') {
-            throw "desktop/package.json masih memakai nsis.include: paket lama."
+          if ($pkg -notmatch '"include"\s*:\s*"build/driver.nsh"') {
+            throw "desktop/package.json belum memakai nsis.include build/driver.nsh."
           }
-          Write-Host "OK: paket terbaru (tanpa hook NSIS)"
+          Write-Host "OK: paket terbaru (driver wdi-simple + NSIS include)"
 
       - name: Install dependensi Python
         working-directory: ${{ steps.detect.outputs.root }}
@@ -187,6 +191,23 @@ jobs:
             throw "YurLapsDecoder.exe tidak ada di paket decoder"
           }
 
+      - name: Siapkan MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Cache wdi-simple (libwdi)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.detect.outputs.root }}/vendor/win/wdi-simple.exe
+            ${{ steps.detect.outputs.root }}/vendor/win/LICENSE-libwdi.txt
+            ${{ steps.detect.outputs.root }}/vendor/win/WDI-SIMPLE-SOURCE.txt
+          key: wdi-simple-v1.5.1-${{ runner.os }}-${{ hashFiles('**/tools/build_wdi_simple.ps1') }}
+
+      - name: Siapkan wdi-simple (libwdi v1.5.1)
+        working-directory: ${{ steps.detect.outputs.root }}
+        shell: pwsh
+        run: ./tools/build_wdi_simple.ps1
+
       # ---- 2a. Mesin (tanpa Tk, dipanggil jendela Electron) ----
       - name: Build mesin YurLapsEngine.exe
         working-directory: ${{ steps.detect.outputs.root }}
@@ -201,7 +222,34 @@ jobs:
               throw "UI web $file tidak ikut dibundel"
             }
           }
-          Write-Host "OK: UI ada di dalam bundel mesin"
+          if (-not (Test-Path "desktop\engine\_internal\vendor\win\wdi-simple.exe")) {
+            throw "wdi-simple.exe tidak ikut dibundel ke mesin"
+          }
+          Write-Host "OK: UI dan wdi-simple ada di dalam bundel mesin"
+
+      - name: Uji perintah status driver mesin
+        working-directory: ${{ steps.detect.outputs.root }}
+        shell: pwsh
+        run: |
+          $env:YURLAPS_DATA = "$env:RUNNER_TEMP\yl-driver-status"
+          $lines = & "desktop\engine\YurLapsEngine.exe" --driver-status 2>&1 |
+                   ForEach-Object { "$_" }
+          $code = $LASTEXITCODE
+          Write-Host "exit=$code"
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($code -notin 0, 2, 3, 4) {
+            throw "Exit code --driver-status tidak sesuai kontrak: $code"
+          }
+          $jsonLine = $lines | Where-Object { $_.TrimStart().StartsWith('{') } |
+                      Select-Object -Last 1
+          if (-not $jsonLine) { throw "Output --driver-status bukan JSON" }
+          try { $json = $jsonLine | ConvertFrom-Json } catch {
+            throw "Output --driver-status bukan JSON: $jsonLine"
+          }
+          if ($null -eq $json.present) {
+            throw "Payload --driver-status tidak memuat status perangkat"
+          }
+          Write-Host "OK: kontrak status driver mesin bekerja"
 
       - name: Uji mesin mengirim port (protokol ke Electron)
         working-directory: ${{ steps.detect.outputs.root }}

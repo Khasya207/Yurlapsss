@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 0.6.1
+# Checklist produksi YurLaps 0.6.2
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -31,6 +31,8 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
 | Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, noise dBFS, gain, log ID/nama/RSSI/hit/passing time | app/decoder_manager.py, app/main.py |
+| Driver WinUSB | Kartu status di halaman Decoder menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** memanggil wdi-simple (UAC), decoder dijeda lalu dicoba ulang. Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
+| Installer driver | Installer utama menampilkan notifikasi bila decoder belum terhubung dan menawarkan pemasangan bila driver belum ada. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, bukan path vendor lama | desktop/build/driver.nsh, installer/stintlab.iss, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
 | Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global | app/static/sounds.js |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
@@ -58,8 +60,25 @@ tidak mengklaim pengujian yang belum dijalankan.
 
 ## Penerimaan pada Windows + hardware (masih perlu dijalankan di perangkat)
 
-- Pasang pada Windows 10/11 x64 bersih; buka dengan SDR belum dicolok.
-- Colok SDR yang drivernya benar; decoder harus mulai tanpa openstint.exe manual.
+- Pasang pada Windows 10/11 x64 bersih; buka dengan YurLaps Decoder belum terhubung.
+- Hubungkan SDR yang drivernya benar; decoder harus mulai tanpa openstint.exe manual.
+- Uji driver WinUSB dari kondisi belum terpasang (Device Manager menunjukkan
+  tanda seru): halaman Decoder harus menyatakan driver belum terpasang, tombol
+  **Pasang driver** aktif, dan UAC muncul. Setujui, hubungkan ulang decoder,
+  lalu **Periksa ulang** sampai status menjadi siap.
+- Batalkan dialog UAC: aplikasi harus menampilkan pesan izin administrator,
+  tidak crash, dan pemasangan dapat dicoba lagi. Decoder tidak boleh dianggap
+  siap sebelum driver benar-benar terpasang.
+- Jalankan installer utama tanpa decoder terhubung: harus muncul pemberitahuan
+  decoder belum terhubung, bukan tawaran pemasangan, dan instalasi tetap
+  selesai. Ulangi dengan decoder terhubung tetapi driver belum ada: installer
+  menawarkan pemasangan dan statusnya menjadi siap setelah selesai.
+- Jalankan pembaruan senyap (mode update): langkah driver harus dilewati tanpa
+  dialog. Uji juga installer Inno `-full` pada Windows bersih; langkah driver
+  memakai mesin YurLaps dan memberi pesan yang sama.
+- Uji paket tanpa wdi-simple: tombol **Pasang driver** tidak aktif dan instruksi
+  Zadig manual tampil. Penghapusan driver lewat Device Manager/pnputil tetap
+  berfungsi; aplikasi belum menyediakan tombol hapus driver.
 - Cabut/pasang saat idle, Practice, dan race; periksa retry 5 detik dan penanda
   gangguan. Tidak boleh muncul lap melintasi reset timestamp.
 - Uji dua transponder lewat hampir bersamaan, passing terlalu cepat, driver
@@ -107,7 +126,7 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v0.6.1 memakai
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v0.6.2 memakai
 skema 12. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
 data untuk melakukan update.
 

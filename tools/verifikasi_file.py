@@ -21,6 +21,10 @@ CHECKS = [
     ("app/static/quickrace.html", 'id="view-practice"', "halaman Practice produksi"),
     ("app/static/quickrace.html", 'id="view-sound"', "pengaturan Suara"),
     ("app/static/quickrace.html", 'id="view-track"', "pengaturan Track"),
+    ("app/static/quickrace.html", 'id="driverCard"', "kartu status driver WinUSB"),
+    ("desktop/build/driver.nsh", "customInstall", "langkah driver NSIS"),
+    ("tools/build_wdi_simple.ps1", "libwdi", "build wdi-simple dari sumber"),
+    ("app/devices.py", "DRIVER_STATUS_NEEDS_INSTALL", "status driver untuk installer"),
     ("app/static/quickrace.js", "/api/cloud/password-login", "login API nyata"),
     ("app/static/sounds.js", "speechSynthesis", "TTS perangkat"),
     ("app/club.py", "BEGIN IMMEDIATE", "migrasi SQLite transaksional"),
@@ -158,12 +162,11 @@ def check_installer_names() -> bool:
 
 
 def check_nsis_hooks() -> bool:
-    """Hook NSIS (build/installer-hooks.nsh) dijalankan saat *kompilasi*.
+    """Hook NSIS hanya boleh berisi perintah yang berjalan saat install.
 
-    Perintah `File` di dalamnya dieksekusi oleh makensis, bukan di komputer
-    pengguna, jadi membungkusnya dengan ${If} ${FileExists} tidak menolong:
-    build langsung gagal kalau file itu belum ada. Aturan: jangan pakai `File`
-    bersyarat di hook; titipkan berkas lewat extraResources electron-builder.
+    Perintah `File` di dalam hook dieksekusi oleh makensis (saat build), bukan
+    di komputer pengguna. Berkas aplikasi tetap dititipkan lewat extraResources
+    electron-builder; driver.nsh hanya memanggil mesin YurLaps saat install.
     """
     bad = []
     for hook in sorted((ROOT / "desktop" / "build").glob("*.nsh")):
@@ -442,7 +445,7 @@ def check_decoder_workflow() -> bool:
     wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
         encoding="utf-8", errors="replace")
     for marker in ("DECODER_RELEASE_TAG", "protocol-check", "vendor/decoder", "NOTICES.txt",
-                   "Khasya207/Yurlaps-Decoder"):
+                   "Khasya207/Yurlaps-Decoder", "build_wdi_simple.ps1", "wdi-simple.exe"):
         if marker not in wf:
             print(f"  GAGAL    workflow tidak memuat {marker}")
             ok = False
@@ -493,14 +496,41 @@ def check_package_marker() -> bool:
     if not marker.is_file():
         print("  HILANG  VERSI-PAKET.txt (penanda paket)")
         return False
-    if "tanpa-hook-nsis" not in marker.read_text(encoding="utf-8", errors="replace"):
-        print("  LAMA    VERSI-PAKET.txt: penanda patch tidak cocok")
+    text = marker.read_text(encoding="utf-8", errors="replace")
+    if "driver-wdi-simple" not in text:
+        print("  LAMA    VERSI-PAKET.txt: penanda driver wdi-simple tidak cocok")
         return False
     hook = ROOT / "desktop" / "build" / "installer-hooks.nsh"
     if hook.exists():
         print("  LAMA    desktop/build/installer-hooks.nsh masih ada (harus dihapus)")
         return False
-    print("  ok       penanda paket: tanpa-hook-nsis")
+    driver_nsh = ROOT / "desktop" / "build" / "driver.nsh"
+    if not driver_nsh.is_file():
+        print("  HILANG  desktop/build/driver.nsh (langkah driver installer)")
+        return False
+    driver_text = driver_nsh.read_text(encoding="utf-8", errors="replace")
+    for needle, label in (("--driver-status", "status driver"),
+                          ("--install-driver", "pemasangan driver")):
+        if needle not in driver_text:
+            print(f"  LAMA    driver.nsh tidak memanggil {needle} ({label})")
+            return False
+    if "${IfNot} ${Silent}" not in driver_text:
+        print("  LAMA    driver.nsh harus melewati langkah driver saat mode senyap")
+        return False
+    inno = (ROOT / "installer" / "stintlab.iss").read_text(encoding="utf-8", errors="replace")
+    for needle in ("--driver-status", "--install-driver", "WizardSilent()"):
+        if needle not in inno:
+            print(f"  LAMA    installer/stintlab.iss tidak memuat {needle}")
+            return False
+    try:
+        package = json.loads((ROOT / "desktop" / "package.json").read_text(encoding="utf-8"))
+        include = package.get("build", {}).get("nsis", {}).get("include")
+    except Exception:
+        include = None
+    if include != "build/driver.nsh":
+        print(f"  LAMA    nsis.include seharusnya build/driver.nsh (ditemukan: {include})")
+        return False
+    print("  ok       penanda paket: driver-wdi-simple + driver.nsh")
     return True
 
 

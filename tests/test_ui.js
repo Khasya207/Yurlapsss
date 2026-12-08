@@ -136,7 +136,7 @@ test('race controls enforce finish then explicit reset and lock paused settings'
  p.sesi={status:'done',can_reset:false};p.renderTombol();assert.equal($('btnReset').style.display,'none');assert.equal($('btnReview').style.display,'');
  p.sesi={status:'done',can_reset:true,saved_id:'saved'};p.renderTombol();assert.equal($('btnReset').style.display,'');assert.equal($('btnStart').style.display,'none');
 });
-function appHarness(overrides={}){
+function appHarness(overrides={},options={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
  const nodes=new Map(ids.map(id=>[id,element()]));
  const intervals=[],calls=[],failures=[],lapBodies=[],listeners={};
@@ -144,6 +144,10 @@ function appHarness(overrides={}){
  Object.assign(now,JSON.parse(JSON.stringify(overrides)));
  const practice={active:true,idle_seconds:120,session:{track_name:'Real track'},active_sessions:[{id:'s',track_name:'Real track',started_at:100,drivers:[{driver_id:'owner',transponder:12,name:'Irul original',nickname:'Irul',laps_ms:[10000,11000,9000],passings:[{seq:1,lap_ms:10000,rssi:-26,hit_count:5,pass_duration_us:90000,speed_kmh:12}]}]}]};
  const clone=x=>JSON.parse(JSON.stringify(x));
+ const driverDefault={present:true,status:'ok',driver_ok:true,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB siap.',service:'WinUSB'};
+ let currentDevice=clone(options.device||driverDefault);
+ const driverInstalls=[],redetects=[];
  const fetch=async(url,opts={})=>{const route=url.split('?')[0];calls.push(route);let data={ok:true};
   const body=opts.body?JSON.parse(opts.body):{};
   if(route==='/api/club/bootstrap')Object.assign(data,{club:{name:'Club'},tracks:[now.track],members:[],presets:[{id:'p',name:'Final'}],race:clone(now)});
@@ -152,7 +156,13 @@ function appHarness(overrides={}){
   else if(route==='/api/practice/history')data.sessions=[];
   else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};
   else if(route==='/api/races')data.races=[];
-  else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[]};
+  else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[],device:clone(currentDevice)};
+  else if(route==='/api/device/install-driver'){driverInstalls.push(body);
+   currentDevice=clone(options.afterInstall||driverDefault);
+   data={ok:true,message:'Driver WinUSB berhasil dipasang.',device:clone(currentDevice)};}
+  else if(route==='/api/device/redetect'){redetects.push(route);
+   currentDevice=clone(options.afterRedetect||options.device||driverDefault);
+   data={ok:true,device:clone(currentDevice)};}
   else if(route==='/api/race/finish'){now.status='done';data.race=clone(now);}
   else if(route==='/api/race/lap'){lapBodies.push(body);
    if(body.action==='review')now.warnings=(now.warnings||[]).map(w=>String(w.lap_id)===String(body.lap_id)?{...w,reviewed:true}:w);
@@ -167,7 +177,7 @@ function appHarness(overrides={}){
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(quick,context);
- return {nodes,calls,failures,intervals,lapBodies,listeners,getRace:()=>now};
+ return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,getRace:()=>now};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -351,4 +361,59 @@ test('preset editor uses a timer, lap stepper, and click-to-open help',async()=>
  h.nodes.get('modalSetting').hidden=false;
  h.listeners.keydown[0]({key:'Escape'});
  assert.equal(h.nodes.get('modalSetting').hidden,true);
+});
+test('driver card shows a ready WinUSB state without an install action',async()=>{
+ const h=appHarness({status:'idle'});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Driver WinUSB siap');
+ assert.equal(h.nodes.get('driverService').textContent,'Layanan: WinUSB');
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
+ assert.equal(h.nodes.get('btnDriverCheck').disabled,false);
+});
+test('driver card installs WinUSB with one click and rechecks the device',async()=>{
+ const noDriver={present:true,status:'no_driver',driver_ok:false,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB belum terpasang.'};
+ const h=appHarness({status:'idle'},{device:noDriver});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('driverCard').dataset.state,'warn');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Driver WinUSB belum terpasang');
+ assert.match(h.nodes.get('driverMessage').textContent,/belum terpasang/);
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
+ assert.equal(h.nodes.get('btnDriverInstall').disabled,false);
+ assert.match(h.nodes.get('btnDriverInstall').title,/administrator/);
+ await h.nodes.get('btnDriverInstall').onclick();
+ assert.deepEqual(h.driverInstalls,[{}]);
+ assert.equal(h.nodes.get('toast').textContent,'Driver WinUSB berhasil dipasang.');
+ assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
+ await h.nodes.get('btnDriverCheck').onclick();
+ assert.deepEqual(h.redetects,['/api/device/redetect']);
+});
+test('driver card explains a disconnected decoder and manual Zadig fallback',async()=>{
+ const disconnected={present:false,status:'not_plugged',driver_ok:null,can_install:true,
+  message:'YurLaps Decoder tidak terdeteksi. Hubungkan ke port USB dan coba lagi.'};
+ const h=appHarness({status:'idle'},{device:disconnected});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('driverCard').dataset.state,'idle');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Decoder belum terhubung');
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
+ assert.match(h.nodes.get('driverMessage').textContent,/Hubungkan/);
+
+ const zadigOnly={present:true,status:'no_driver',driver_ok:false,can_install:false,
+  install_reason:'Zadig tersedia sebagai alat manual.',message:'Driver WinUSB belum terpasang.'};
+ const manual=appHarness({status:'idle'},{device:zadigOnly});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(manual.nodes.get('driverCard').dataset.state,'warn');
+ assert.equal(manual.nodes.get('btnDriverInstall').hidden,true);
+ assert.match(manual.nodes.get('driverMessage').textContent,/Zadig tersedia/);
+ assert.match(manual.nodes.get('btnDriverInstall').title,/Zadig tersedia/);
+});
+test('driver install is disabled while a race is running',async()=>{
+ const noDriver={present:true,status:'no_driver',driver_ok:false,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB belum terpasang.'};
+ const h=appHarness({status:'live'},{device:noDriver});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
+ assert.equal(h.nodes.get('btnDriverInstall').disabled,true);
 });

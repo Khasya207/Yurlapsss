@@ -1,19 +1,18 @@
 """Manajemen perangkat: deteksi YurLaps Decoder & pemasangan driver WinUSB.
 
 Kenapa perlu?
-  YurLaps Decoder di Windows butuh driver WinUSB (dipasang lewat Zadig/libwdi).
-  Tanpa itu, decoder tidak bisa membuka perangkatnya. YurLaps bisa memeriksa dan
-  memasangnya sendiri lewat `wdi-simple.exe` (libwdi, lisensi GPL-3.0+BSD,
-  alat yang sama yang dipakai Zadig) yang ikut dibundel di folder
-  `vendor/win/` (lihat tools/fetch_vendor.py).
+  YurLaps Decoder di Windows membutuhkan driver WinUSB. Tanpa driver itu,
+  decoder tidak bisa membuka perangkatnya. YurLaps dapat memeriksa dan
+  memasangnya sendiri lewat ``wdi-simple.exe`` (contoh CLI resmi dari libwdi;
+  lisensi LGPL-3.0) yang ikut dibundel di folder ``vendor/win/``.
 
 Catatan penting:
-  * Pemasangan driver butuh **hak administrator** (UAC). Di UI, tombol
-    "Pasang driver" akan memunculkan dialog UAC — itu normal dan tetap
-    terlihat profesional (lebih baik daripada instalasi senyap yang gagal).
-  * Tanpa wdi-simple.exe, YurLaps tetap jalan: hanya tidak bisa memasang
-    driver, tapi tetap bisa memakai perangkat yang drivernya sudah beres.
+  * Pemasangan driver membutuhkan **hak administrator** (UAC). Di UI, tombol
+    "Pasang driver" akan memunculkan dialog UAC — itu normal.
+  * Tanpa wdi-simple.exe, YurLaps tetap berjalan dan tetap dapat memakai
+    perangkat yang drivernya sudah siap. Zadig hanya menjadi fallback manual.
 """
+
 from __future__ import annotations
 
 import os
@@ -32,6 +31,12 @@ from .config import app_root
 
 IS_WINDOWS = os.name == "nt"
 
+# Nilai keluar untuk CLI installer (lihat app/main.py --driver-status).
+DRIVER_STATUS_OK = 0
+DRIVER_STATUS_NEEDS_INSTALL = 2
+DRIVER_STATUS_NOT_CONNECTED = 3
+DRIVER_STATUS_UNKNOWN = 4
+
 
 # ---------------------------------------------------------------------------
 # model
@@ -42,6 +47,7 @@ class DeviceInfo:
     name: str = ""
     vid: Optional[str] = None
     pid: Optional[str] = None
+    interface_id: Optional[int] = None   # MI_00 -> 0, untuk perangkat composite
     driver_ok: Optional[bool] = None      # None = tidak bisa dipastikan
     service: str = ""                    # "WinUSB", "RTL2832U_IR", "bulk", ...
     status: str = "unknown"              # ok | no_driver | not_plugged | unknown
@@ -51,7 +57,8 @@ class DeviceInfo:
     def to_dict(self) -> dict:
         return {
             "present": self.present, "name": self.name, "vid": self.vid,
-            "pid": self.pid, "driver_ok": self.driver_ok, "service": self.service,
+            "pid": self.pid, "interface_id": self.interface_id,
+            "driver_ok": self.driver_ok, "service": self.service,
             "status": self.status, "message": self.message, "details": self.details,
         }
 
@@ -72,6 +79,7 @@ def wdi_simple_path() -> Optional[Path]:
     candidates = [
         app_root() / "vendor" / "win" / "wdi-simple.exe",
         app_root() / "vendor" / "wdi-simple.exe",
+        app_root() / "_internal" / "vendor" / "win" / "wdi-simple.exe",
     ]
     # saat dibundel PyInstaller, file data ada di sys._MEIPASS
     base = getattr(sys, "_MEIPASS", None)
@@ -95,6 +103,28 @@ def _run(cmd: list[str], timeout: int = 25) -> str:
         return (out.stdout or "") + (out.stderr or "")
     except Exception as exc:
         return f"__error__ {exc}"
+
+
+def _run_with_code(cmd: list[str], timeout: int = 25) -> tuple[Optional[int], str]:
+    """Jalankan perintah dan kembalikan (exit code, gabungan stdout/stderr).
+
+    Exit code None berarti proses tidak sempat berjalan atau melewati batas
+    waktu; pemanggil dapat membedakannya dari exit code 0.
+    """
+    try:
+        flags = 0x08000000 if IS_WINDOWS else 0     # CREATE_NO_WINDOW
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                             creationflags=flags)
+        return out.returncode, (out.stdout or "") + (out.stderr or "")
+    except subprocess.TimeoutExpired as exc:
+        output = ""
+        if exc.stdout:
+            output += exc.stdout if isinstance(exc.stdout, str) else exc.stdout.decode("utf-8", "replace")
+        if exc.stderr:
+            output += exc.stderr if isinstance(exc.stderr, str) else exc.stderr.decode("utf-8", "replace")
+        return None, f"__timeout__ {exc}\n{output}"
+    except Exception as exc:
+        return None, f"__error__ {exc}"
 
 
 def list_sdr_devices(vid: str = "0x0bda", pid: str = "0x2838") -> list[dict]:
@@ -235,20 +265,33 @@ def detect(vid: str = "0x0bda", pid: str = "0x2838") -> DeviceInfo:
     if isinstance(data, dict):
         data = [data]
 
+    # Perangkat RTL2832U biasanya composite: parent USB + interface MI_00.
+    # Pilih entri interface (MI_) lebih dulu supaya service yang dibaca adalah
+    # service interface yang dipakai decoder, bukan service parent.
+    matches = []
     for dev in data:
         pnp = (dev.get("PNPDeviceID") or "").upper()
         if f"VID_{vid_hex[2:]}&PID_{pid_hex[2:]}" in pnp:
-            info.present = True
-            info.name = dev.get("Name") or "YurLaps Decoder"
-            info.service = dev.get("Service") or ""
-            info.details = {k: v for k, v in dev.items() if k != "PNPDeviceID"}
-            break
-
-    if not info.present:
+            matches.append(dev)
+    if not matches:
         info.status = "not_plugged"
-        info.message = ("YurLaps Decoder tidak terdeteksi. Sematkan ke port USB "
+        info.message = ("YurLaps Decoder tidak terdeteksi. Hubungkan ke port USB "
                         "dan coba lagi.")
         return info
+
+    def _mi(dev):
+        found = re.search(r"&MI_([0-9A-F]{2})", str(dev.get("PNPDeviceID") or "").upper())
+        return int(found.group(1), 16) if found else 99
+
+    chosen = sorted(matches, key=_mi)[0]
+    pnp = (chosen.get("PNPDeviceID") or "").upper()
+    info.present = True
+    info.name = chosen.get("Name") or "YurLaps Decoder"
+    info.service = chosen.get("Service") or ""
+    info.details = {k: v for k, v in chosen.items() if k != "PNPDeviceID"}
+    found = re.search(r"&MI_([0-9A-F]{2})", pnp)
+    if found:
+        info.interface_id = int(found.group(1), 16)
 
     return _classify(info)
 
@@ -275,16 +318,16 @@ def _classify(info: DeviceInfo) -> DeviceInfo:
 
     if any(s in svc for s in winusb_services):
         info.driver_ok, info.status = True, "ok"
-        info.message = "Driver WinUSB siap — YurLaps Decoder bisa dipakai."
+        info.message = "Driver WinUSB siap — YurLaps Decoder dapat dipakai."
     elif any(s in svc for s in bulk_services):
         info.driver_ok, info.status = True, "ok"
         info.message = (f"Driver alternatif terpasang ({info.service or 'bulk'}). "
-                        "Biasanya tetap bisa dipakai decoder.")
+                        "Biasanya tetap dapat dipakai decoder.")
     elif any(s in svc for s in blocked) or "rtl" in name and "sdr" not in name:
         info.driver_ok, info.status = False, "no_driver"
         info.message = ("YurLaps Decoder memakai driver DVB-T bawaan Windows ("
                         f"{info.service or 'Realtek'}). Perlu diganti ke WinUSB "
-                        "supaya decoder bisa membukanya.")
+                        "supaya decoder dapat membukanya.")
     elif not svc:
         info.driver_ok, info.status = False, "no_driver"
         info.message = ("Belum ada driver untuk YurLaps Decoder (tanda seru kuning di "
@@ -328,8 +371,11 @@ def _norm_hex(v: str) -> str:
 # pemasangan driver
 # ---------------------------------------------------------------------------
 def zadig_path() -> Optional[Path]:
-    """Zadig (GUI) — fallback yang ramah pengguna kalau wdi-simple tidak ada."""
-    candidates = [app_root() / "vendor" / "win" / "zadig.exe"]
+    """Zadig (GUI) — fallback manual kalau wdi-simple tidak tersedia."""
+    candidates = [
+        app_root() / "vendor" / "win" / "zadig.exe",
+        app_root() / "_internal" / "vendor" / "win" / "zadig.exe",
+    ]
     base = getattr(sys, "_MEIPASS", None)
     if base:
         candidates.insert(0, Path(base) / "vendor" / "win" / "zadig.exe")
@@ -350,69 +396,125 @@ def driver_tool() -> tuple[str, Optional[Path]]:
     return "", None
 
 
+def _is_admin() -> bool:
+    """True kalau proses ini sudah berjalan dengan hak administrator."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined]
+    except Exception:
+        return False
+
+
+def _ps_quote(value: str) -> str:
+    """Kutip satu nilai untuk PowerShell: 'teks'."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 def can_install_driver() -> tuple[bool, str]:
+    """Pemasangan otomatis hanya lewat wdi-simple, bukan GUI Zadig."""
     if not IS_WINDOWS:
         return False, "Pemasangan driver otomatis hanya tersedia di Windows."
     kind, _ = driver_tool()
     if kind == "wdi-simple":
         return True, "siap"
     if kind == "zadig":
-        return True, "siap (memakai Zadig)"
-    return False, ("Alat pemasang driver belum dibundel. Jalankan "
-                   "`python tools/fetch_vendor.py` saat build, atau pasang driver "
-                   "manual dengan Zadig.")
+        return False, ("Zadig tersedia sebagai alat manual. Buka Zadig dari folder "
+                       "aplikasi, pilih YurLaps Decoder, lalu Install Driver.")
+    return False, ("Alat pemasang driver belum tersedia di paket ini. "
+                   "Pasang ulang aplikasi versi lengkap, atau pasang driver manual "
+                   "dengan Zadig.")
+
+
+def device_payload(vid: str = "0x0bda", pid: str = "0x2838") -> dict:
+    """Status perangkat + ketersediaan alat pasang, untuk API/state/CLI."""
+    info = detect(vid, pid)
+    ok, why = can_install_driver()
+    kind, _ = driver_tool()
+    data = info.to_dict()
+    data["can_install"] = ok
+    data["install_reason"] = why
+    data["installer"] = kind
+    data["platform"] = "windows" if IS_WINDOWS else os.name
+    return data
+
+
+def _elevated_wdi_command(cmd: list[str]) -> list[str]:
+    """Bungkus wdi-simple dengan PowerShell RunAs supaya muncul UAC.
+
+    Installer utama YurLaps berjalan per-user (tidak elevated), sedangkan
+    penggantian driver WinUSB wajib elevated. Inno ``-full`` sudah elevated,
+    jadi jalur ini hanya dipakai saat diperlukan.
+    """
+    arguments = ", ".join(_ps_quote(part) for part in cmd[1:])
+    script = (
+        f"$p = Start-Process -FilePath {_ps_quote(cmd[0])} "
+        f"-ArgumentList @({arguments}) -Verb RunAs -Wait -PassThru "
+        f"-WindowStyle Hidden; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
+    )
+    return ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+            "Bypass", "-Command", script]
 
 
 def install_driver(vid: str = "0x0bda", pid: str = "0x2838",
-                   timeout: int = 300) -> InstallResult:
+                   timeout: int = 300,
+                   interface_id: Optional[int] = None) -> InstallResult:
     """Pasang driver WinUSB lewat wdi-simple (memunculkan UAC bila perlu)."""
-    ok, why = can_install_driver()
-    if not ok:
-        return InstallResult(False, why)
-
     kind, exe = driver_tool()
     if kind == "zadig" and exe is not None:
-        # Zadig adalah aplikasi GUI: buka dengan pilihan perangkat yang disaring,
-        # lalu pengguna klik "Install Driver". Ini satu-satunya cara resmi
-        # tanpa menyertakan sertifikat driver sendiri.
-        try:
-            subprocess.Popen([str(exe)], close_fds=True)
-        except Exception as exc:
-            return InstallResult(False, f"Zadig tidak bisa dibuka: {exc}")
         return InstallResult(
-            True,
-            "Zadig dibuka. Pilih YurLaps Decoder (0BDA 2838), pastikan target "
-            "driver = WinUSB, lalu klik Install Driver. Setelah selesai, tekan "
-            "Ulangi pemeriksaan.",
-            log="launcher:zadig")
-    assert exe is not None
+            False,
+            "Pemasangan satu klik memerlukan wdi-simple. Zadig tersedia sebagai "
+            "alat manual di folder aplikasi: pilih YurLaps Decoder, lalu klik "
+            "Install Driver.")
+    if kind != "wdi-simple" or exe is None:
+        ok, why = can_install_driver()
+        return InstallResult(False, why)
+
     cmd = [
         str(exe),
         "--type", "0",                      # 0 = WinUSB
-        # Satu kata, tanpa spasi: nama perangkat muncul di Device Manager/registry
-        # dan dipakai ulang oleh [Run] installer yang tidak bisa memuat kutip.
+        # Satu kata, tanpa spasi: nama perangkat muncul di Device Manager/registry.
         "--name", "YurLapsDecoder",
         "--manufacturer", "Realtek",
         "--vid", _norm_hex(vid),
         "--pid", _norm_hex(pid),
-        "--silent",
     ]
-    raw = _run(cmd, timeout=timeout)
-    if raw.startswith("__error__"):
-        return InstallResult(False, "Gagal menjalankan pemasang driver.", raw,
-                             needs_admin=True)
-    ok = "success" in raw.lower() and "error" not in raw.lower()
-    msg = ("Driver WinUSB berhasil dipasang. Sambungkan ulang YurLaps Decoder, lalu "
-           "decoder akan mendeteksinya." if ok else
-           "Pemasangan driver gagal. Pastikan dialog UAC disetujui, lalu coba lagi.")
-    return InstallResult(ok, msg, raw)
+    if interface_id is not None:
+        # RTL2832U adalah perangkat composite; decoder memakai interface 0.
+        cmd.extend(["--iid", str(interface_id)])
+    cmd.append("--silent")
+
+    run_cmd = cmd if _is_admin() else _elevated_wdi_command(cmd)
+    code, raw = _run_with_code(run_cmd, timeout=timeout)
+    if code is None:
+        if raw.startswith("__timeout__"):
+            return InstallResult(
+                False,
+                "Waktu pemasangan driver habis. Tutup aplikasi SDR lain, lalu coba lagi.",
+                raw, needs_admin=True)
+        return InstallResult(False, "Gagal menjalankan pemasang driver.",
+                             raw, needs_admin=True)
+    if code == 0:
+        msg = ("Driver WinUSB berhasil dipasang. Hubungkan kembali YurLaps Decoder, "
+               "lalu tekan Periksa ulang.")
+        return InstallResult(True, msg, raw)
+
+    low = raw.lower()
+    cancelled = any(k in low for k in (
+        "cancel", "elevat", "uac", "denied", "access is denied", "dibatalkan"))
+    msg = ("Pemasangan driver dibatalkan. Setujui dialog izin administrator (UAC), "
+           "lalu coba lagi." if cancelled else
+           "Pemasangan driver gagal. Tutup aplikasi SDR lain, pastikan decoder "
+           "terhubung, lalu coba lagi.")
+    return InstallResult(False, msg, raw, needs_admin=cancelled)
 
 
 def windows_driver_help() -> list[str]:
     """Langkah manual kalau pemasangan otomatis tidak memungkinkan."""
     return [
-        "Sambungkan YurLaps Decoder.",
+        "Hubungkan YurLaps Decoder.",
         "Buka Device Manager → cari perangkat bertanda seru (Bulk-In, Interface 0).",
         "Klik kanan → Update driver → Browse → Let me pick → WinUSB (atau pakai Zadig).",
-        "Sambungkan ulang YurLaps Decoder, lalu tekan Ulangi pemeriksaan di YurLaps.",
+        "Hubungkan kembali YurLaps Decoder, lalu tekan Periksa ulang di YurLaps.",
     ]

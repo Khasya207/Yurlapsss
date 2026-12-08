@@ -1,4 +1,4 @@
-# YurLaps 0.6.1
+# YurLaps 0.6.2
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1, menjalankan Practice dan
 Quick Race, menyimpan hasil lokal, lalu menyinkronkannya ke website YurLaps.
@@ -13,7 +13,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-0.6.1.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-0.6.2.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -32,7 +32,8 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 - **Member**: cache member club, nama/nick/TTS/foto/mobil/transponder dan driver offline.
 - **Track**: tambah/edit/hapus, track aktif, lebar loop dalam meter, minimum lap
   time dalam detik. Hasil lama memakai snapshot track dan peserta.
-- **Decoder**: noise dBFS, gain, diagnostik perangkat, dan passing log.
+- **Decoder**: status driver WinUSB dengan tombol **Pasang driver** dan
+  **Periksa ulang**, noise dBFS, gain, diagnostik perangkat, dan passing log.
 - **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
   berurutan, posisi Grid, lap, last lap, finish, best lap global, waktu habis,
   dan sisa waktu 5 menit/1 menit/30 detik/10 detik.
@@ -44,10 +45,12 @@ termasuk dalam ZIP produksi.
 ## Mulai menggunakan
 
 1. Pasang installer Windows dan buka YurLaps.
-2. Colok RTL-SDR. Decoder yang dibundel dijalankan otomatis dan supervisor
-   mencoba lagi setiap 5 detik saat perangkat terputus/belum tersedia.
-3. Windows tetap memerlukan driver WinUSB yang benar. Gunakan diagnostik Decoder;
-   pemasangan driver USB dapat memerlukan izin administrator.
+2. Hubungkan YurLaps Decoder. Decoder yang dibundel dijalankan otomatis dan
+   supervisor mencoba lagi setiap 5 detik saat perangkat terputus/belum tersedia.
+3. Windows memerlukan driver WinUSB yang benar. Halaman **Decoder** menunjukkan
+   apakah driver sudah siap. Jika belum, tekan **Pasang driver**; Windows akan
+   meminta izin administrator (UAC). Installer juga menawarkan langkah ini saat
+   decoder sudah terhubung.
 4. Buat track, isi lebar loop dan minimum lap time, lalu tandai aktif.
 5. Tambahkan driver offline atau login menggunakan akun leader club, lalu pilih club.
 6. Practice mencatat passing secara otomatis. Untuk race, buat preset, pilih
@@ -61,6 +64,16 @@ menyelesaikan lap berjalan; driver yang belum start menjadi DNS. Stop manual
 mengakhiri seluruh race dan driver yang belum selesai menjadi DNF. Passing
 terlalu cepat tidak menjadi lap tetapi tetap tercatat di log dan berbunyi ignore. Gangguan timing tidak boleh menghasilkan lap yang
 melintasi restart decoder; lihat checklist untuk skenario pengujian perangkat.
+
+### Driver WinUSB
+
+Pemasangan satu klik memakai `wdi-simple.exe` dari libwdi (LGPL-3.0) yang
+dibangun CI dan dibundel di paket. Jika pemasangan otomatis tidak tersedia,
+Zadig dapat dipakai manual. Untuk build lokal, unduh Zadig ke `vendor\win`
+dengan `python tools/fetch_vendor.py`; buka Zadig, pilih **YurLaps Decoder**,
+target **WinUSB**, lalu **Install Driver**. Untuk melepas driver, gunakan
+Device Manager Windows (**Delete the driver software**) atau `pnputil`; YurLaps
+belum menyediakan tombol hapus driver.
 
 ## Akun, data, dan sinkronisasi
 

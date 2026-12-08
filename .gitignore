@@ -2,6 +2,9 @@ __pycache__/
 *.pyc
 .venv/
 build/
+# desktop/build berisi sumber NSIS (driver.nsh), bukan hasil build
+!desktop/build/
+!desktop/build/driver.nsh
 dist/
 *.spec.bak
 data/

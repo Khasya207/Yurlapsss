@@ -120,6 +120,7 @@ class DecoderManager(threading.Thread):
         self.on_change = on_change
         self._stop_event = threading.Event()
         self._wake = threading.Event()
+        self._pause = threading.Event()      # dipakai saat driver dipasang
         self._lock = threading.RLock()
         self._proc: Optional[subprocess.Popen] = None
         self.status = DecoderStatus()
@@ -136,6 +137,25 @@ class DecoderManager(threading.Thread):
         self._stop_event.set()
         self._wake.set()
         self._kill_process()
+
+    def pause_for_driver_install(self) -> None:
+        """Hentikan decoder sementara agar driver bisa diganti.
+
+        ``stop()`` bersifat permanen; pemasangan driver hanya perlu jeda, jadi
+        supervisor tetap hidup dan otomatis mencoba lagi setelah driver selesai.
+        """
+        self._pause.set()
+        self._kill_process()
+        self._publish(state="paused", running=False, pid=None,
+                      message="Decoder dijeda untuk pemasangan driver …")
+        self._wake.set()
+
+    def resume_after_driver_install(self) -> None:
+        """Lanjutkan supervisor setelah pemasangan driver selesai/gagal."""
+        self._pause.clear()
+        self._publish(state="starting", running=False,
+                      message="Memeriksa ulang YurLaps Decoder setelah pemasangan driver …")
+        self._wake.set()
 
     def _wait(self, timeout: float) -> bool:
         """Wait for timeout, or wake immediately on a USB state change."""
@@ -250,6 +270,8 @@ class DecoderManager(threading.Thread):
 
     # ------------------------------------------------------------------
     def _start_process(self, exe: Path) -> bool:
+        if self._pause.is_set():
+            return False
         exe = Path(exe).resolve()
         try:
             check = subprocess.run(command_for(exe) + ["--protocol-check"],
@@ -299,7 +321,21 @@ class DecoderManager(threading.Thread):
             return False
 
         with self._lock:
-            self._proc = proc
+            if self._pause.is_set():
+                # Pemasangan driver dimulai tepat saat proses diluncurkan:
+                # jangan pernah membiarkan decoder memegang perangkat.
+                self._proc = None
+                kill_started = True
+            else:
+                self._proc = proc
+                kill_started = False
+        if kill_started:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            return False
         threading.Thread(target=self._record_decoder_log, args=(proc,), daemon=True).start()
         self._publish(running=True, pid=proc.pid, exe=str(exe), started_at=time.time(),
                       state="starting", last_error="", args=args, freq_hz=None,
@@ -401,6 +437,9 @@ class DecoderManager(threading.Thread):
                       message="Mencari YurLaps Decoder …")
 
         while not self._stop_event.is_set():
+            if self._pause.is_set():
+                self._wait(0.5)
+                continue
             if self._proc is None and self.engine.decoder_online:
                 self._publish(mode="external", state="running", running=True,
                               message="Menerima data dari decoder eksternal.")
@@ -433,11 +472,15 @@ class DecoderManager(threading.Thread):
             # pantau proses + aliran data
             started = time.time()
             while not self._stop_event.is_set():
+                if self._pause.is_set():
+                    break
                 proc = self._proc
                 if proc is None:
                     break
                 code = proc.poll()
                 if code is not None:
+                    if self._pause.is_set():
+                        break
                     tail = self._tail_log()
                     if self._wanted_stop:
                         # restart yang memang kita minta (ubah gain) bukan crash
@@ -449,7 +492,7 @@ class DecoderManager(threading.Thread):
                         state="waiting" if no_dongle else "error",
                         last_exit=f"keluar dengan kode {code}",
                         last_error=f"Decoder keluar: {code} (0x{code & 0xffffffff:08X}). {tail}",
-                        message=("Menunggu YurLaps Decoder dicolokkan …"
+                        message=("Menunggu YurLaps Decoder terhubung …"
                                  if no_dongle else
                                  f"Decoder berhenti (kode {code}). "
                                  f"Mencoba lagi dalam {int(RETRY_SECONDS)} s."))
@@ -466,7 +509,7 @@ class DecoderManager(threading.Thread):
                 idle_limit = float(self.cfg.decoder_idle_restart or 15)
                 if self._waiting_for_dongle():
                     # Perangkat belum tersambung / belum terbaca: retry 5 detik
-                    # sekali agar dongle yang baru dicolok segera diambil alih.
+                    # sekali agar dongle yang baru terhubung segera diambil alih.
                     dongle_wait = RETRY_SECONDS
                     if time.time() - started > dongle_wait:
                         if self.status.state != "waiting":

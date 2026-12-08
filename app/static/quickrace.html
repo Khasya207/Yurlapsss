@@ -836,6 +836,18 @@
       <div class="big decoder-signal"><div class="decoder-signal-title">Sinyal penerima <span>dBFS</span></div><div class="note" id="decDiagnostic">Menunggu YurLaps Decoder…</div>
         <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg></div>
       </div>
+      <div class="driver-card" id="driverCard" data-state="checking">
+        <span class="driver-dot" id="driverDot" aria-hidden="true"></span>
+        <div class="driver-copy">
+          <b id="driverTitle">Status driver WinUSB</b>
+          <span id="driverMessage">Memeriksa driver YurLaps Decoder…</span>
+        </div>
+        <div class="driver-actions">
+          <span class="driver-service" id="driverService"></span>
+          <button class="btn sm" type="button" id="btnDriverCheck">Periksa ulang</button>
+          <button class="btn sm primary" type="button" id="btnDriverInstall" hidden>Pasang driver</button>
+        </div>
+      </div>
       <div class="decoder-controls">
       <div class="big decoder-devices">
         <div class="big-bar"><span>Perangkat tersedia</span><span class="note">Satu decoder aktif</span></div>

@@ -193,19 +193,15 @@ class YurLaps:
         """Periksa YurLaps Decoder. Dipanggil saat start dan berkala: perangkat
         yang tersambung/terputus saat aplikasi berjalan langsung terdeteksi."""
         try:
-            from .devices import detect, can_install_driver, list_sdr_devices
-            info = detect(self.cfg.driver_vid, self.cfg.driver_pid)
+            from .devices import device_payload, list_sdr_devices
+            payload = device_payload(self.cfg.driver_vid, self.cfg.driver_pid)
             devices = list_sdr_devices(self.cfg.driver_vid, self.cfg.driver_pid)
-            if devices and not info.present:
-                info.present = True
-                info.name = "YurLaps Decoder"
-                info.status = "ok"
-                info.message = "Decoder ID dibaca dari perangkat."
-            self.engine.device_info = info.to_dict()
-            self.engine.device_info["devices"] = devices
-            ok, why = can_install_driver()
-            self.engine.device_info["can_install"] = ok
-            self.engine.device_info["install_reason"] = why
+            if devices and not payload.get("present"):
+                payload.update(present=True, name="YurLaps Decoder", status="ok",
+                               driver_ok=True,
+                               message="Decoder ID dibaca dari perangkat.")
+            payload["devices"] = devices
+            self.engine.device_info = payload
             prev = self._device_seen
             selected = self.cfg.decoder_device_serial
             now_seen = any(d["serial"] == selected and d["selectable"] for d in devices) if selected else False
@@ -225,11 +221,11 @@ class YurLaps:
             # hanya catat di log kalau statusnya berubah, jangan banjiri log
             if prev != now_seen or prev is None:
                 if now_seen:
-                    self.engine.log("ok", f"YurLaps Decoder terdeteksi: {info.message}")
+                    self.engine.log("ok", f"YurLaps Decoder terdeteksi: {payload.get('message', '')}")
                 else:
-                    self.engine.log("warn", f"YurLaps Decoder tidak terdeteksi: {info.message}")
+                    self.engine.log("warn", f"YurLaps Decoder tidak terdeteksi: {payload.get('message', '')}")
                     self.engine.log("info", "Decoder akan tersambung sendiri "
-                                            "begitu YurLaps Decoder disambungkan.")
+                                            "begitu YurLaps Decoder dihubungkan.")
             self.engine.version += 1
         except Exception as exc:
             self.engine.log("warn", f"Pemeriksaan YurLaps Decoder gagal: {exc}")
@@ -307,7 +303,74 @@ def build_parser() -> argparse.ArgumentParser:
                    help="buka UI dalam jendela aplikasi (Edge/Chrome mode --app)")
     p.add_argument("--open-folder", action="store_true",
                    help="buka folder data (untuk shortcut)")
+    p.add_argument("--driver-status", action="store_true",
+                   help="cetak status driver WinUSB lalu keluar "
+                        "(0 siap, 2 perlu dipasang, 3 decoder belum terhubung, 4 tidak pasti)")
+    p.add_argument("--install-driver", action="store_true",
+                   help="pasang driver WinUSB lewat wdi-simple lalu keluar")
     return p
+
+
+def _driver_config(args) -> Config:
+    """Konfigurasi minimal untuk perintah driver (tanpa menyalakan server)."""
+    if getattr(args, "data_dir", None):
+        os.environ["YURLAPS_DATA"] = args.data_dir
+    return Config.load()
+
+
+def _driver_exit_code(payload: dict) -> int:
+    from .devices import (DRIVER_STATUS_NEEDS_INSTALL, DRIVER_STATUS_NOT_CONNECTED,
+                          DRIVER_STATUS_OK, DRIVER_STATUS_UNKNOWN)
+    if not payload.get("present"):
+        return DRIVER_STATUS_NOT_CONNECTED
+    if payload.get("driver_ok") is True:
+        return DRIVER_STATUS_OK
+    if payload.get("driver_ok") is False and payload.get("can_install"):
+        return DRIVER_STATUS_NEEDS_INSTALL
+    return DRIVER_STATUS_UNKNOWN
+
+
+def run_driver_status(args) -> int:
+    """Cetak status driver sebagai JSON; exit code dipakai installer NSIS/Inno."""
+    import json
+
+    from .devices import device_payload
+
+    cfg = _driver_config(args)
+    payload = device_payload(cfg.driver_vid, cfg.driver_pid)
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+    return _driver_exit_code(payload)
+
+
+def run_driver_install(args) -> int:
+    """Pasang driver WinUSB dari installer; cetak hasil sebagai JSON."""
+    import json
+
+    from .devices import DRIVER_STATUS_NOT_CONNECTED, device_payload, install_driver
+
+    cfg = _driver_config(args)
+    before = device_payload(cfg.driver_vid, cfg.driver_pid)
+    if not before.get("present"):
+        message = ("YurLaps Decoder belum terhubung. Hubungkan decoder ke port USB, "
+                   "lalu coba lagi.")
+        print(json.dumps({"ok": False, "error": message, "message": message,
+                          "device": before}, ensure_ascii=False), flush=True)
+        return DRIVER_STATUS_NOT_CONNECTED
+
+    result = install_driver(cfg.driver_vid, cfg.driver_pid,
+                            interface_id=before.get("interface_id"))
+    after = device_payload(cfg.driver_vid, cfg.driver_pid)
+    output = {
+        "ok": result.ok,
+        "message": result.message,
+        "needs_admin": result.needs_admin,
+        "log": result.log[-4000:],
+        "device": after,
+    }
+    if not result.ok:
+        output["error"] = result.message
+    print(json.dumps(output, ensure_ascii=False), flush=True)
+    return 0 if result.ok else 1
 
 
 def run_electron(args) -> int:
@@ -363,6 +426,12 @@ def run_electron(args) -> int:
 def main(argv=None) -> int:
     _safe_console()
     args = build_parser().parse_args(argv)
+
+    if getattr(args, "driver_status", False):
+        return run_driver_status(args)
+
+    if getattr(args, "install_driver", False):
+        return run_driver_install(args)
 
     if getattr(args, "open_folder", False):
         target = default_data_dir()

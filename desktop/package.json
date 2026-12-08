@@ -1,7 +1,7 @@
 {
   "name": "yurlaps-desktop",
   "productName": "YurLaps",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "YurLaps - jendela aplikasi (Electron) untuk mesin timing YurLaps",
   "main": "src/main/index.js",
   "author": "YurLaps",
@@ -63,7 +63,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "YurLaps",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "include": "build/driver.nsh"
     },
     "publish": [
       {
