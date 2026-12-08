@@ -1,24 +1,45 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'../app/static');
-function element(){return {value:'',checked:false,hidden:false,disabled:false,textContent:'',innerHTML:'',style:{},dataset:{},__rows:new Map(),__rowHtml:null,
- classList:{toggle(){},add(){},remove(){},contains(){return false;}},handlers:{},addEventListener(k,fn){this.handlers[k]=fn;},
- querySelectorAll(sel){
-  if(sel==='tr.row'){
-   const html=String(this.innerHTML||'');
-   if(html!==this.__rowHtml){
-    this.__rowHtml=html;this.__rows.clear();
-    for(const m of html.matchAll(/<tr class="row([^"]*)" data-uid="([^"]+)"/g)){
-     const row=element();row.dataset.uid=m[2];row.className='row'+m[1];
-     row.setAttribute=()=>{};row.focus=()=>{this.__focused=row;};row.getBoundingClientRect=()=>({top:0});
-     this.__rows.set(m[2],row);
+function element(tag='div'){
+ const el={tagName:String(tag).toUpperCase(),value:'',checked:false,hidden:false,disabled:false,textContent:'',
+  style:{},dataset:{},options:[],handlers:{},attrs:{},className:'',__children:[],__parent:null,__html:'',__useChildren:false,
+  addEventListener(k,fn){this.handlers[k]=fn;},
+  setAttribute(k,v){this.attrs[k]=String(v);},getAttribute(k){return this.attrs[k];},
+  appendChild(child){
+   if(!child)return child;
+   if(child.__parent&&child.__parent!==this&&child.__parent.removeChild)child.__parent.removeChild(child);
+   child.__parent=this;this.__children.push(child);this.__useChildren=true;return child;
+  },
+  removeChild(child){const i=this.__children.indexOf(child);if(i>=0){this.__children.splice(i,1);child.__parent=null;this.__useChildren=true;}return child;},
+  replaceChildren(...kids){this.__children=[];this.__useChildren=true;kids.forEach(k=>this.appendChild(k));},
+  remove(){if(this.__parent)this.__parent.removeChild(this);},
+  querySelectorAll(sel){
+   if(sel==='.row'||sel==='tr.row'||sel==='[data-uid]'){
+    if(this.__useChildren)return this.__children.filter(c=>String(c.className||'').split(/\s+/).includes('row'));
+    const html=String(this.__html||''),out=[];
+    for(const m of html.matchAll(/<(?:tr|article|div)[^>]*class="([^"]*\brow\b[^"]*)"[^>]*data-uid="([^"]+)"/g)){
+     const row=element('article');row.className=m[1];row.dataset.uid=m[2];out.push(row);
     }
+    return out;
    }
-   return [...this.__rows.values()];
-  }
-  return [];
- },
- querySelector(){return null;},replaceChildren(){},appendChild(){}};}
+   return [];
+  },
+  querySelector(){return null;},focus(){},scrollIntoView(){},animate(){},
+  getBoundingClientRect(){return {top:0,left:0,width:0,height:0,bottom:0,right:0};},
+  classList:{
+   add(...names){const set=new Set(String(el.className||'').split(/\s+/).filter(Boolean));names.forEach(n=>set.add(n));el.className=[...set].join(' ');},
+   remove(...names){const set=new Set(String(el.className||'').split(/\s+/).filter(Boolean));names.forEach(n=>set.delete(n));el.className=[...set].join(' ');},
+   toggle(name,force){const has=el.classList.contains(name),on=force===undefined?!has:!!force;if(on)el.classList.add(name);else el.classList.remove(name);return on;},
+   contains(name){return String(el.className||'').split(/\s+/).includes(name);}
+  }};
+ Object.defineProperty(el,'innerHTML',{enumerable:true,configurable:true,
+  get(){return el.__useChildren?el.__children.map(c=>c.outerHTML).join(''):el.__html;},
+  set(v){el.__html=String(v);el.__children=[];el.__useChildren=false;}});
+ Object.defineProperty(el,'outerHTML',{enumerable:true,configurable:true,
+  get(){const cls=el.className?` class="${el.className}"`:'';const uid=el.dataset&&el.dataset.uid?` data-uid="${el.dataset.uid}"`:'';return `<${tag}${cls}${uid}>${el.innerHTML}</${tag}>`;}});
+ return el;
+}
 function harness(settings={}){
  const nodes=new Map(),intervals=[],spoken=[],tones=[],requests=[],sources=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
@@ -117,7 +138,7 @@ test('race controls enforce finish then explicit reset and lock paused settings'
 });
 function appHarness(overrides={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
- const nodes=new Map(ids.map(id=>[id,{...element(),options:[],setAttribute(){},focus(){},getBoundingClientRect:()=>({top:0}),querySelector:()=>null}]));
+ const nodes=new Map(ids.map(id=>[id,element()]));
  const intervals=[],calls=[],failures=[],lapBodies=[],listeners={};
  let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
  Object.assign(now,JSON.parse(JSON.stringify(overrides)));
@@ -143,7 +164,7 @@ function appHarness(overrides={}){
   else if(route==='/api/race/reset'){now.status='idle';now.can_reset=false;data.race=clone(now);}
   else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}
   return {ok:true,status:200,json:async()=>data};};
- const document={getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
+ const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(quick,context);
  return {nodes,calls,failures,intervals,lapBodies,listeners,getRace:()=>now};
@@ -166,27 +187,83 @@ const lapRow=(extra={})=>({uid:'u1',no:1,name:'One',nick:'One',transponder:11,po
  best_ms:10000,top3_ms:10000,top5_ms:10000,consecutive_ms:10000,consecutive5_ms:null,
  total_ms:60000,gap_leader:null,gap_previous:null,consistency:100,top_speed_kmh:20,
  ...extra});
-test('compact leaderboard uses the active rank and tags NC plus estimated laps',async()=>{
+test('timing tower uses the active rank, medals, stats, and tags NC plus estimated laps',async()=>{
  const row=lapRow({classification:'NC',result_status:'DNF',synthetic_laps:1});
  const h=appHarness({status:'done',cfg:{name:'Final',nama:'Final',target:'laps',value:5,
   start_mode:'grid',rank:'top5',cd:5},klasemen:[row]});
  for(let i=0;i<12;i++)await settle();
  assert.deepEqual(h.failures,[]);
- assert.match(h.nodes.get('boardHead').innerHTML,/Rata-rata 5 lap/);
- assert.match(h.nodes.get('boardBody').innerHTML,/NC/);
- assert.match(h.nodes.get('boardBody').innerHTML,/DNF/);
- assert.match(h.nodes.get('boardBody').innerHTML,/\+1 est/);
+ assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 5 lap tercepat');
+ const tower=h.nodes.get('boardBody').innerHTML;
+ assert.match(tower,/rank-badge gold/);
+ assert.match(tower,/Rata5/);
+ assert.match(tower,/5 berurut/);
+ assert.match(tower,/Konsistensi/);
+ assert.match(tower,/100\.0%/);
+ assert.match(tower,/Gap <b>Leader<\/b>/);
+ assert.match(tower,/Int <b>—<\/b>/);
+ assert.match(tower,/NC/);
+ assert.match(tower,/DNF/);
+ assert.match(tower,/\+1 est/);
  assert.match(h.nodes.get('boardHint').textContent,/Klik baris driver/);
  assert.equal(h.nodes.get('detailCard').hidden,true);
- const first=h.nodes.get('boardBody').querySelectorAll('tr.row')[0];
+ const first=h.nodes.get('boardBody').querySelectorAll('.row')[0];
  first.onclick();
  assert.equal(h.nodes.get('detailCard').hidden,false);
  assert.match(h.nodes.get('dStatus').textContent,/NC · DNF/);
+ assert.match(h.nodes.get('dCons').textContent,/100\.0%/);
+ assert.equal(h.nodes.get('dTotal').textContent,'1:00.000');
+ assert.match(h.nodes.get('dGraph').innerHTML,/lap-bars/);
+ assert.match(h.nodes.get('dGraph').innerHTML,/lap-bar-wrap best/);
+ assert.match(h.nodes.get('dLapList').innerHTML,/Δ best/);
+ assert.match(h.nodes.get('dLapList').innerHTML,/L5/);
  first.onclick();
  assert.equal(h.nodes.get('detailCard').hidden,true);
  first.onclick();
  h.listeners.keydown[0]({key:'Escape'});
  assert.equal(h.nodes.get('detailCard').hidden,true);
+});
+test('timing tower switches the stat pair for 3-lap ranks and shows dual gaps',async()=>{
+ const one=lapRow({uid:'u1',pos:1,gap_leader:null,gap_previous:null,consistency:96.4});
+ const two=lapRow({uid:'u2',no:2,nick:'Two',pos:2,gap_leader:{ms:1234},gap_previous:{ms:1234},
+  best_ms:10500,top3_ms:10600,top5_ms:10700,consecutive_ms:10800,consecutive5_ms:10900,
+  consistency:88.25,change:-1});
+ const h=appHarness({status:'live',cfg:{name:'Final',nama:'Final',target:'laps',value:5,
+  start_mode:'grid',rank:'top3',cd:5},klasemen:[one,two]});
+ for(let i=0;i<12;i++)await settle();
+ const tower=h.nodes.get('boardBody').innerHTML;
+ assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 3 lap tercepat');
+ assert.match(tower,/Rata3/);
+ assert.match(tower,/3 berurut/);
+ assert.doesNotMatch(tower,/Rata5/);
+ assert.match(tower,/Gap <b>Leader<\/b>/);
+ assert.match(tower,/Gap <b>\+1\.234<\/b>/);
+ assert.match(tower,/Int <b>\+1\.234<\/b>/);
+ assert.match(tower,/88\.3%/);
+ assert.match(tower,/rank-badge silver/);
+});
+test('timing tower shows live statuses and moves rows from the previous snapshot',async()=>{
+ const a=lapRow({uid:'a',no:1,pos:1,change:0,result_status:'FIN'});
+ const b=lapRow({uid:'b',no:2,nick:'B',pos:2,change:0,result_status:'LIVE'});
+ const c=lapRow({uid:'c',no:3,nick:'C',pos:3,change:0,result_status:''});
+ const h=appHarness({status:'live',cfg:{name:'Final',nama:'Final',target:'laps',value:5,
+  start_mode:'grid',rank:'result',cd:5},klasemen:[a,b,c]});
+ for(let i=0;i<12;i++)await settle();
+ let tower=h.nodes.get('boardBody').innerHTML;
+ assert.match(tower,/rank-badge gold/);
+ assert.match(tower,/rank-badge silver/);
+ assert.match(tower,/rank-badge bronze/);
+ assert.match(tower,/FIN<\/span>/);
+ assert.match(tower,/LIVE<\/span>/);
+ assert.doesNotMatch(tower,/DNS|DNF/);
+ assert.doesNotMatch(tower,/▲|▼/);
+ h.getRace().klasemen=[{...b,pos:1},{...a,pos:2},{...c,pos:3}];
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll,'race poll interval');
+ await poll.fn();await settle();
+ tower=h.nodes.get('boardBody').innerHTML;
+ assert.match(tower,/▲1/);
+ assert.match(tower,/▼1/);
+ assert.match(tower,/B/);
 });
 test('warning strip persists until the reviewed snapshot and opens the correction modal',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',

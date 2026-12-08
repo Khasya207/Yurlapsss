@@ -248,73 +248,159 @@ function renderWarnings(){
 /* ============================================================================
    RENDER: PAPAN SKOR (dari server)
    ========================================================================== */
-const previousLaps=new Map();
-function raceCells(p,i){
+let previousLaps=new Map();
+let lastPositions=new Map();
+let lastPositionSession=null;
+
+function rankMeta(mode){
+  return RANK_META[mode]||RANK_META.result;
+}
+function rankPair(mode){
+  const meta=rankMeta(mode);
+  if(meta.pair===5)return {avgKey:'top5_ms',consKey:'consecutive5_ms',
+    avg:'Rata5',cons:'5 berurut',
+    avgTitle:'Rata-rata 5 lap tercepat',consTitle:'5 lap berurutan terbaik'};
+  return {avgKey:'top3_ms',consKey:'consecutive_ms',
+    avg:'Rata3',cons:'3 berurut',
+    avgTitle:'Rata-rata 3 lap tercepat',consTitle:'3 lap berurutan terbaik'};
+}
+function movementFor(uid,pos){
+  const prev=lastPositions.get(uid);
+  return prev==null||!pos?0:prev-pos;
+}
+function resetBoardMotion(){
+  previousLaps=new Map();
+  lastPositions=new Map();
+}
+function towerBadges(p,done){
+  const started=p.first_decoder_ts!=null||(p.real_laps||0)>0;
+  const nc=p.classification==='NC'&&(done||started);
+  const status=String(p.result_status||'').toUpperCase();
+  const visible=status==='FIN'||status==='LIVE'||(done&&status);
+  let out='';
+  if(nc)out+=' <span class="badge-nc">NC</span>';
+  if(visible)out+=` <span class="outside st-${status.toLowerCase()}">${esc(status)}</span>`;
+  return out;
+}
+function towerRowHtml(p,i,movement){
   const mode=(sesi&&sesi.cfg&&sesi.cfg.rank)||p.rank_mode||'result';
-  const meta=RANK_META[mode]||RANK_META.result;
-  const nc=p.classification==='NC';
-  const done=sesi&&sesi.status==='done';
-  let status='';
-  if(nc)status+=' <span class="badge-nc">NC</span>';
-  if(p.result_status&&p.result_status!=='FIN'&&(done||!nc))
-    status+=` <span class="outside">${esc(p.result_status)}</span>`;
+  const meta=rankMeta(mode);
+  const pair=rankPair(mode);
   const pos=Number(p.pos)||i+1;
-  const change=p.change>0
-    ? `<span class="chg up" title="Naik ${p.change} posisi">▲${p.change}</span>`
-    : p.change<0
-      ? `<span class="chg down" title="Turun ${Math.abs(p.change)} posisi">▼${Math.abs(p.change)}</span>`
-      : '<span class="chg">—</span>';
+  const done=!!(sesi&&sesi.status==='done');
   const lap=p.n_lap??(p.laps||[]).length;
-  const est=p.synthetic_laps?` <span class="est-tag" title="${p.synthetic_laps} lap estimasi tidak dihitung untuk pace">+${p.synthetic_laps} est</span>`:'';
-  return `<td class="pos"><b>${pos}</b>${change}</td>
-<td class="nm"><span class="nm-line">${esc(p.nick || p.name)}${status}</span><small>#${p.no || i+1} · TP ${p.transponder ?? '—'}</small></td>
-<td class="num">${lap}${est}</td>
-<td class="num metric">${fmtLap(p[meta.key])}</td>
-<td class="num">${fmtGap(p.gap_leader)}</td>
-<td class="cue"><span class="cue-label">Detail</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></td>`;
+  const target=sesi&&sesi.cfg&&sesi.cfg.target==='laps'?Number(sesi.cfg.value):null;
+  const est=p.synthetic_laps?`<span class="est-tag" title="${p.synthetic_laps} lap estimasi tidak dihitung untuk pace">+${p.synthetic_laps} est</span>`:'';
+  const medal=pos<=3?` rank-badge ${['gold','silver','bronze'][pos-1]}`:'';
+  const move=movement>0
+    ? `<span class="chg up" title="Naik ${movement} posisi">▲${movement}</span>`
+    : movement<0
+      ? `<span class="chg down" title="Turun ${Math.abs(movement)} posisi">▼${Math.abs(movement)}</span>`
+      : '<span class="chg">—</span>';
+  const gapLeader=pos===1?'Leader':fmtGap(p.gap_leader);
+  const gapInt=pos===1?'—':fmtGap(p.gap_previous);
+  const isRank=key=>key===meta.key?' is-rank':'';
+  return `<div class="tower-main">
+<div class="tower-pos"><span class="rank${medal}">${pos}</span>${move}</div>
+<div class="tower-driver"><span class="nm-line">${esc(p.nick||p.name)}${towerBadges(p,done)}</span><small>#${p.no||i+1} · TP ${p.transponder??'—'}</small></div>
+<div class="tower-cell lap"><span>Lap</span><b>${lap}${target?`<small>/${target}</small>`:''}</b>${est}</div>
+<div class="tower-cell last"><span>Last</span><b>${fmtLap(p.terakhir_ms)}</b></div>
+<div class="tower-cell total${isRank('total_ms')}"><span>Total</span><b>${fmtLap(p.total_ms)}</b></div>
+<div class="tower-gap"><span>Gap <b>${gapLeader}</b></span><span>Int <b>${gapInt}</b></span></div>
+<div class="tower-cue" aria-hidden="true"><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></div>
+</div>
+<div class="tower-stats">
+<span class="stat${isRank('best_ms')}" title="Lap tercepat"><i>Best</i><b>${fmtLap(p.best_ms)}</b></span>
+<span class="stat${isRank(pair.avgKey)}" title="${pair.avgTitle}"><i>${pair.avg}</i><b>${fmtLap(p[pair.avgKey])}</b></span>
+<span class="stat${isRank(pair.consKey)}" title="${pair.consTitle}"><i>${pair.cons}</i><b>${fmtLap(p[pair.consKey])}</b></span>
+<span class="stat"><i>Konsistensi</i><b>${p.consistency==null?'—':Number(p.consistency).toFixed(1)+'%'}</b></span>
+</div>`;
+}
+function bindTowerRow(row){
+  row.onclick=()=>toggleDetail(row.dataset.uid);
+  row.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleDetail(row.dataset.uid);}
+  };
+}
+function rectTop(el){
+  try{return el.getBoundingClientRect().top;}catch(e){return 0;}
+}
+function reducedMotion(){
+  return !!(typeof window!=='undefined'&&window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 function renderBoard(){
-  const body = $('boardBody');
-  const kosong = $('boardEmpty'), tabel = $('board');
-  const baris = (sesi && sesi.klasemen) || [];
+  const body=$('boardBody'), kosong=$('boardEmpty'), tower=$('board');
+  const baris=(sesi&&sesi.klasemen)||[];
+  const status=(sesi&&sesi.status)||'idle';
+  const session=(sesi&&sesi.session_id)||'';
+  if(session!==lastPositionSession||status==='idle'||status==='countdown'){
+    lastPositionSession=session;
+    resetBoardMotion();
+  }
+  const mode=(sesi&&sesi.cfg&&sesi.cfg.rank)||'result';
+  if($('boardMode'))$('boardMode').textContent='Peringkat: '+(RANK_LABEL[mode]||rankMeta(mode).label);
   if(!baris.length){
-    kosong.style.display = ''; tabel.style.display = 'none';
-    state.selectedUid = null;
-    $('detailCard').hidden = true;
-    $('boardHint').textContent = 'Klik baris driver untuk membuka detail.';
+    if(body)body.innerHTML='';
+    kosong.style.display='';tower.style.display='none';
+    state.selectedUid=null;
+    $('detailCard').hidden=true;
+    $('boardHint').textContent='Klik baris driver untuk membuka detail.';
     return;
   }
-  kosong.style.display = 'none'; tabel.style.display = '';
-  const mode=(sesi&&sesi.cfg&&sesi.cfg.rank)||'result';
-  const meta=RANK_META[mode]||RANK_META.result;
-  $('boardHead').innerHTML='<tr><th>Pos</th><th>Driver</th>'
-    +`<th>Lap</th><th>${esc(meta.label)}</th><th>Gap</th><th></th></tr>`;
-  const positions=new Map([...body.querySelectorAll('tr.row')].map(row=>[row.dataset.uid,row.getBoundingClientRect().top]));
-  if(state.selectedUid&&!baris.some(p=>p.uid===state.selectedUid)) state.selectedUid=null;
-  body.innerHTML=baris.map((p,i)=>{
-    const flash=previousLaps.has(p.uid)&&p.n_lap>previousLaps.get(p.uid);previousLaps.set(p.uid,p.n_lap);
-    const nc=p.classification==='NC';
-    return `<tr class="row ${state.selectedUid===p.uid?'sel open':''} ${flash?'lap-flash':''} ${nc?'nc':''}" data-uid="${esc(p.uid)}" aria-expanded="${state.selectedUid===p.uid?'true':'false'}">${raceCells(p,i)}</tr>`;
-  }).join('');
-
-  body.querySelectorAll('tr.row').forEach(tr => {
-    const uid=tr.dataset.uid;
-    const top=positions.get(uid),delta=top==null?0:top-tr.getBoundingClientRect().top;
-    if(delta&&tr.animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)tr.animate([{transform:`translateY(${delta}px)`},{transform:'none'}],{duration:280,easing:'ease-out'});
-    tr.tabIndex=0;
-    tr.onclick = () => toggleDetail(uid);
-    tr.onkeydown = e => {
-      if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleDetail(uid);}
-    };
-    if(tr.setAttribute)tr.setAttribute('aria-expanded',state.selectedUid===uid?'true':'false');
+  kosong.style.display='none';tower.style.display='';
+  if(state.selectedUid&&!baris.some(p=>p.uid===state.selectedUid))state.selectedUid=null;
+  const oldRows=new Map([...body.querySelectorAll('.row')].map(row=>[row.dataset.uid,row]));
+  const oldTops=new Map([...oldRows.values()].map(row=>[row.dataset.uid,rectTop(row)]));
+  const moves=new Map(baris.map(p=>[p.uid,movementFor(p.uid,Number(p.pos)||0)]));
+  const keep=new Set(baris.map(p=>p.uid));
+  for(const [uid,row] of oldRows){
+    if(!keep.has(uid)){if(row.remove)row.remove();else if(body.removeChild)body.removeChild(row);oldRows.delete(uid);}
+  }
+  const done=status==='done';
+  const rendered=new Map();
+  baris.forEach((p,i)=>{
+    let row=oldRows.get(p.uid);
+    if(!row){
+      row=document.createElement('article');
+      row.className='tower-row row';
+      row.dataset.uid=p.uid;
+      row.tabIndex=0;
+      if(row.setAttribute)row.setAttribute('role','button');
+      bindTowerRow(row);
+    }
+    const flash=previousLaps.has(p.uid)&&p.n_lap>previousLaps.get(p.uid);
+    previousLaps.set(p.uid,p.n_lap);
+    const started=p.first_decoder_ts!=null||(p.real_laps||0)>0;
+    const nc=p.classification==='NC'&&(done||started);
+    row.className='tower-row row'
+      +(state.selectedUid===p.uid?' sel open':'')
+      +(flash?' lap-flash':'')
+      +(nc?' nc':'');
+    row.innerHTML=towerRowHtml(p,i,moves.get(p.uid)||0);
+    if(row.setAttribute)row.setAttribute('aria-expanded',state.selectedUid===p.uid?'true':'false');
+    body.appendChild(row);
+    rendered.set(p.uid,row);
+    if(flash&&row.classList){
+      if(row.__flashTimer)clearTimeout(row.__flashTimer);
+      row.__flashTimer=setTimeout(()=>row.classList.remove('lap-flash'),700);
+    }
   });
+  if(!reducedMotion()){
+    baris.forEach(p=>{
+      const row=rendered.get(p.uid),oldTop=oldTops.get(p.uid);
+      if(!row||oldTop==null||!row.animate)return;
+      const delta=oldTop-rectTop(row);
+      if(Math.abs(delta)>1)row.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],
+        {duration:340,easing:'cubic-bezier(.2,.7,.3,1)'});
+    });
+  }
+  lastPositions=new Map(baris.map(p=>[p.uid,Number(p.pos)||0]));
   $('boardHint').textContent=state.selectedUid
-    ? 'Klik baris lagi atau tekan Esc untuk menutup detail.'
-    : 'Klik baris driver untuk membuka detail.';
+    ?'Klik baris lagi atau tekan Esc untuk menutup detail.'
+    :'Klik baris driver untuk membuka detail.';
 }
-
 function toggleDetail(uid){
-  state.selectedUid = state.selectedUid===uid ? null : uid;
+  state.selectedUid=state.selectedUid===uid?null:uid;
   renderBoard();renderDetail();
   if(state.selectedUid){
     const card=$('detailCard');
@@ -327,45 +413,82 @@ function tutupDetail(){
   state.selectedUid=null;
   renderBoard();renderDetail();
   let row=null;
-  $('boardBody').querySelectorAll('tr.row').forEach(tr=>{if(tr.dataset.uid===uid)row=tr;});
+  $('boardBody').querySelectorAll('.row').forEach(r=>{if(r.dataset.uid===uid)row=r;});
   if(row&&typeof row.focus==='function')row.focus({preventScroll:true});
 }
-
+function lapChartHtml(p){
+  const lap=p.laps||[],meta=p.lap_meta||[];
+  if(!lap.length)return '<div class="note">Belum ada lap untuk digambarkan.</div>';
+  const lo=Math.min(...lap),hi=Math.max(...lap),span=hi-lo;
+  const height=ms=>span?16+((ms-lo)/span)*74:55;
+  const avg=p.rata_ms;
+  const avgPct=avg==null?null:Math.max(0,Math.min(100,height(avg)));
+  const bars=lap.map((ms,i)=>{
+    const m=meta[i]||{};
+    const est=m.source==='estimated';
+    const best=!est&&p.best_ms!=null&&Math.round(ms)===Math.round(p.best_ms);
+    const delta=p.best_ms==null?'':best?'Best':`Δ ${((ms-p.best_ms)/1000).toFixed(3)}`;
+    return `<div class="lap-bar-wrap${best?' best':''}${est?' est':''}" title="L${i+1} · ${fmtLap(ms)}${delta&&!best?' · '+delta:''}${est?' · estimasi':''}"><div class="lap-bar" style="height:${height(ms).toFixed(1)}%"></div><span class="lap-bar-label">L${i+1}</span></div>`;
+  }).join('');
+  const avgLine=avgPct==null?'':`<div class="lap-avg" style="bottom:${avgPct.toFixed(1)}%"><span>Rata-rata ${fmtLap(avg)}</span></div>`;
+  const width=Math.max(lap.length*26,180);
+  return `<div class="lap-chart-scroll"><div class="lap-chart-inner" style="min-width:${width}px"><div class="lap-bars">${avgLine}${bars}</div></div></div>`;
+}
+function driverStatusText(p,done){
+  const started=p.first_decoder_ts!=null||(p.real_laps||0)>0;
+  const nc=p.classification==='NC'&&(done||started);
+  const status=String(p.result_status||'').toUpperCase();
+  const parts=[];
+  if(nc)parts.push('NC');
+  if(status)parts.push(status);
+  return parts.join(' · ')||'—';
+}
 function renderDetail(){
-  const p = ((sesi && sesi.klasemen) || []).find(x => x.uid === state.selectedUid);
-  const card = $('detailCard');
-  if(!p){ card.hidden = true; return; }
-  card.hidden = false;
-  $('dNama').textContent = '#' + (p.no || '—');
-  $('dAv').textContent = (p.nick || p.name).slice(0,2).toUpperCase();
-  $('dPanggil').textContent = p.nick || p.name;
-  $('dLengkap').textContent = p.transponder == null
-    ? `${p.name} · transponder belum dipetakan`
-    : `${p.name} · TP ${p.transponder}`;
-  $('dLaps').textContent = p.n_lap + (p.synthetic_laps ? ` (${p.synthetic_laps} est)` : '');
-  $('dTopSpeed').textContent = speed(p.top_speed_kmh);
-  $('dAverageSpeed').textContent = speed(p.average_speed_kmh);
-  $('dBest').textContent = fmtLap(p.best_ms);
-  $('dAvg').textContent = fmtLap(p.rata_ms);
-  $('dTop5').textContent = fmtLap(p.top5_ms);
-  $('dCons5').textContent = fmtLap(p.consecutive5_ms);
-  $('dSig').textContent = p.sigma_ms == null ? '—' : (p.sigma_ms/1000).toFixed(3);
-  $('dStatus').textContent = p.classification==='NC'
-    ? ('NC' + (p.result_status && p.result_status!=='FIN' ? ' · '+p.result_status : ''))
-    : (p.result_status || '—');
-  $('dCorrect').hidden = !sesi?.can_correct;
-  const lap = p.laps || [];
-  const meta = p.lap_meta || [];
+  const p=((sesi&&sesi.klasemen)||[]).find(x=>x.uid===state.selectedUid);
+  const card=$('detailCard');
+  if(!p){card.hidden=true;return;}
+  card.hidden=false;
+  const done=!!(sesi&&sesi.status==='done');
+  $('dNama').textContent='#'+(p.no||'—');
+  $('dAv').textContent=(p.nick||p.name).slice(0,2).toUpperCase();
+  $('dPanggil').textContent=p.nick||p.name;
+  $('dLengkap').textContent=p.transponder==null
+    ?`${p.name} · transponder belum dipetakan`
+    :`${p.name} · TP ${p.transponder}`;
+  $('dStatus').textContent=driverStatusText(p,done);
+  const statusClass=String(p.result_status||'').toLowerCase();
+  $('dStatus').className='detail-status'+(statusClass?` st-${statusClass}`:'');
+  $('dCorrect').hidden=!sesi?.can_correct;
+  $('dTotal').textContent=fmtLap(p.total_ms);
+  $('dBest').textContent=fmtLap(p.best_ms);
+  $('dAvg').textContent=fmtLap(p.rata_ms);
+  $('dLast').textContent=fmtLap(p.terakhir_ms);
+  $('dCons').textContent=p.consistency==null?'—':Number(p.consistency).toFixed(1)+'%';
+  $('dSig').textContent=p.sigma_ms==null?'σ —':'σ '+(p.sigma_ms/1000).toFixed(3)+' s';
+  $('dTop3').textContent=fmtLap(p.top3_ms);
+  $('dTop5').textContent=fmtLap(p.top5_ms);
+  $('dCons3').textContent=fmtLap(p.consecutive_ms);
+  $('dCons5').textContent=fmtLap(p.consecutive5_ms);
+  $('dTopSpeed').textContent=speed(p.top_speed_kmh);
+  $('dAverageSpeed').textContent=speed(p.average_speed_kmh);
+  const target=sesi&&sesi.cfg&&sesi.cfg.target==='laps'?Number(sesi.cfg.value):null;
+  $('dLaps').textContent=String(p.real_laps??p.n_lap??0);
+  $('dLapNote').textContent=(target?`dari ${target} lap`:`${p.n_lap||0} lap total`)
+    +(p.synthetic_laps?` · ${p.synthetic_laps} est`:'');
+  const lap=p.laps||[],meta=p.lap_meta||[];
+  $('dLapCount').textContent=`${lap.length} lap`;
   const passes=(p.passings||[]).filter(x=>x.lap_ms!=null);
   const passByTime=new Map(passes.map(v=>[v.decoder_timecode,v]));
-  $('dLapList').innerHTML='<div class="table-scroll"><table><thead><tr><th>Lap</th><th>Waktu</th><th>Sumber</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Speed</th></tr></thead><tbody>'+lap.map((ms,i)=>{
+  $('dLapList').innerHTML=lap.length?'<div class="table-scroll"><table><thead><tr><th>Lap</th><th>Waktu</th><th>Δ best</th><th>Sumber</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Speed</th></tr></thead><tbody>'+lap.map((ms,i)=>{
     const m=meta[i]||{};
     const v=m.source==='estimated'?{}:(m.decoder_timecode!=null?passByTime.get(m.decoder_timecode):passes[i])||{};
     return {ms,i,passing:v,meta:m};
-  }).reverse().map(({ms,i,passing:v,meta:m})=>`<tr><td>L${i+1}</td><td class="${ms===p.best_ms?'best':'num'}">${fmtLap(ms)}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabung</span>':'real'}</td><td>${numeric(v.rssi,1)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`).join('')+'</tbody></table></div>';
-  // grafik sederhana: batang per lap
-  const maks = Math.max(...lap, 1);
-  $('dGraph').setAttribute('points',lap.map((ms,i)=>`${lap.length<2?120:i*240/(lap.length-1)},${44-ms/maks*40}`).join(' '));
+  }).reverse().map(({ms,i,passing:v,meta:m})=>{
+    const best=p.best_ms!=null&&Math.round(ms)===Math.round(p.best_ms);
+    const delta=p.best_ms==null?'—':best?'Best':`+${((ms-p.best_ms)/1000).toFixed(3)}`;
+    return `<tr><td>L${i+1}</td><td class="${best?'best':'num'}">${fmtLap(ms)}</td><td class="num delta">${delta}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabung</span>':'real'}</td><td>${numeric(v.rssi,1)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`;
+  }).join('')+'</tbody></table></div>':'<div class="note">Belum ada lap untuk driver ini.</div>';
+  $('dGraph').innerHTML=lapChartHtml(p);
 }
 
 function renderLog(){
@@ -693,13 +816,13 @@ const rankHelp={
   consecutive5:'Rata-rata lima lap berurutan terbaik. Lap estimasi memutus rangkaian.'
 };
 const RANK_META={
-  position:{label:'Posisi lintasan',key:'total_ms'},
-  result:{label:'Total waktu',key:'total_ms'},
-  best:{label:'Lap tercepat',key:'best_ms'},
-  top3:{label:'Rata-rata 3 lap',key:'top3_ms'},
-  top5:{label:'Rata-rata 5 lap',key:'top5_ms'},
-  consecutive:{label:'3 lap berurutan',key:'consecutive_ms'},
-  consecutive5:{label:'5 lap berurutan',key:'consecutive5_ms'}
+  position:{label:'Posisi lintasan',key:'total_ms',pair:3},
+  result:{label:'Total waktu',key:'total_ms',pair:3},
+  best:{label:'Lap tercepat',key:'best_ms',pair:3},
+  top3:{label:'Rata-rata 3 lap',key:'top3_ms',pair:3},
+  top5:{label:'Rata-rata 5 lap',key:'top5_ms',pair:5},
+  consecutive:{label:'3 lap berurutan',key:'consecutive_ms',pair:3},
+  consecutive5:{label:'5 lap berurutan',key:'consecutive5_ms',pair:5}
 };
 const RANK_LABEL={position:'Posisi lintasan (lama)',result:'Total waktu',
   best:'Lap tercepat',top3:'Rata-rata 3 lap tercepat',top5:'Rata-rata 5 lap tercepat',

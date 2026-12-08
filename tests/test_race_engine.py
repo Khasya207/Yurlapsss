@@ -114,6 +114,30 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(rows[11]['result_status'],'DNF')
         self.assertEqual(rows[22]['result_status'],'DNF')
 
+    def test_live_laps_are_not_fin_before_a_finish_crossing(self):
+        # A completed lap only proves the driver started. FIN is reserved for
+        # an actual finish crossing; live rows expose LIVE instead.
+        live_rows = result_rows([{'name':'A','no':1,'first_decoder_ts':1000,
+                                  'laps':[10000]}], {'rank':'result'}, live=True)
+        self.assertEqual(live_rows[0]['result_status'],'LIVE')
+        self.assertEqual(live_rows[0]['classification'],'LIVE')
+        final_rows = result_rows([{'name':'A','no':1,'first_decoder_ts':1000,
+                                   'laps':[10000]}], {'rank':'result'})
+        self.assertEqual(final_rows[0]['result_status'],'DNF')
+        self.assertEqual(final_rows[0]['classification'],'DNF')
+
+        self.race.set_cfg({'target':'laps','value':2,'lap_finish_mode':'all_laps'})
+        self.go()
+        self.passing(11000,11)   # baseline
+        self.passing(21000,11)   # lap 1
+        row = {r['transponder']:r for r in self.race.klasemen()}[11]
+        self.assertIsNone(row['finish_decoder_ts'])
+        self.assertEqual(row['result_status'],'LIVE')
+        self.passing(31000,11)   # lap 2 + finish
+        row = {r['transponder']:r for r in self.race.klasemen()}[11]
+        self.assertIsNotNone(row['finish_decoder_ts'])
+        self.assertEqual(row['result_status'],'FIN')
+
     def test_decoder_restart_keeps_race_live_without_cross_boundary_lap(self):
         self.go();self.passing(11000);self.status(22000);self.status(100);self.passing(200)
         self.assertEqual(self.race.status,'live')

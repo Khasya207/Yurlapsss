@@ -41,6 +41,24 @@ Protokol rujukan: [YurLapsDecoder v260830.1](https://github.com/zsellera/YurLaps
   lap/target tetapi tidak dipakai untuk statistik pace dan memutus rangkaian
   consecutive. Lap gabungan tetap dihitung sebagai lap nyata.
 
+## Status dan klasifikasi
+
+- Belum start: tidak ada label status. Selesai satu lap saja bukan bukti finis.
+- Sudah start dan masih di lintasan: **LIVE**. **FIN** hanya diberikan setelah
+  `finish_decoder_ts` ada, jadi label tidak pernah muncul sebelum mobil melewati
+  garis finis. Status dihitung per driver; pembalap yang sudah FIN tetap FIN
+  ketika pembalap lain masih LIVE.
+- Saat race ditutup: non-starter menjadi **DNS**, starter tanpa crossing finis
+  menjadi **DNF**, dan starter yang finis menjadi **FIN**.
+- **NC** adalah klasifikasi untuk lap nyata di bawah minimum peringkat, bukan
+  status partisipasi. NC baru ditampilkan setelah driver start atau race selesai.
+  Driver DNS atau DNF dengan lap nyata kurang tetap dapat tampil sebagai NC.
+- Klasemen memakai timing tower dengan badge emas/perak/perunggu untuk tiga
+  posisi teratas, gap ke leader, interval ke driver di depan, lap tercepat,
+  konsistensi persentase, serta pasangan Rata3 + 3 berurutan. Peringkat top5 dan
+  consecutive5 mengganti pasangan itu menjadi Rata5 + 5 berurutan. Tombol `?`
+  di klasemen dan detail menjelaskan FIN/LIVE/DNS/DNF/NC.
+
 ## Kecepatan
 
 Isi **jarak antarkabel loop** dalam meter pada Track: jarak dua kabel penerima
@@ -83,11 +101,12 @@ History membuka hasil, matriks lap, position progression (peringkat pada tiap
 lap selesai), gap to leader, dan distribusi lap (min/max, Q1/Q3, median).
 P80 avg adalah rata-rata 80% lap tercepat, jumlah sampel dibulatkan ke atas.
 Consistency adalah `max(0, 1 - population_stddev / mean) × 100`.
-DNS berarti tanpa lap; DNF berarti sudah start tetapi belum mencapai target lap
-pada akhir sesi. DNS dan driver dengan lap nyata di bawah minimum ranking
-ditampilkan sebagai NC di bawah tanpa medali; DNF dengan lap cukup tetap dinilai
-menurut pace. Koreksi lap manual (+1/−1/Reset/Undo) tersedia sebelum hasil
-disimpan atau dibuang.
+Saat sesi live, DNS belum dipakai: non-starter tanpa label, starter yang belum
+finis berstatus LIVE, dan FIN hanya setelah crossing finis. Setelah sesi ditutup,
+DNS berarti tanpa lap; DNF berarti sudah start tetapi tidak finis. DNS dan driver
+dengan lap nyata di bawah minimum ranking ditampilkan sebagai NC di bawah tanpa
+medali; DNF dengan lap cukup tetap dinilai menurut pace. Koreksi lap manual
+(+1/−1/Reset/Undo) tersedia sebelum hasil disimpan atau dibuang.
 
 Export PDF bekerja lokal melalui `/api/races/<id>/pdf`, dengan empat bagian yang
 sama. Race panjang/banyak pembalap dapat memakai halaman tambahan. Semua status

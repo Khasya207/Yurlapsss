@@ -75,18 +75,21 @@ def _best_consecutive(values, real_flags, size):
     return best
 
 
-def _inferred_status(driver, laps):
+def _inferred_status(driver, laps, live=False):
     status = str(driver.get('result_status') or '').upper()
-    if status in ('FIN', 'DNF', 'DNS'):
+    if status in ('FIN', 'DNF', 'DNS', 'LIVE'):
         return status
-    if driver.get('first_decoder_ts') is None and not laps:
-        return 'DNS'
-    if driver.get('finish_decoder_ts') is not None or laps:
+    started = driver.get('first_decoder_ts') is not None or bool(laps)
+    if not started:
+        return '' if live else 'DNS'
+    if driver.get('finish_decoder_ts') is not None:
         return 'FIN'
-    return 'DNF'
+    # A lap only proves the driver started; FIN requires a finish crossing.
+    # Live snapshots expose LIVE while the driver is still on track.
+    return 'LIVE' if live else 'DNF'
 
 
-def result_rows(drivers, cfg):
+def result_rows(drivers, cfg, live=False):
     rank = cfg.get('rank', 'result')
     if rank in ('lapsTime', 'position'):
         rank = 'position' if rank == 'position' else 'result'
@@ -110,7 +113,7 @@ def result_rows(drivers, cfg):
         speeds = [p['speed_kmh'] for p in d.get('passings', []) if p.get('speed_kmh') is not None]
         race_ms = _race_time_ms(d)
         total_ms = race_ms if race_ms is not None else (sum(laps) if laps else None)
-        status = _inferred_status(d, laps)
+        status = _inferred_status(d, laps, live=live)
         classified = status != 'DNS' and len(real) >= minimum_laps
         d.update(no=d.get('no', i+1), n_lap=len(laps), real_laps=len(real),
                  synthetic_laps=len(laps) - len(real), lap_meta=meta,

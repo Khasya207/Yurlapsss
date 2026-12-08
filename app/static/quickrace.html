@@ -542,7 +542,13 @@
 
       <section class="board-card" aria-label="Klasemen race">
         <div class="board-head">
-          <h2>Klasemen</h2>
+          <div class="board-title">
+            <h2>Klasemen</h2>
+            <span class="board-mode-row">
+              <span class="board-mode" id="boardMode">Peringkat: Total waktu</span>
+              <button type="button" class="help" data-help="FIN: sudah melewati garis finis. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: sudah start tetapi tidak finis saat race dihentikan. NC: lap nyata kurang dari minimum peringkat." aria-label="Penjelasan status driver">?</button>
+            </span>
+          </div>
           <span class="board-hint" id="boardHint">Klik baris driver untuk membuka detail.</span>
         </div>
         <div id="boardWrap">
@@ -550,13 +556,8 @@
             <b>Belum ada peserta</b>
             Pilih <b>Peserta</b> untuk menyiapkan grid.
           </div>
-          <div class="table-scroll">
-            <table id="board" style="display:none">
-              <thead id="boardHead"><tr>
-                <th>Pos</th><th>Driver</th><th>Lap</th><th>Total waktu</th><th>Gap</th><th></th>
-              </tr></thead>
-              <tbody id="boardBody"></tbody>
-            </table>
+          <div id="board" class="tower" style="display:none">
+            <div id="boardBody" class="tower-body"></div>
           </div>
         </div>
         <section class="driver-detail" id="detailCard" hidden aria-label="Detail driver">
@@ -567,34 +568,38 @@
               <b id="dPanggil">—</b>
               <span id="dLengkap">—</span>
             </div>
-            <span class="detail-status" id="dStatus">—</span>
-            <button class="btn sm detail-close" id="dClose" type="button">Tutup detail</button>
+            <span class="detail-status-wrap">
+              <span class="detail-status" id="dStatus">—</span>
+              <button type="button" class="help" id="dStatusHelp" data-help="FIN: sudah melewati garis finis. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: sudah start tetapi tidak finis saat race dihentikan. NC: lap nyata kurang dari minimum peringkat." aria-label="Penjelasan status driver">?</button>
+            </span>
+            <div class="detail-actions">
+              <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
+              <button class="btn sm detail-close" id="dClose" type="button">Tutup detail</button>
+            </div>
           </div>
           <div class="metrics detail-metrics">
+            <div class="metric"><span>Total waktu</span><b id="dTotal">—</b></div>
             <div class="metric"><span>Lap tercepat</span><b class="best" id="dBest">—</b></div>
             <div class="metric"><span>Rata-rata lap</span><b id="dAvg">—</b></div>
-            <div class="metric"><span>Konsistensi σ</span><b id="dSig">—</b></div>
-            <div class="metric"><span>Jumlah lap</span><b id="dLaps">0</b></div>
-            <div class="metric"><span>Rata-rata 5 lap</span><b id="dTop5">—</b></div>
-            <div class="metric"><span>5 lap berurutan</span><b id="dCons5">—</b></div>
+            <div class="metric"><span>Lap terakhir</span><b id="dLast">—</b></div>
+            <div class="metric"><span>Konsistensi</span><b id="dCons">—</b><small id="dSig">—</small></div>
+            <div class="metric"><span>Lap nyata</span><b id="dLaps">0</b><small id="dLapNote">—</small></div>
+            <div class="metric"><span>Rata-rata 3</span><b id="dTop3">—</b></div>
+            <div class="metric"><span>Rata-rata 5</span><b id="dTop5">—</b></div>
+            <div class="metric"><span>3 berurutan</span><b id="dCons3">—</b></div>
+            <div class="metric"><span>5 berurutan</span><b id="dCons5">—</b></div>
             <div class="metric"><span>Kecepatan tertinggi</span><b id="dTopSpeed">—</b></div>
             <div class="metric"><span>Kecepatan rata-rata</span><b id="dAverageSpeed">—</b></div>
           </div>
-          <div class="detail-body">
-            <div class="detail-laps">
-              <div class="detail-subhead"><span>Waktu per lap</span></div>
-              <div class="laps" id="dLapList"></div>
-            </div>
-            <aside class="detail-side">
-              <div class="detail-subhead"><span>Tren lap</span></div>
-              <svg viewBox="0 0 240 46" width="100%" height="46" class="detail-graph" aria-hidden="true">
-                <polyline fill="none" stroke="#e4ecf1" stroke-width="1" points="0,16 240,16"/>
-                <polyline id="dGraph" fill="none" stroke="#086d99" stroke-width="2" stroke-linejoin="round" points=""/>
-              </svg>
-              <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
-              <p class="detail-note">Lap bertanda <span class="est-tag">estimasi</span> tidak dihitung untuk pace.</p>
-            </aside>
+          <div class="detail-section">
+            <div class="detail-subhead"><span>Distribusi lap</span><span id="dGraphNote">Bar lebih pendek = lap lebih cepat · garis rata-rata</span></div>
+            <div class="lap-chart" id="dGraph"></div>
           </div>
+          <div class="detail-section">
+            <div class="detail-subhead"><span>Waktu per lap</span><span id="dLapCount">0 lap</span></div>
+            <div class="laps" id="dLapList"></div>
+          </div>
+          <p class="detail-note">Lap bertanda <span class="est-tag">estimasi</span> tidak dihitung untuk pace. Δ best membandingkan lap dengan lap tercepat nyata.</p>
         </section>
       </section>
 

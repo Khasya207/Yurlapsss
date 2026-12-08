@@ -909,7 +909,7 @@ class RaceEngine:
                                          if self.cfg["start_mode"] == "grid"
                                          else p["first_decoder_ts"])
                 drivers.append(d)
-            rows = result_rows(drivers, self.cfg)
+            rows = result_rows(drivers, self.cfg, live=self.status != "done")
             clock = self.end_decoder_ts if self.status == "done" else self._paused_decoder_ts if self.status == "paused" else self.decoder_ts
             for row in rows:
                 deadline = self._deadline(row)
