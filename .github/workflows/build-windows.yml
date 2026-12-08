@@ -116,7 +116,10 @@ jobs:
 
   build:
     needs: [test, decoder]
-    runs-on: windows-latest
+    # libwdi v1.5.1 masih memakai v143 dan ikut membangun helper ARM64.
+    # windows-latest (VS 2026) tidak menyediakan v143 ARM64; windows-2022
+    # adalah toolchain yang sama dengan rilis upstream libwdi.
+    runs-on: windows-2022
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -201,7 +204,7 @@ jobs:
             ${{ steps.detect.outputs.root }}/vendor/win/wdi-simple.exe
             ${{ steps.detect.outputs.root }}/vendor/win/LICENSE-libwdi.txt
             ${{ steps.detect.outputs.root }}/vendor/win/WDI-SIMPLE-SOURCE.txt
-          key: wdi-simple-v1.5.1-${{ runner.os }}-${{ hashFiles('**/tools/build_wdi_simple.ps1') }}
+          key: wdi-simple-v1.5.1-windows-2022-${{ hashFiles('**/tools/build_wdi_simple.ps1') }}
 
       - name: Siapkan wdi-simple (libwdi v1.5.1)
         working-directory: ${{ steps.detect.outputs.root }}
