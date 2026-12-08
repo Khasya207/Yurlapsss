@@ -114,7 +114,9 @@ try {
 
     Copy-Item $built $Target -Force
     Copy-Item (Join-Path $Src "COPYING-LGPL") $License -Force
-    $provenance = @(
+    # Jangan beri nama variabel ini $provenance: PowerShell tidak membedakan
+    # huruf besar/kecil, sehingga nilainya akan menimpa $Provenance (path).
+    $provenanceText = @(
         "wdi-simple.exe - contoh CLI resmi libwdi",
         "Sumber: https://github.com/pbatard/libwdi",
         "Tag: $LibwdiVersion",
@@ -124,7 +126,7 @@ try {
         "wdi-simple memakai manifest RequireAdministrator; pemanggil harus elevated.",
         ""
     ) -join "`r`n"
-    Set-Content -Path $Provenance -Value $provenance -Encoding UTF8
+    Set-Content -Path $Provenance -Value $provenanceText -Encoding UTF8
     Write-Host "OK: wdi-simple.exe -> $Target"
 }
 finally {
