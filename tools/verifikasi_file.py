@@ -541,6 +541,8 @@ def check_installer() -> bool:
     * istilah terlarang ("dongle", "RTL-SDR") yang tak boleh muncul di UI,
     * tanda kutip kosong `""` di dalam Parameters [Run] -> "Mismatched or
       misplaced quotes",
+    * baris yang diawali #13#10 -> "Unknown preprocessor directive" (ISPP
+      mengira itu direktif, bukan konstanta Pascal),
     * fungsi [Code] yang dipanggil sebelum dideklarasikan -> "Unknown
       identifier" (persis seperti UseZadig/UseZadigAndNotUpdate).
     """
@@ -559,6 +561,13 @@ def check_installer() -> bool:
     for i, line in enumerate(text.splitlines(), 1):
         if line.strip().lower().startswith("parameters:") and '""' in line:
             problems.append(f"baris {i}: Parameters memuat kutip ganda bersarang")
+        # ISPP memperlakukan SETIAP baris yang diawali '#' sebagai direktif.
+        # String Pascal yang dipecah sehingga baris berikutnya diawali #13#10
+        # membuat ISCC berhenti dengan "Unknown preprocessor directive".
+        if re.match(r"\s*#[0-9]", line):
+            problems.append(
+                f"baris {i}: baris diawali '{line.lstrip()[:3]}' - ISPP "
+                f"menganggapnya direktif; satukan #13#10 dengan baris sebelumnya")
 
     # Typo klasik: ewWaitUntilTerminate (kurang 'd') -> "Unknown identifier".
     if re.search(r"ewWaitUntilTerminate\b", text):

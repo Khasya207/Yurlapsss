@@ -136,8 +136,8 @@ begin
     0: Log('Driver WinUSB sudah siap.');
     2:
       begin
-        if MsgBox('Driver WinUSB untuk YurLaps Decoder belum terpasang.' + #13#10 +
-                  #13#10 + 'Pasang sekarang? Windows akan meminta izin administrator.',
+        if MsgBox('Driver WinUSB untuk YurLaps Decoder belum terpasang.' + #13#10 + #13#10 +
+                  'Pasang sekarang? Windows akan meminta izin administrator.',
                   mbConfirmation, MB_YESNO) = IDYES then
         begin
           if (not RunEngine('--install-driver', Code)) or (Code <> 0) then
