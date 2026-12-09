@@ -1,0 +1,1511 @@
+"""Format, group, stage and scoring rules for YurLaps Events.
+
+The module is intentionally free of SQLite and HTTP imports so the same rules
+can be tested quickly and mirrored by the website.  Event results are *not*
+Quick Race history; callers persist them in the event tables.
+"""
+from __future__ import annotations
+
+import copy
+import datetime
+import math
+import random
+import time
+import uuid
+from typing import Any, Optional
+
+PHASE_KINDS = ("qualifying", "heat", "final")
+EVENT_STATUSES = ("draft", "registration", "running", "completed")
+ENTRY_STATUSES = ("registered", "approved", "checked_in", "withdrawn")
+PHASE_PREFIX = {"qualifying": "Q", "heat": "H", "final": "F"}
+GROUP_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+POINTS_MODES = ("none", "position", "tq")
+GROUP_MODES = ("auto", "manual")
+GROUP_DISTRIBUTIONS = ("snake", "block", "rank")
+SEED_MODES = ("registration", "random", "manual", "best_n", "standings")
+ADVANCE_MODES = ("all", "rank", "top_n", "top_n_plus_fastest", "manual")
+STAGE_STATUSES = ("planned", "ready", "live", "review", "saved", "locked", "published")
+DEFAULT_POINTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
+
+DEFAULT_TIEBREAK = {
+    "qualifying": ["best_lap", "second_best_lap", "third_best_lap"],
+    "heat": ["points", "wins", "best_finish", "best_lap", "second_best_lap"],
+    "final": ["points", "wins", "best_finish", "best_lap", "second_best_lap"],
+}
+
+
+class EventError(ValueError):
+    """An Event rule was violated; the message is safe for the operator."""
+
+
+class EventValidationError(EventError):
+    """A format or group layout cannot be used yet."""
+
+
+def _copy(value):
+    return copy.deepcopy(value)
+
+
+def _text(value, label, *, maxlen=120):
+    text = str(value or "").strip()
+    if len(text) > maxlen:
+        raise EventError(f"{label} maksimal {maxlen} karakter")
+    return text
+
+
+def _bool(value, label="Pilihan"):
+    if value in (True, 1, "1", "true", "on"):
+        return True
+    if value in (False, 0, "0", "false", "off", None):
+        return False
+    raise EventError(f"{label} harus true atau false")
+
+
+def _int(value, label, low, high):
+    try:
+        number = float(value)
+        integer = int(number)
+        if number != integer or not low <= integer <= high:
+            raise ValueError()
+    except (TypeError, ValueError, OverflowError):
+        raise EventError(f"{label} harus bilangan bulat {low} sampai {high}")
+    return integer
+
+
+def _points_table(value):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise EventError("Tabel poin harus daftar angka")
+    table = []
+    for index, item in enumerate(value, 1):
+        try:
+            number = float(item)
+        except (TypeError, ValueError, OverflowError):
+            raise EventError(f"Poin posisi {index} harus angka")
+        if not math.isfinite(number) or number < 0:
+            raise EventError(f"Poin posisi {index} tidak boleh negatif")
+        table.append(int(number) if number == int(number) else round(number, 3))
+    return table
+
+
+def _default_phase(kind: str, index: int) -> dict:
+    kind = kind.lower()
+    if kind not in PHASE_KINDS:
+        raise EventError("Jenis fase harus kualifikasi, heat, atau final")
+    is_final = kind == "final"
+    is_qualifying = kind == "qualifying"
+    return {
+        "id": kind,
+        "name": {"qualifying": "Kualifikasi", "heat": "Heat", "final": "Final"}[kind],
+        "kind": kind,
+        "enabled": True,
+        "sessions": 3 if is_qualifying else (3 if is_final else 2),
+        "target": "time",
+        "value": 300 if not is_final else 480,
+        "rank": "best" if is_qualifying else "position",
+        "points": {
+            "mode": "none" if is_qualifying else "position",
+            "table": [] if is_qualifying else _copy(DEFAULT_POINTS),
+            "tq_bonus": 0,
+            "count": is_final,
+            "final_order": "overall",
+        },
+        "groups": {
+            "mode": "manual" if is_final else "auto",
+            "min": 4,
+            "max": 8,
+            "count": 3 if is_final else None,
+            "distribution": "rank" if is_final else "snake",
+        },
+        "seed": {
+            "mode": "best_n" if is_qualifying else ("standings" if is_final else "registration"),
+            "best_of": 2 if is_qualifying else None,
+            "tiebreak": _copy(DEFAULT_TIEBREAK[kind]),
+        },
+        "drop": {
+            "worst": 1 if is_final and not is_qualifying else 0,
+            "dns": True,
+            "dnf": True,
+            "dsq": False,
+        },
+        # All sessions inside a phase keep their entrants; advancement only
+        # runs when the phase is complete.  Q fills the declared final capacity
+        # by rank, heat uses its configured cut, and finals have no next phase.
+        "advance": None if is_final else {"mode": "rank"},
+    }
+
+
+def _default_3q3f() -> dict:
+    qualifying = _default_phase("qualifying", 0)
+    final = _default_phase("final", 1)
+    final["groups"]["count"] = 3
+    return {
+        "id": "3q3f",
+        "name": "3 Kualifikasi + 3 Final",
+        "version": 1,
+        "phases": [qualifying, final],
+    }
+
+
+def _default_2h_final() -> dict:
+    heat = _default_phase("heat", 0)
+    heat["sessions"] = 2
+    heat["points"].update({"mode": "position", "table": _copy(DEFAULT_POINTS),
+                           "count": False})
+    heat["advance"] = {"mode": "top_n_plus_fastest", "top_n": 4, "fastest": 4}
+    final = _default_phase("final", 1)
+    final["groups"]["count"] = 2
+    final["drop"]["worst"] = 0
+    return {
+        "id": "2h-final",
+        "name": "2 Heat + Final A/B",
+        "version": 1,
+        "phases": [heat, final],
+    }
+
+
+DEFAULT_FORMATS = {
+    "3q3f": _default_3q3f,
+    "2h-final": _default_2h_final,
+}
+
+
+def default_formats() -> dict:
+    return {key: factory() for key, factory in DEFAULT_FORMATS.items()}
+
+
+def default_format(key: str = "3q3f") -> dict:
+    key = str(key or "3q3f").lower()
+    if key not in DEFAULT_FORMATS:
+        raise EventError("Format default tidak dikenal")
+    return DEFAULT_FORMATS[key]()
+
+
+def _normalize_phase(raw: dict, index: int) -> dict:
+    if not isinstance(raw, dict):
+        raise EventError("Fase harus berupa objek")
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind not in PHASE_KINDS:
+        raise EventError("Jenis fase harus kualifikasi, heat, atau final")
+    base = _default_phase(kind, index)
+    phase = _copy(base)
+    phase["id"] = _text(raw.get("id") or kind, "ID fase", maxlen=40)
+    phase["name"] = _text(raw.get("name") or base["name"], "Nama fase", maxlen=80)
+    phase["enabled"] = _bool(raw.get("enabled", True), "Aktif fase")
+    phase["sessions"] = _int(raw.get("sessions", base["sessions"]),
+                             "Jumlah sesi", 1, 20)
+    target = str(raw.get("target") or base["target"]).lower()
+    if target not in ("time", "laps"):
+        raise EventError("Target fase harus waktu atau lap")
+    phase["target"] = target
+    phase["value"] = _int(raw.get("value", base["value"]),
+                          "Nilai target", 1, 86400)
+    rank = str(raw.get("rank") or base["rank"]).lower()
+    if rank not in ("best", "result", "position", "top3", "top5"):
+        raise EventError("Ranking fase tidak dikenal")
+    phase["rank"] = rank
+
+    points_raw = raw.get("points") or {}
+    if not isinstance(points_raw, dict):
+        raise EventError("Pengaturan poin fase harus objek")
+    points_mode = str(points_raw.get("mode", base["points"]["mode"])).lower()
+    if points_mode not in POINTS_MODES:
+        raise EventError("Mode poin harus none, position, atau tq")
+    final_order = str(points_raw.get("final_order", "overall")).lower()
+    if final_order != "overall":
+        raise EventError("Klasemen utama memakai urutan final keseluruhan")
+    table = _points_table(points_raw.get("table", base["points"]["table"]))
+    if points_mode == "position" and not table:
+        raise EventError("Tabel poin wajib diisi untuk mode poin posisi")
+    count = _bool(points_raw.get("count", base["points"]["count"]), "Hitung poin")
+    if points_mode == "none":
+        count = False
+    tq_bonus = _int(points_raw.get("tq_bonus", 0), "Bonus TQ", 0, 100)
+    phase["points"] = {"mode": points_mode, "table": table,
+                       "tq_bonus": tq_bonus, "count": count,
+                       "final_order": final_order}
+
+    groups_raw = raw.get("groups") or {}
+    if not isinstance(groups_raw, dict):
+        raise EventError("Pengaturan grup harus objek")
+    min_size = _int(groups_raw.get("min", base["groups"]["min"]),
+                    "Minimum driver", 1, 100)
+    max_size = _int(groups_raw.get("max", base["groups"]["max"]),
+                    "Maksimum driver", 1, 100)
+    if min_size > max_size:
+        raise EventError("Minimum driver tidak boleh lebih besar dari maksimum")
+    mode = str(groups_raw.get("mode", base["groups"]["mode"])).lower()
+    if mode not in GROUP_MODES:
+        raise EventError("Mode grup harus auto atau manual")
+    count_raw = groups_raw.get("count", base["groups"]["count"])
+    group_count = None
+    if count_raw not in (None, ""):
+        group_count = _int(count_raw, "Jumlah grup", 1, 26)
+    elif kind == "final":
+        group_count = 1
+    distribution = str(groups_raw.get("distribution", base["groups"]["distribution"])).lower()
+    if distribution not in GROUP_DISTRIBUTIONS:
+        raise EventError("Distribusi grup tidak dikenal")
+    phase["groups"] = {"mode": mode, "min": min_size, "max": max_size,
+                       "count": group_count, "distribution": distribution}
+
+    seed_raw = raw.get("seed") or {}
+    if not isinstance(seed_raw, dict):
+        raise EventError("Pengaturan seeding harus objek")
+    seed_mode = str(seed_raw.get("mode", base["seed"]["mode"])).lower()
+    if seed_mode not in SEED_MODES:
+        raise EventError("Mode seeding tidak dikenal")
+    best_of_raw = seed_raw.get("best_of", base["seed"]["best_of"])
+    best_of = None
+    if best_of_raw not in (None, ""):
+        best_of = _int(best_of_raw, "Jumlah sesi terbaik", 1, phase["sessions"])
+    if seed_mode == "best_n" and best_of is None:
+        best_of = min(2, phase["sessions"])
+    tiebreak = seed_raw.get("tiebreak") or base["seed"]["tiebreak"]
+    if isinstance(tiebreak, str):
+        tiebreak = [tiebreak]
+    if not isinstance(tiebreak, (list, tuple)) or not tiebreak:
+        raise EventError("Tie-breaker seeding wajib diisi")
+    phase["seed"] = {"mode": seed_mode, "best_of": best_of,
+                     "tiebreak": [str(item) for item in tiebreak]}
+
+    drop_raw = raw.get("drop") or {}
+    if not isinstance(drop_raw, dict):
+        raise EventError("Pengaturan drop harus objek")
+    phase["drop"] = {
+        "worst": _int(drop_raw.get("worst", base["drop"]["worst"]),
+                      "Drop terburuk", 0, phase["sessions"]),
+        "dns": _bool(drop_raw.get("dns", base["drop"]["dns"]), "Drop DNS"),
+        "dnf": _bool(drop_raw.get("dnf", base["drop"]["dnf"]), "Drop DNF"),
+        "dsq": _bool(drop_raw.get("dsq", base["drop"]["dsq"]), "Drop DSQ"),
+    }
+
+    advance_raw = raw.get("advance")
+    if kind == "final":
+        phase["advance"] = None
+    elif advance_raw in (None, ""):
+        phase["advance"] = _copy(base["advance"])
+    else:
+        if not isinstance(advance_raw, dict):
+            raise EventError("Advancement harus objek")
+        advance_mode = str(advance_raw.get("mode") or "rank").lower()
+        if advance_mode not in ADVANCE_MODES:
+            raise EventError("Mode advancement tidak dikenal")
+        top_n = _int(advance_raw.get("top_n", 1), "Top N", 1, 100)
+        fastest = _int(advance_raw.get("fastest", 0), "Fastest loser", 0, 100)
+        phase["advance"] = {"mode": advance_mode, "top_n": top_n,
+                            "fastest": fastest}
+    return phase
+
+
+def normalize_format(data: Any = None) -> dict:
+    """Return a validated, fully populated format.
+
+    Strings select a built-in template.  A dict is copied and normalized; the
+    caller's object is never mutated.
+    """
+    if data in (None, ""):
+        data = "3q3f"
+    if isinstance(data, str):
+        data = default_format(data)
+    if not isinstance(data, dict):
+        raise EventError("Format harus objek atau nama template")
+    raw = _copy(data)
+    name = _text(raw.get("name") or "Format Lomba", "Nama format", maxlen=100)
+    phases_raw = raw.get("phases")
+    if not isinstance(phases_raw, list) or not phases_raw:
+        raise EventError("Format harus memiliki minimal satu fase")
+    phases = []
+    seen = set()
+    seen_ids = set()
+    for index, phase_raw in enumerate(phases_raw):
+        phase = _normalize_phase(phase_raw, index)
+        if not phase["enabled"]:
+            continue
+        if phase["kind"] in seen:
+            raise EventError("Setiap jenis fase hanya boleh muncul sekali")
+        if phase["id"] in seen_ids:
+            raise EventError("ID fase tidak boleh ganda")
+        seen.add(phase["kind"])
+        seen_ids.add(phase["id"])
+        phases.append(phase)
+    if not phases:
+        raise EventError("Format harus memiliki minimal satu fase aktif")
+    if "final" in seen and phases[-1]["kind"] != "final":
+        raise EventError("Final harus menjadi fase terakhir")
+    if any(phase["kind"] == "final" for phase in phases[:-1]):
+        raise EventError("Final harus menjadi fase terakhir")
+    return {
+        "id": _text(raw.get("id") or "custom", "ID format", maxlen=60),
+        "name": name,
+        "version": _int(raw.get("version", 1), "Versi format", 1, 100000),
+        "phases": phases,
+    }
+
+
+def format_summary(data: Any) -> str:
+    format_data = normalize_format(data)
+    parts = []
+    for phase in format_data["phases"]:
+        if phase["kind"] == "qualifying":
+            label = f"{phase['sessions']} kualifikasi"
+            if phase["seed"]["mode"] == "best_n":
+                label += f" (best {phase['seed']['best_of']})"
+        elif phase["kind"] == "heat":
+            label = f"{phase['sessions']} heat"
+        else:
+            label = f"{phase['sessions']} final"
+            if phase["groups"]["count"]:
+                label += f" ({phase['groups']['count']} grup)"
+        if phase["drop"]["worst"]:
+            label += f", drop {phase['drop']['worst']}"
+        parts.append(label)
+    return " → ".join(parts)
+
+
+def _normalize_location(raw: Any) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "country_code": _text(raw.get("country_code"), "Kode negara", maxlen=2).upper(),
+        "province": _text(raw.get("province"), "Provinsi", maxlen=80),
+        "city": _text(raw.get("city"), "Kota", maxlen=80),
+        "address": _text(raw.get("address"), "Alamat", maxlen=240),
+        "postal_code": _text(raw.get("postal_code"), "Kode pos", maxlen=16),
+    }
+
+
+def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
+    """Return a validated Event document with stable defaults.
+
+    This is the shared app/website contract.  Draft Events may still have no
+    track or entrants; stage generation validates those separately so the
+    operator can prepare an Event over several sessions.
+    """
+    if not isinstance(document, dict):
+        raise EventError("Dokumen Event harus objek")
+    raw = _copy(document)
+    eid = _text(event_id or raw.get("id"), "ID Event", maxlen=80)
+    if not eid:
+        raise EventError("ID Event wajib diisi")
+    if raw.get("championship_id") not in (None, ""):
+        raise EventError("Kejuaraan belum didukung; championship_id harus null")
+
+    status = str(raw.get("status") or "draft").lower()
+    if status not in EVENT_STATUSES:
+        raise EventError("Status Event tidak dikenal")
+
+    track_raw = raw.get("track") if isinstance(raw.get("track"), dict) else {}
+    track = {
+        "local_id": _text(track_raw.get("local_id"), "ID track lokal", maxlen=80) or None,
+        "remote_id": _text(track_raw.get("remote_id"), "ID track website", maxlen=80) or None,
+        "name": _text(track_raw.get("name"), "Nama track", maxlen=120),
+        "location": _normalize_location(track_raw.get("location")),
+    }
+
+    classes = []
+    class_ids = set()
+    for index, item in enumerate(raw.get("classes") or []):
+        if not isinstance(item, dict):
+            raise EventError("Kelas Event harus objek")
+        class_id = _text(item.get("id") or str(uuid.uuid4()), "ID kelas", maxlen=80)
+        if class_id in class_ids:
+            raise EventError("ID kelas tidak boleh ganda")
+        class_ids.add(class_id)
+        classes.append({
+            "id": class_id,
+            "name": _text(item.get("name") or f"Kelas {index + 1}",
+                         "Nama kelas", maxlen=80),
+        })
+
+    entries = []
+    entry_ids = set()
+    for index, item in enumerate(raw.get("entries") or []):
+        if not isinstance(item, dict):
+            raise EventError("Peserta Event harus objek")
+        entry_id = _text(item.get("id") or str(uuid.uuid4()), "ID peserta", maxlen=80)
+        if entry_id in entry_ids:
+            raise EventError("ID peserta tidak boleh ganda")
+        entry_ids.add(entry_id)
+        class_id = _text(item.get("class_id"), "Kelas peserta", maxlen=80)
+        if class_id and class_id not in class_ids:
+            raise EventError("Kelas peserta tidak ada di daftar kelas Event")
+        if not class_id and classes:
+            raise EventError("Peserta wajib memilih kelas")
+        entry_status = str(item.get("status") or "registered").lower()
+        if entry_status not in ENTRY_STATUSES:
+            raise EventError("Status peserta tidak dikenal")
+        transponder = item.get("transponder")
+        transponder = _text(transponder, "Transponder", maxlen=20) if transponder not in (None, "") else ""
+        entries.append({
+            "id": entry_id,
+            "class_id": class_id,
+            "member_id": _text(item.get("member_id"), "ID member", maxlen=80),
+            "account_id": _text(item.get("account_id"), "ID akun", maxlen=80) or None,
+            "name": _text(item.get("name") or f"Peserta {index + 1}",
+                         "Nama peserta", maxlen=80),
+            "nick": _text(item.get("nick"), "Panggilan", maxlen=80),
+            "tts_name": _text(item.get("tts_name"), "Nama TTS", maxlen=120),
+            "transponder": transponder,
+            "car_class": _text(item.get("car_class"), "Kelas mobil", maxlen=80),
+            "car_brand": _text(item.get("car_brand"), "Merek mobil", maxlen=80),
+            "status": entry_status,
+            "source": _text(item.get("source") or "local", "Sumber peserta", maxlen=20),
+            "seed": item.get("seed") if item.get("seed") is not None else None,
+        })
+
+    stages = []
+    for item in raw.get("stages") or []:
+        if not isinstance(item, dict):
+            raise EventError("Babak Event harus objek")
+        stages.append(_copy(item))
+
+    try:
+        revision = int(raw.get("revision") or 0)
+    except (TypeError, ValueError, OverflowError):
+        revision = 0
+    try:
+        schema_version = int(raw.get("schema_version") or 1)
+    except (TypeError, ValueError, OverflowError):
+        schema_version = 1
+    published_at = raw.get("published_at")
+    if published_at not in (None, ""):
+        try:
+            published_at = float(published_at)
+        except (TypeError, ValueError, OverflowError):
+            raise EventError("Waktu publikasi Event tidak valid")
+    else:
+        published_at = None
+
+    return {
+        "schema_version": max(1, schema_version),
+        "id": eid,
+        "club_id": _text(raw.get("club_id"), "ID club", maxlen=80) or None,
+        "name": _text(raw.get("name") or "Event", "Nama Event", maxlen=120),
+        "date": _text(raw.get("date") or datetime.date.today().isoformat(),
+                     "Tanggal Event", maxlen=20),
+        "status": status,
+        "track": track,
+        "championship_id": None,
+        "classes": classes,
+        "entries": entries,
+        "format": normalize_format(raw.get("format")),
+        "stages": stages,
+        "standings": _copy(raw.get("standings") or []),
+        "published_standings": _copy(raw.get("published_standings") or []),
+        "published_stages": _copy(raw.get("published_stages") or []),
+        "published_best_laps": _copy(raw.get("published_best_laps") or []),
+        "published_at": published_at,
+        "revision": max(0, revision),
+    }
+
+
+def event_summary(document: dict) -> dict:
+    """Small list payload; the full document is fetched when opened."""
+    entries = [entry for entry in (document.get("entries") or [])
+               if str(entry.get("status") or "") != "withdrawn"]
+    stages = document.get("stages") or []
+    try:
+        summary = format_summary(document.get("format"))
+    except EventError:
+        summary = ""
+    return {
+        "id": document.get("id"),
+        "name": document.get("name"),
+        "date": document.get("date"),
+        "status": document.get("status"),
+        "track": (document.get("track") or {}).get("name") or "",
+        "classes": _copy(document.get("classes") or []),
+        "entry_count": len(entries),
+        "stage_count": len(stages),
+        "saved_stages": sum(1 for stage in stages
+                            if stage.get("status") in ("saved", "locked", "published")),
+        "published_at": document.get("published_at"),
+        "format": summary,
+        "revision": document.get("revision") or 0,
+    }
+
+
+def _balanced_sizes(total: int, groups: int) -> list:
+    base, extra = divmod(total, groups)
+    return [base + 1 if index < extra else base for index in range(groups)]
+
+
+def split_groups(entry_ids, min_size: int, max_size: int, *,
+                 group_count: Optional[int] = None,
+                 distribution: str = "snake") -> list:
+    """Split entries into legal groups.
+
+    ``max_size`` is a hard limit.  ``min_size`` is also enforced here because
+    an Event stage cannot start with a group below its declared minimum.
+    """
+    entries = list(entry_ids or [])
+    min_size = int(min_size)
+    max_size = int(max_size)
+    if min_size < 1:
+        raise EventValidationError("Minimum driver harus minimal 1")
+    if max_size < 1:
+        raise EventValidationError("Maksimum driver harus minimal 1")
+    if min_size > max_size:
+        raise EventValidationError("Minimum driver tidak boleh lebih besar dari maksimum")
+    if distribution not in GROUP_DISTRIBUTIONS:
+        raise EventValidationError("Distribusi grup tidak dikenal")
+    if not entries:
+        return []
+    if group_count is None:
+        group_count = max(1, math.ceil(len(entries) / max_size))
+    group_count = int(group_count)
+    if group_count < 1:
+        raise EventValidationError("Jumlah grup harus minimal 1")
+    if group_count * max_size < len(entries):
+        raise EventValidationError(
+            f"{len(entries)} driver tidak muat dalam {group_count} grup "
+            f"dengan maksimum {max_size} driver")
+    sizes = _balanced_sizes(len(entries), group_count)
+    too_small = [size for size in sizes if size < min_size]
+    if too_small:
+        raise EventValidationError(
+            f"Grup hanya berisi {min(sizes)} driver, minimum {min_size}. "
+            "Ubah min/max atau jumlah grup.")
+    too_large = [size for size in sizes if size > max_size]
+    if too_large:
+        raise EventValidationError(
+            f"Grup berisi {max(sizes)} driver, maksimum {max_size}. "
+            "Tambah grup atau ubah maksimum.")
+
+    groups = [[] for _ in range(group_count)]
+    if distribution in ("rank", "block"):
+        start = 0
+        for index, size in enumerate(sizes):
+            groups[index] = entries[start:start + size]
+            start += size
+    else:
+        # Round-robin keeps group sizes exact (23 with max 8 -> 8/8/7) and
+        # spreads the first seeds across groups.  This is the practical
+        # "snake" behaviour for club race day.
+        for index, entry_id in enumerate(entries):
+            groups[index % group_count].append(entry_id)
+    return groups
+
+
+def validate_entry_distribution(format_data: Any, entry_count: int,
+                                class_name: str = "") -> list:
+    """Return human-readable problems for the initial phase.
+
+    Later phases depend on advancement results, so they are validated when
+    they are seeded.  This function powers the pre-start warning.
+    """
+    format_data = normalize_format(format_data)
+    if entry_count <= 0:
+        return []
+    first = format_data["phases"][0]
+    groups = first["groups"]
+    group_count = groups["count"] if first["kind"] == "final" else groups["count"]
+    try:
+        split_groups(list(range(entry_count)), groups["min"], groups["max"],
+                     group_count=group_count, distribution=groups["distribution"])
+    except EventError as exc:
+        prefix = f"{class_name}: " if class_name else ""
+        return [prefix + str(exc)]
+    return []
+
+
+def group_label(index: int) -> str:
+    if index < 0 or index >= len(GROUP_LABELS):
+        raise EventValidationError("Jumlah grup maksimal 26")
+    return GROUP_LABELS[index]
+
+
+def stage_name(kind: str, round_no: int, group: str) -> str:
+    if kind not in PHASE_PREFIX:
+        raise EventError("Jenis babak tidak dikenal")
+    return f"{PHASE_PREFIX[kind]}{int(round_no)}{str(group or 'A')}"
+
+
+def _entry_order(entries: list) -> list:
+    indexed = list(enumerate(entries))
+    indexed.sort(key=lambda pair: (
+        pair[1].get("seed") is None,
+        pair[1].get("seed") if pair[1].get("seed") is not None else 0,
+        pair[0],
+    ))
+    return [entry for _, entry in indexed]
+
+
+def _active_entries(event: dict) -> list:
+    return [entry for entry in (event.get("entries") or [])
+            if str(entry.get("status") or "") != "withdrawn"]
+
+
+def build_stages(event: dict) -> list:
+    """Build the full stage schedule for an Event document.
+
+    The first phase is seeded from entries according to ``seed.mode``.
+    ``manual`` leaves the groups empty for operator assignment, while
+    ``random`` shuffles deterministically per Event/class.  Later phases are
+    placeholders until advancement/seeding is applied.  The returned list is
+    ordered by phase, round, class, then group.
+    """
+    format_data = normalize_format(event.get("format"))
+    classes = [klass for klass in (event.get("classes") or [])
+               if str(klass.get("id") or "").strip()]
+    if not classes:
+        raise EventValidationError("Event harus memiliki minimal satu kelas")
+    class_ids = [str(klass["id"]) for klass in classes]
+    if len(set(class_ids)) != len(class_ids):
+        raise EventValidationError("ID kelas tidak boleh ganda")
+    entries = _active_entries(event)
+    entries_by_class = {}
+    for class_id in class_ids:
+        class_entries = [entry for entry in entries
+                         if str(entry.get("class_id") or "") == class_id]
+        entries_by_class[class_id] = _entry_order(class_entries)
+
+    phases = format_data["phases"]
+    first_phase = phases[0]
+    class_groups = {}
+    for klass in classes:
+        class_id = str(klass["id"])
+        class_entries = entries_by_class[class_id]
+        if not class_entries:
+            class_groups[class_id] = []
+            continue
+        groups_cfg = first_phase["groups"]
+        group_count = groups_cfg["count"]
+        seed_mode = first_phase["seed"]["mode"]
+        if seed_mode == "manual":
+            # Manual seeding starts with empty groups; the operator assigns
+            # entrants per stage from the Babak tab.
+            if group_count in (None, ""):
+                group_count = max(
+                    1, math.ceil(len(class_entries) / groups_cfg["max"]))
+            class_groups[class_id] = [
+                [] for _ in range(int(group_count))]
+            continue
+        ordered = [str(entry["id"]) for entry in class_entries]
+        if seed_mode == "random":
+            random.Random(
+                f"{event.get('id')}:{class_id}:{first_phase['id']}"
+            ).shuffle(ordered)
+        try:
+            class_groups[class_id] = split_groups(
+                ordered,
+                groups_cfg["min"], groups_cfg["max"],
+                group_count=group_count,
+                distribution=groups_cfg["distribution"],
+            )
+        except EventError as exc:
+            name = str(klass.get("name") or class_id)
+            raise EventValidationError(f"{name}: {exc}")
+
+    stages = []
+    sequence = 1
+    for phase_index, phase in enumerate(phases):
+        for round_no in range(1, phase["sessions"] + 1):
+            for klass in classes:
+                class_id = str(klass["id"])
+                if not entries_by_class[class_id]:
+                    continue
+                groups_cfg = phase["groups"]
+                if phase_index == 0:
+                    groups = class_groups[class_id]
+                else:
+                    if phase["kind"] == "final":
+                        group_count = groups_cfg["count"] or 1
+                    else:
+                        group_count = groups_cfg["count"] or max(
+                            1, math.ceil(len(entries_by_class[class_id]) / groups_cfg["max"]))
+                    groups = [[] for _ in range(group_count)]
+                for group_index, group_entries in enumerate(groups):
+                    group = group_label(group_index)
+                    status = "ready" if phase_index == 0 and round_no == 1 and group_entries else "planned"
+                    stages.append({
+                        "id": str(uuid.uuid4()),
+                        "phase_id": phase["id"],
+                        "kind": phase["kind"],
+                        "round": round_no,
+                        "group": group,
+                        "name": stage_name(phase["kind"], round_no, group),
+                        "sequence": sequence,
+                        "class_id": class_id,
+                        "status": status,
+                        "entry_ids": [str(entry_id) for entry_id in group_entries],
+                        "seed": {
+                            "source": phase["seed"]["mode"],
+                            "order": [str(entry_id) for entry_id in group_entries],
+                            "locked_at": None,
+                        },
+                        "grid": [str(entry_id) for entry_id in group_entries],
+                        "result_id": None,
+                        "saved_at": None,
+                        "locked_at": None,
+                    })
+                    sequence += 1
+    return stages
+
+
+def find_stage(event: dict, stage_id: str) -> dict:
+    stage = next((item for item in (event.get("stages") or [])
+                  if str(item.get("id")) == str(stage_id)), None)
+    if not stage:
+        raise EventError("Babak tidak ditemukan")
+    return stage
+
+
+def phase_for_stage(event: dict, stage: dict) -> dict:
+    format_data = normalize_format(event.get("format"))
+    phase = next((item for item in format_data["phases"]
+                  if str(item.get("id")) == str(stage.get("phase_id"))), None)
+    if not phase:
+        raise EventError("Fase babak tidak ditemukan")
+    return phase
+
+
+def _phase_position(format_data: dict, phase_id: str) -> int:
+    for index, phase in enumerate(format_data["phases"]):
+        if str(phase["id"]) == str(phase_id):
+            return index
+    raise EventError("Fase babak tidak ditemukan")
+
+
+def _phase_capacity(phase: dict) -> Optional[int]:
+    """Hard entrant capacity when the phase declares a group count."""
+    count = phase["groups"].get("count")
+    if count in (None, ""):
+        return None
+    return int(count) * int(phase["groups"]["max"])
+
+
+def _renumber_stages(event: dict) -> None:
+    format_data = normalize_format(event.get("format"))
+    phase_order = {str(phase["id"]): index
+                   for index, phase in enumerate(format_data["phases"])}
+    class_order = {str(klass["id"]): index
+                   for index, klass in enumerate(event.get("classes") or [])}
+    stages = list(event.get("stages") or [])
+    stages.sort(key=lambda item: (
+        phase_order.get(str(item.get("phase_id")), 99),
+        int(item.get("round") or 0),
+        class_order.get(str(item.get("class_id")), 99),
+        _group_index(item.get("group")),
+    ))
+    for index, stage in enumerate(stages, 1):
+        stage["sequence"] = index
+    event["stages"] = stages
+
+
+def _replace_phase_stages(event: dict, phase: dict, class_groups: dict) -> None:
+    """Rebuild one phase from the advancing entrants of the previous phase.
+
+    Existing stage IDs are kept when round/class/group still match so the UI
+    can hold a stage id across an advancement refresh.
+    """
+    touched = {str(class_id) for class_id in class_groups}
+    existing = {(int(stage.get("round") or 0), str(stage.get("class_id")),
+                 str(stage.get("group") or "A")): stage
+                for stage in (event.get("stages") or [])
+                if str(stage.get("phase_id")) == str(phase["id"])}
+    kept = [stage for stage in (event.get("stages") or [])
+            if not (str(stage.get("phase_id")) == str(phase["id"])
+                    and str(stage.get("class_id")) in touched)]
+    added = []
+    for class_id, groups in class_groups.items():
+        if not groups:
+            continue
+        for round_no in range(1, int(phase["sessions"]) + 1):
+            layout = groups if round_no == 1 else [[] for _ in groups]
+            for group_index, entries in enumerate(layout):
+                label = group_label(group_index)
+                template = existing.get((round_no, str(class_id), label), {})
+                entry_ids = [str(entry_id) for entry_id in entries]
+                added.append({
+                    "id": str(template.get("id") or uuid.uuid4()),
+                    "phase_id": phase["id"],
+                    "kind": phase["kind"],
+                    "round": round_no,
+                    "group": label,
+                    "name": stage_name(phase["kind"], round_no, label),
+                    "class_id": str(class_id),
+                    "status": "ready" if round_no == 1 and entry_ids else "planned",
+                    "entry_ids": entry_ids,
+                    "seed": {"source": phase["seed"]["mode"],
+                             "order": list(entry_ids), "locked_at": None},
+                    "grid": list(entry_ids),
+                    "result_id": None,
+                    "saved_at": None,
+                    "locked_at": None,
+                    "sequence": 0,
+                })
+    event["stages"] = kept + added
+    _renumber_stages(event)
+
+
+def _advance_selection(phase_stages: list, results_by_stage: dict,
+                       phase: dict, next_phase: dict) -> Optional[list]:
+    """Return advancing entry IDs in overall phase order.
+
+    ``None`` means the phase is manual and the next phase must be seeded by
+    the operator.  ``top_n_plus_fastest`` reads the last round's groups so a
+    club can take the top N from each heat plus fastest non-qualifiers.
+    """
+    advance = phase.get("advance") or {"mode": "all"}
+    mode = str(advance.get("mode") or "all").lower()
+    if mode == "manual":
+        return None
+    summaries = aggregate_phase(phase_stages, results_by_stage, phase)
+    order = [str(row["entry_id"]) for row in summaries]
+    selected = list(order)
+    if mode == "rank":
+        capacity = _phase_capacity(next_phase)
+        if capacity is not None:
+            selected = order[:capacity]
+    elif mode == "top_n":
+        selected = order[:int(advance.get("top_n") or 1)]
+    elif mode == "top_n_plus_fastest":
+        top_n = int(advance.get("top_n") or 1)
+        fastest = int(advance.get("fastest") or 0)
+        last_round = max(int(stage.get("round") or 0) for stage in phase_stages)
+        chosen = []
+        for stage in sorted(phase_stages,
+                            key=lambda item: (int(item.get("round") or 0),
+                                              _group_index(item.get("group")))):
+            if int(stage.get("round") or 0) != last_round:
+                continue
+            rows = sorted(results_by_stage.get(str(stage.get("id"))) or [],
+                          key=lambda row: int(row.get("position")
+                                              or row.get("pos") or 10 ** 9))
+            for row in rows[:top_n]:
+                entry_id = str(row.get("entry_id") or "")
+                if entry_id and entry_id not in chosen:
+                    chosen.append(entry_id)
+        chosen_set = set(chosen)
+        summaries_by_entry = {str(row["entry_id"]): row for row in summaries}
+        losers = [entry_id for entry_id in order if entry_id not in chosen_set]
+        losers.sort(key=lambda entry_id: (
+            summaries_by_entry.get(entry_id, {}).get("best_lap") is None,
+            summaries_by_entry.get(entry_id, {}).get("best_lap") or 10 ** 18,
+            entry_id,
+        ))
+        chosen.extend(losers[:fastest])
+        # Group winners are not automatically the overall seed order; restore
+        # the aggregate order so Final A gets the strongest drivers.
+        chosen_set = set(chosen)
+        selected = [entry_id for entry_id in order if entry_id in chosen_set]
+    elif mode != "all":
+        raise EventError("Mode advancement tidak dikenal")
+    return selected
+
+
+def advance_phase(event: dict, results_by_stage: dict, phase_id: str) -> dict:
+    """Seed the phase after ``phase_id`` from its completed results."""
+    format_data = normalize_format(event.get("format"))
+    index = _phase_position(format_data, phase_id)
+    if index + 1 >= len(format_data["phases"]):
+        raise EventError("Fase terakhir tidak memiliki fase berikutnya")
+    phase = format_data["phases"][index]
+    next_phase = format_data["phases"][index + 1]
+    stages = event.get("stages") or []
+    class_groups = {}
+    for klass in event.get("classes") or []:
+        class_id = str(klass.get("id"))
+        class_stages = [stage for stage in stages
+                        if str(stage.get("phase_id")) == str(phase["id"])
+                        and str(stage.get("class_id")) == class_id]
+        if not class_stages:
+            continue
+        for stage in class_stages:
+            if str(stage.get("status") or "") not in ("saved", "locked", "published"):
+                raise EventValidationError(
+                    f"{stage.get('name') or 'Babak'} harus disimpan dulu")
+        next_stages = [stage for stage in stages
+                       if str(stage.get("phase_id")) == str(next_phase["id"])
+                       and str(stage.get("class_id")) == class_id]
+        if any(results_by_stage.get(str(stage.get("id"))) for stage in next_stages):
+            raise EventError("Fase berikutnya sudah memiliki hasil")
+        selected = _advance_selection(class_stages, results_by_stage,
+                                      phase, next_phase)
+        if selected is None:
+            continue
+        groups_cfg = next_phase["groups"]
+        group_count = groups_cfg.get("count")
+        if group_count in (None, ""):
+            group_count = max(1, math.ceil(len(selected) / groups_cfg["max"]))
+        try:
+            groups = split_groups(
+                selected, groups_cfg["min"], groups_cfg["max"],
+                group_count=int(group_count),
+                distribution=groups_cfg["distribution"])
+        except EventError as exc:
+            raise EventValidationError(f"{klass.get('name') or class_id}: {exc}")
+        class_groups[class_id] = groups
+    _replace_phase_stages(event, next_phase, class_groups)
+    return event
+
+
+def seed_round(event: dict, results_by_stage: dict, phase_id: str,
+               round_no: int, class_id: Optional[str] = None) -> dict:
+    """Fill a later round of the same phase from the completed round before it."""
+    format_data = normalize_format(event.get("format"))
+    index = _phase_position(format_data, phase_id)
+    phase = format_data["phases"][index]
+    round_no = int(round_no)
+    stages = event.get("stages") or []
+    target_all = [stage for stage in stages
+                  if str(stage.get("phase_id")) == str(phase["id"])
+                  and int(stage.get("round") or 0) == round_no
+                  and (class_id is None or str(stage.get("class_id")) == str(class_id))]
+    if not target_all:
+        raise EventValidationError("Babak putaran ini belum dibuat")
+    class_ids = {str(stage.get("class_id")) for stage in target_all}
+    for current_class in class_ids:
+        previous = [stage for stage in stages
+                    if str(stage.get("phase_id")) == str(phase["id"])
+                    and str(stage.get("class_id")) == current_class
+                    and int(stage.get("round") or 0) < round_no]
+        if not previous:
+            raise EventValidationError("Putaran sebelumnya belum memiliki peserta")
+        for stage in previous:
+            if str(stage.get("status") or "") not in ("saved", "locked", "published"):
+                raise EventValidationError(
+                    f"{stage.get('name') or 'Babak'} harus disimpan dulu")
+        entrants = []
+        for stage in sorted(previous, key=lambda item: int(item.get("round") or 0)):
+            for entry_id in stage.get("entry_ids") or []:
+                if str(entry_id) not in entrants:
+                    entrants.append(str(entry_id))
+        ordered = [str(row["entry_id"])
+                   for row in aggregate_phase(previous, results_by_stage, phase)]
+        ordered = [entry_id for entry_id in ordered if entry_id in entrants]
+        ordered += [entry_id for entry_id in entrants if entry_id not in ordered]
+        target = [stage for stage in target_all
+                  if str(stage.get("class_id")) == current_class]
+        target.sort(key=lambda item: _group_index(item.get("group")))
+        groups_cfg = phase["groups"]
+        try:
+            groups = split_groups(
+                ordered, groups_cfg["min"], groups_cfg["max"],
+                group_count=len(target),
+                distribution=groups_cfg["distribution"])
+        except EventError as exc:
+            raise EventValidationError(str(exc))
+        for stage, entries in zip(target, groups):
+            stage["entry_ids"] = list(entries)
+            stage["grid"] = list(entries)
+            stage["seed"] = {"source": phase["seed"]["mode"],
+                             "order": list(entries), "locked_at": None}
+            stage["status"] = "ready" if entries else "planned"
+    _renumber_stages(event)
+    return event
+
+
+def seed_stage(event: dict, results_by_stage: dict, stage_id: str) -> dict:
+    """Make a stage ready by seeding its round or advancing the phase before it."""
+    stage = find_stage(event, stage_id)
+    if stage.get("entry_ids"):
+        return event
+    phase = phase_for_stage(event, stage)
+    if int(stage.get("round") or 0) > 1:
+        seed_round(event, results_by_stage, phase["id"],
+                   int(stage.get("round") or 0), str(stage.get("class_id")))
+    else:
+        format_data = normalize_format(event.get("format"))
+        index = _phase_position(format_data, phase["id"])
+        if index == 0:
+            raise EventValidationError("Babak pertama belum memiliki peserta")
+        advance_phase(event, results_by_stage,
+                      format_data["phases"][index - 1]["id"])
+    seeded = find_stage(event, stage_id)
+    if not seeded.get("entry_ids"):
+        raise EventValidationError("Babak belum memiliki peserta")
+    return event
+
+
+def _later_round_started(event: dict, stage: dict) -> bool:
+    return any(
+        int(item.get("round") or 0) > int(stage.get("round") or 0)
+        and str(item.get("status") or "") in ("live", "review", "saved", "locked", "published")
+        for item in (event.get("stages") or [])
+    )
+
+
+def can_reset_stage(event: dict, stage_id: str) -> tuple:
+    """Return ``(allowed, reason)`` for the race-day reset button."""
+    if event.get("published_at"):
+        return False, "Event sudah dipublikasikan"
+    stage = find_stage(event, stage_id)
+    status = str(stage.get("status") or "")
+    if status == "locked":
+        return False, "Babak sudah terkunci; gunakan Buka kunci"
+    if status not in ("review", "saved"):
+        return False, "Babak belum selesai"
+    if any(str(item.get("id")) != str(stage_id) and item.get("status") == "live"
+           for item in (event.get("stages") or [])):
+        return False, "Masih ada race lain yang berjalan"
+    if _later_round_started(event, stage):
+        return False, "Putaran berikutnya sudah dimulai"
+    return True, ""
+
+
+def start_stage(event: dict, stage_id: str) -> dict:
+    """Start a stage and lock completed previous rounds.
+
+    The caller is responsible for feeding the selected entries to RaceEngine.
+    This function only changes the Event document.
+    """
+    if event.get("published_at"):
+        raise EventError("Event sudah dipublikasikan")
+    stage = find_stage(event, stage_id)
+    if stage.get("status") not in ("planned", "ready"):
+        raise EventError("Babak tidak siap dimulai")
+    if any(item.get("status") == "live" for item in (event.get("stages") or [])):
+        raise EventError("Masih ada race lain yang berjalan")
+    phase = phase_for_stage(event, stage)
+    group = str(stage.get("group") or "A")
+    group_index = GROUP_LABELS.find(group)
+    if group_index < 0:
+        raise EventError("Grup babak tidak dikenal")
+    same_round = [item for item in (event.get("stages") or [])
+                  if int(item.get("round") or 0) == int(stage.get("round") or 0)
+                  and str(item.get("phase_id")) == str(stage.get("phase_id"))
+                  and str(item.get("class_id")) == str(stage.get("class_id"))]
+    sizes = [len(item.get("entry_ids") or []) for item in same_round]
+    for size in sizes:
+        if size and not (phase["groups"]["min"] <= size <= phase["groups"]["max"]):
+            raise EventValidationError(
+                f"Grup berisi {size} driver, harus antara "
+                f"{phase['groups']['min']} dan {phase['groups']['max']}")
+    if not stage.get("entry_ids"):
+        raise EventValidationError("Babak belum memiliki peserta")
+    entry_by_id = {str(entry.get("id")): entry
+                   for entry in (event.get("entries") or [])}
+    for entry_id in stage.get("entry_ids") or []:
+        entry = entry_by_id.get(str(entry_id))
+        if not entry:
+            raise EventValidationError(
+                "Ada peserta babak yang sudah tidak terdaftar. Atur peserta babak.")
+        if str(entry.get("status") or "") == "withdrawn":
+            name = entry.get("nick") or entry.get("name") or entry_id
+            raise EventValidationError(
+                f"{name} sudah mundur. Atur peserta babak sebelum memulai.")
+        if str(entry.get("class_id") or "") != str(stage.get("class_id") or ""):
+            raise EventValidationError(
+                "Ada peserta dari kelas lain di babak ini. Atur peserta babak.")
+    for item in (event.get("stages") or []):
+        if int(item.get("sequence") or 0) < int(stage.get("sequence") or 0):
+            if item.get("status") not in ("saved", "locked"):
+                raise EventValidationError(
+                    f"{item.get('name') or 'Babak sebelumnya'} harus disimpan dulu")
+    for item in (event.get("stages") or []):
+        if int(item.get("round") or 0) < int(stage.get("round") or 0) \
+                and item.get("status") == "saved":
+            item["status"] = "locked"
+            item["locked_at"] = time.time()
+    stage["status"] = "live"
+    return event
+
+
+def mark_stage_saved(event: dict, stage_id: str, result_id: str = "",
+                     saved_at: Optional[float] = None) -> dict:
+    stage = find_stage(event, stage_id)
+    if stage.get("status") not in ("live", "review"):
+        raise EventError("Babak belum selesai")
+    stage["status"] = "saved"
+    stage["result_id"] = str(result_id or "")
+    stage["saved_at"] = float(saved_at if saved_at is not None else time.time())
+    return event
+
+
+def _clear_stage(stage: dict, *, clear_entries: bool = False) -> None:
+    stage["status"] = "ready" if stage.get("entry_ids") else "planned"
+    stage["result_id"] = None
+    stage["saved_at"] = None
+    stage["locked_at"] = None
+    if clear_entries:
+        stage["entry_ids"] = []
+        stage["grid"] = []
+        stage["seed"] = {"source": stage.get("seed", {}).get("source", "manual"),
+                         "order": [], "locked_at": None}
+
+
+def reset_stage(event: dict, stage_id: str, *, force: bool = False) -> dict:
+    """Clear a completed stage.  ``force`` is the audited unlock path."""
+    if not force:
+        allowed, reason = can_reset_stage(event, stage_id)
+        if not allowed:
+            raise EventError(reason)
+    stage = find_stage(event, stage_id)
+    _clear_stage(stage)
+    if force:
+        for item in (event.get("stages") or []):
+            if int(item.get("sequence") or 0) > int(stage.get("sequence") or 0):
+                phase_changed = str(item.get("phase_id")) != str(stage.get("phase_id"))
+                _clear_stage(item, clear_entries=phase_changed)
+    return event
+
+
+def cancel_stage(event: dict, stage_id: str) -> dict:
+    """Abort a live stage without archiving a result.
+
+    This is the race-day escape hatch for a wrong grid, a decoder problem or a
+    race that was stopped before any usable lap.  It intentionally does not
+    unlock earlier stages: once a later round started, its predecessors stay
+    locked exactly as they do after a normal save.
+    """
+    if event.get("published_at"):
+        raise EventError("Event sudah dipublikasikan")
+    stage = find_stage(event, stage_id)
+    if str(stage.get("status") or "") not in ("live", "review"):
+        raise EventError("Babak tidak sedang berjalan")
+    _clear_stage(stage)
+    return event
+
+
+def _as_ms(value):
+    try:
+        return max(0, int(round(float(value)))) if value not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
+    """Stage schedule + scored results, safe to show to anonymous visitors."""
+    class_names = {str(item.get("id")): str(item.get("name") or "")
+                   for item in (event.get("classes") or [])}
+    entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
+    stages = []
+    for stage in event.get("stages") or []:
+        stage_id = str(stage.get("id") or "")
+        saved = str(stage.get("status") or "") in ("saved", "locked", "published")
+        rows = []
+        if saved:
+            source = [row for row in (results_by_stage.get(stage_id) or [])
+                      if isinstance(row, dict)]
+            source.sort(key=lambda row: (
+                int(row.get("position") or row.get("pos") or 10**9),
+                str(row.get("entry_id") or "")))
+            for row in source:
+                status = str(row.get("status") or row.get("result_status")
+                             or "FIN").upper()
+                if status == "NC":
+                    status = "FIN"
+                entry = entries.get(str(row.get("entry_id") or "")) or {}
+                rows.append({
+                    "entry_id": str(row.get("entry_id") or ""),
+                    "name": str(entry.get("name") or ""),
+                    "nick": str(entry.get("nick") or ""),
+                    "position": int(row.get("position") or row.get("pos") or 0),
+                    "status": status,
+                    "best_ms": _as_ms(row.get("best_ms")),
+                    "total_ms": _as_ms(row.get("total_ms")),
+                    "laps": int(row.get("laps") or row.get("n_lap") or 0),
+                    "points": row.get("points") or 0,
+                    "scored_position": row.get("scored_position"),
+                    "dropped": bool(row.get("dropped")),
+                    "tq_bonus": row.get("tq_bonus") or 0,
+                })
+        stages.append({
+            "id": stage_id,
+            "name": str(stage.get("name") or ""),
+            "kind": str(stage.get("kind") or ""),
+            "round": int(stage.get("round") or 0),
+            "group": str(stage.get("group") or ""),
+            "sequence": int(stage.get("sequence") or 0),
+            "class_id": str(stage.get("class_id") or ""),
+            "class_name": class_names.get(str(stage.get("class_id") or ""), ""),
+            "status": "published" if saved else str(stage.get("status") or "planned"),
+            "entry_ids": [str(value) for value in (stage.get("entry_ids") or [])],
+            "saved_at": stage.get("saved_at"),
+            "results": rows,
+        })
+    stages.sort(key=lambda item: int(item.get("sequence") or 0))
+    return stages
+
+
+def published_best_laps(event: dict, laps: list) -> list:
+    """One best valid lap per entry/class; invalid laps never leave the app."""
+    entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
+    stages = {str(item.get("id")): item for item in (event.get("stages") or [])}
+    class_order = {str(item.get("id")): index
+                   for index, item in enumerate(event.get("classes") or [])}
+    class_names = {str(item.get("id")): str(item.get("name") or "")
+                   for item in (event.get("classes") or [])}
+    best = {}
+    for lap in laps or []:
+        if not lap.get("valid", True):
+            continue
+        entry_id = str(lap.get("entry_id") or "")
+        lap_ms = _as_ms(lap.get("lap_ms"))
+        if not entry_id or lap_ms is None or lap_ms <= 0:
+            continue
+        entry = entries.get(entry_id) or {}
+        class_id = str(lap.get("class_id") or entry.get("class_id") or "")
+        key = (class_id, entry_id)
+        current = best.get(key)
+        if current is not None and current["best_ms"] <= lap_ms:
+            continue
+        stage_id = str(lap.get("stage_id") or "")
+        best[key] = {
+            "entry_id": entry_id,
+            "class_id": class_id,
+            "class_name": class_names.get(class_id, ""),
+            "name": str(entry.get("name") or "Peserta"),
+            "nick": str(entry.get("nick") or ""),
+            "best_ms": lap_ms,
+            "lap_no": lap.get("lap_no"),
+            "stage_id": stage_id,
+            "stage_name": str((stages.get(stage_id) or {}).get("name") or ""),
+            "recorded_at": lap.get("recorded_at"),
+        }
+    return sorted(best.values(), key=lambda item: (
+        class_order.get(item["class_id"], 999),
+        item["best_ms"], item["name"].casefold(), item["entry_id"]))
+
+
+def publish_event(event: dict, results_by_stage: Optional[dict] = None,
+                  laps: Optional[list] = None,
+                  published_at: Optional[float] = None) -> dict:
+    """Freeze an Event and build the public projection used by the website.
+
+    The full Event stays local.  Only ``published_standings``,
+    ``published_stages`` and ``published_best_laps`` leave the app; all three
+    are built from saved Event results/laps, never Quick Race history.
+    """
+    if not event.get("stages"):
+        raise EventError("Event belum memiliki babak")
+    if any(item.get("status") in ("live", "review") for item in event["stages"]):
+        raise EventError("Selesaikan semua race sebelum publikasi")
+    if results_by_stage is not None:
+        if not any(results_by_stage.values()):
+            raise EventError("Belum ada hasil babak untuk dipublikasikan")
+        standings = event_standings(event, results_by_stage)
+        entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
+        for row in standings:
+            entry = entries.get(str(row.get("entry_id") or "")) or {}
+            row["name"] = str(entry.get("name") or "")
+            row["nick"] = str(entry.get("nick") or "")
+        event["published_standings"] = standings
+        event["published_stages"] = _published_stage_projection(event, results_by_stage)
+        event["published_best_laps"] = published_best_laps(event, laps or [])
+    now = float(published_at if published_at is not None else time.time())
+    event["status"] = "completed"
+    event["published_at"] = now
+    for stage in event["stages"]:
+        if stage.get("status") in ("saved", "locked"):
+            stage["status"] = "published"
+    return event
+
+
+def _group_index(label: str) -> int:
+    index = GROUP_LABELS.find(str(label or "A"))
+    return index if index >= 0 else 0
+
+
+def stage_points(stage: dict, rows: list, phase: dict, *,
+                 group_sizes: Optional[dict] = None) -> list:
+    """Assign points to one stage's result rows.
+
+    Final A/B/C uses the overall position: A1..A8, then B1..B8.  The
+    ``group_sizes`` mapping is keyed by group label for the same round.
+    """
+    points_cfg = phase["points"]
+    table = points_cfg.get("table") or []
+    mode = points_cfg.get("mode", "none")
+    bonus = int(points_cfg.get("tq_bonus") or 0)
+    rows = [dict(row) for row in rows]
+    group_sizes = group_sizes or {}
+    offset = 0
+    if phase["kind"] == "final" and points_cfg.get("final_order", "overall") == "overall":
+        for label in sorted(group_sizes, key=_group_index):
+            if _group_index(label) >= _group_index(stage.get("group", "A")):
+                break
+            offset += int(group_sizes[label])
+    for index, row in enumerate(rows):
+        status = str(row.get("status") or row.get("result_status") or "").upper()
+        pos = int(row.get("position") or row.get("pos") or index + 1)
+        scored_pos = offset + pos
+        if status in ("DNS", "DNF", "DSQ"):
+            row["points"] = 0
+        elif mode == "position":
+            row["points"] = table[scored_pos - 1] if 0 < scored_pos <= len(table) else 0
+        else:
+            row["points"] = 0
+        row["scored_position"] = scored_pos
+    if bonus:
+        fastest = min((row for row in rows if row.get("best_ms") is not None),
+                      key=lambda row: row["best_ms"], default=None)
+        if fastest is not None:
+            fastest["points"] = (fastest.get("points") or 0) + bonus
+            fastest["tq_bonus"] = bonus
+    return rows
+
+
+def _droppable(row: dict, drop: dict) -> bool:
+    status = str(row.get("status") or "").upper()
+    if status == "DNS":
+        return bool(drop.get("dns"))
+    if status == "DNF":
+        return bool(drop.get("dnf"))
+    if status == "DSQ":
+        return bool(drop.get("dsq"))
+    return True
+
+
+def _summary_from_results(results: list, drop: dict) -> dict:
+    results = [dict(item) for item in results]
+    dropped = 0
+    # At least one result must remain; a single final cannot be fully dropped.
+    drop_limit = min(int(drop.get("worst") or 0), max(0, len(results) - 1))
+    for item in sorted(results, key=lambda row: (row.get("points") or 0,
+                                                  row.get("position") or 10**9)):
+        if dropped >= drop_limit:
+            break
+        if not _droppable(item, drop):
+            continue
+        item["dropped"] = True
+        dropped += 1
+    counted = [item for item in results if not item.get("dropped")]
+    # Points are always computed here.  Whether they feed the Event standings
+    # is a separate decision owned by the phase's ``points.count`` flag.
+    points = sum(float(item.get("points") or 0) for item in counted)
+    wins = sum(1 for item in counted
+               if str(item.get("status") or "").upper() == "FIN"
+               and int(item.get("scored_position") or item.get("position") or 0) == 1)
+    finishes = [int(item.get("scored_position") or item["position"]) for item in counted
+                if item.get("position") is not None and str(item.get("status") or "").upper() == "FIN"]
+    best_laps = sorted(item["best_ms"] for item in results
+                       if item.get("best_ms") is not None)
+    return {
+        "points": points,
+        "wins": wins,
+        "best_finish": min(finishes) if finishes else None,
+        "best_lap": best_laps[0] if best_laps else None,
+        "second_best_lap": best_laps[1] if len(best_laps) > 1 else None,
+        "third_best_lap": best_laps[2] if len(best_laps) > 2 else None,
+        "results": results,
+        "dropped": dropped,
+    }
+
+
+def aggregate_phase(stages: list, results_by_stage: dict, phase: dict) -> list:
+    """Aggregate stage results for one phase into driver order."""
+    phase_stages = [stage for stage in stages
+                    if str(stage.get("phase_id")) == str(phase["id"])]
+    phase_stages.sort(key=lambda stage: int(stage.get("sequence") or 0))
+    sizes_by_round = {}
+    for stage in phase_stages:
+        sizes_by_round.setdefault(int(stage.get("round") or 0), {})[
+            str(stage.get("group") or "A")] = len(stage.get("entry_ids") or [])
+    by_entry = {}
+    for stage in phase_stages:
+        rows = results_by_stage.get(str(stage.get("id"))) or []
+        scored = stage_points(stage, rows, phase,
+                              group_sizes=sizes_by_round.get(int(stage.get("round") or 0)))
+        for row in scored:
+            entry_id = str(row.get("entry_id") or "")
+            if not entry_id:
+                continue
+            by_entry.setdefault(entry_id, []).append({
+                "stage_id": stage.get("id"),
+                "round": stage.get("round"),
+                "group": stage.get("group"),
+                "position": int(row.get("position") or row.get("pos") or 0),
+                "scored_position": row.get("scored_position"),
+                "status": str(row.get("status") or row.get("result_status") or "FIN").upper(),
+                "points": row.get("points") or 0,
+                "best_ms": row.get("best_ms"),
+                "total_ms": row.get("total_ms"),
+                "laps": row.get("laps") or row.get("n_lap") or 0,
+            })
+    summaries = []
+    for entry_id, results in by_entry.items():
+        summary = _summary_from_results(results, phase["drop"])
+        summary["entry_id"] = entry_id
+        summaries.append(summary)
+    # Qualifying normally seeds by best lap, but a club may choose to seed by
+    # points (or count Q points in the Event standings).  Heat/final always
+    # order by points because those points drive advancement and results.
+    order_by_points = (
+        phase["kind"] != "qualifying"
+        or bool(phase["points"].get("count"))
+        or phase["seed"]["mode"] == "standings"
+    )
+    if order_by_points:
+        summaries.sort(key=lambda item: (
+            -item["points"], -item["wins"],
+            item["best_finish"] if item["best_finish"] is not None else 10**9,
+            item["best_lap"] if item["best_lap"] is not None else 10**18,
+            item["entry_id"],
+        ))
+    else:
+        summaries.sort(key=lambda item: (
+            item["best_lap"] is None, item["best_lap"] or 10**18,
+            item["second_best_lap"] or 10**18,
+            item["third_best_lap"] or 10**18,
+            item["entry_id"],
+        ))
+    for index, summary in enumerate(summaries, 1):
+        summary["position"] = index
+    return summaries
+
+
+def event_standings(event: dict, results_by_stage: dict,
+                    class_id: Optional[str] = None) -> list:
+    """Return event standings, grouped per class when no filter is given."""
+    format_data = normalize_format(event.get("format"))
+    stages = event.get("stages") or []
+    classes = [klass for klass in (event.get("classes") or [])
+               if class_id is None or str(klass.get("id")) == str(class_id)]
+    output = []
+    for klass in classes:
+        class_id_value = str(klass.get("id"))
+        class_stages = [stage for stage in stages
+                        if str(stage.get("class_id")) == class_id_value]
+        if not class_stages:
+            continue
+        scored = [phase for phase in format_data["phases"]
+                  if phase["points"].get("count")]
+        if not scored:
+            # A Q-only or H-only Event has no phase that feeds the main
+            # standings.  Its overall order is the last completed phase order:
+            # best-lap order for Q, points/advancement order for H.
+            completed = [phase for phase in format_data["phases"]
+                         if any(str(stage.get("phase_id")) == str(phase["id"])
+                                and results_by_stage.get(str(stage.get("id")))
+                                for stage in class_stages)]
+            phase = (completed or format_data["phases"])[-1]
+            rows = aggregate_phase(class_stages, results_by_stage, phase)
+            for row in rows:
+                row["class_id"] = class_id_value
+            output.extend(rows)
+            continue
+        totals = {}
+        for phase in scored:
+            phase_rows = aggregate_phase(class_stages, results_by_stage, phase)
+            for row in phase_rows:
+                current = totals.setdefault(row["entry_id"], {
+                    "entry_id": row["entry_id"], "class_id": class_id_value,
+                    "points": 0, "wins": 0, "best_finish": None,
+                    "best_lap": None, "second_best_lap": None,
+                })
+                current["points"] += row["points"]
+                current["wins"] += row["wins"]
+                if row["best_finish"] is not None:
+                    current["best_finish"] = min(
+                        current["best_finish"] or 10**9, row["best_finish"])
+                if row["best_lap"] is not None:
+                    current["best_lap"] = min(
+                        current["best_lap"] or 10**18, row["best_lap"])
+                if row["second_best_lap"] is not None:
+                    current["second_best_lap"] = min(
+                        current["second_best_lap"] or 10**18, row["second_best_lap"])
+        rows = list(totals.values())
+        rows.sort(key=lambda item: (
+            -item["points"], -item["wins"],
+            item["best_finish"] if item["best_finish"] is not None else 10**9,
+            item["best_lap"] if item["best_lap"] is not None else 10**18,
+            item["entry_id"],
+        ))
+        for index, row in enumerate(rows, 1):
+            row["position"] = index
+        output.extend(rows)
+    return output

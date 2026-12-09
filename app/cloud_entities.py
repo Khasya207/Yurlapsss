@@ -9,6 +9,8 @@ from .member_sync import _read_all
 KINDS = {
     "track": ("club_tracks", {"name": "name", "addr": "address", "width_m": "width_m",
                              "loop_width_m": "loop_width_m", "note": "note", "best_ms": "best_ms", "holder": "holder",
+                             "country_code": "country_code", "province": "province", "city": "city",
+                             "postal_code": "postal_code",
                              "min_lap_ms": "min_lap_ms", "active": "is_active"}),
     "preset": ("club_presets", {"name": "name", "target": "target", "value": "value",
                                 "rank": "rank", "start_mode": "start_mode", "cd": "cd", "sound": "sound",

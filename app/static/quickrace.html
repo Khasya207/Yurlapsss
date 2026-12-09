@@ -452,6 +452,12 @@
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <path d="M5 21V4l7 4 7-4v11l-7 4-7-2z"/></svg> Quick Race
     </button>
+    <button class="tab" data-view="event">
+      <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/>
+        <path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg> Event
+      <span class="n" id="eventBadge">0</span>
+    </button>
     <button class="tab" data-view="history">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> History Race
@@ -497,6 +503,21 @@
         <div><h1>Quick Race</h1>
           <div class="lead" id="qrLead">Pilih track, pilih peserta, lalu Start.</div></div>
       </div>
+
+      <section class="event-live-bar" id="eventLiveBar" hidden aria-label="Babak Event aktif">
+        <div class="event-live-main">
+          <span class="event-live-flag">EVENT</span>
+          <div class="event-live-copy">
+            <b id="eventLiveName">Event</b>
+            <span id="eventLiveStage">Babak</span>
+          </div>
+        </div>
+        <div class="event-live-actions">
+          <button class="btn sm" id="eventLiveOpen" type="button">Buka Event</button>
+          <button class="btn sm primary" id="eventLiveSave" type="button">Simpan hasil babak</button>
+          <button class="btn sm danger" id="eventLiveCancel" type="button">Batalkan babak</button>
+        </div>
+      </section>
 
       <section class="session-console" aria-label="Status sesi">
         <div class="session-main">
@@ -613,6 +634,47 @@
           <div class="note">Belum ada lintasan. Tekan Start, lalu driver melewati garis.</div>
         </div>
       </section>
+    </div>
+
+    <!-- ==================== EVENT ==================== -->
+    <div class="page" id="view-event" style="display:none">
+      <div id="eventListPane">
+        <div class="head">
+          <div>
+            <h1>Event</h1>
+            <div class="lead">Satu Event berisi banyak babak. Format, grup, seeding, poin, dan hasil disimpan lokal dan siap dipakai saat race day tanpa internet.</div>
+          </div>
+          <div class="right">
+            <button class="btn primary" id="eventNew" type="button">+ Event baru</button>
+          </div>
+        </div>
+        <div class="event-list-summary" id="eventListSummary"></div>
+        <div id="eventList" class="event-list"></div>
+      </div>
+
+      <div id="eventDetailPane" hidden>
+        <div class="head event-detail-head">
+          <button class="btn icon event-back" id="eventBack" type="button" title="Kembali ke daftar Event" aria-label="Kembali ke daftar Event">←</button>
+          <div class="event-detail-title">
+            <h1 id="eventTitle">Event</h1>
+            <div class="lead" id="eventMeta">—</div>
+          </div>
+          <div class="right event-head-actions">
+            <span class="event-status" id="eventStatus">Draft</span>
+            <button class="btn primary" id="eventPublish" type="button">Publikasikan</button>
+            <button class="btn" id="eventGenerate" type="button">Buat babak</button>
+            <button class="btn danger" id="eventDelete" type="button">Hapus Event</button>
+          </div>
+        </div>
+        <div class="event-tabs" role="tablist" aria-label="Bagian Event">
+          <button type="button" data-etab="setup" class="on">Setup</button>
+          <button type="button" data-etab="stages">Babak <span id="eventStageCount">0</span></button>
+          <button type="button" data-etab="standings">Klasemen</button>
+        </div>
+        <div class="event-tab-panel" id="eventTab-setup"></div>
+        <div class="event-tab-panel" id="eventTab-stages" hidden></div>
+        <div class="event-tab-panel" id="eventTab-standings" hidden></div>
+      </div>
     </div>
 
     <!-- ==================== PRACTICE ==================== -->
@@ -1079,6 +1141,19 @@
       <input id="trkName" placeholder="Contoh: Sirkuit Medan RC · Layout C"></div>
     <div class="field"><label>Alamat / lokasi</label>
       <input id="trkAddr" placeholder="Contoh: Jl. Gatot Subroto, Medan"></div>
+    <div class="two">
+      <div class="field"><label>Kode negara</label>
+        <input id="trkCountry" maxlength="2" placeholder="ID">
+        <div class="hint">Dua huruf, contoh ID untuk Indonesia.</div></div>
+      <div class="field"><label>Provinsi</label>
+        <input id="trkProvince" placeholder="Sumatera Utara"></div>
+    </div>
+    <div class="two">
+      <div class="field"><label>Kota / kabupaten</label>
+        <input id="trkCity" placeholder="Medan"></div>
+      <div class="field"><label>Kode pos</label>
+        <input id="trkPostal" placeholder="20111"></div>
+    </div>
     <div class="two">
       <div class="field"><label>Lebar loop (meter)</label>
         <input id="trkWidth" type="number" step="0.01" min="0.01" placeholder="0.30">

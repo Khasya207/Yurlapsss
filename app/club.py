@@ -19,6 +19,7 @@ Aturan yang dipegang:
 """
 from __future__ import annotations
 
+import copy
 import json
 import datetime
 import functools
@@ -32,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -43,13 +44,22 @@ CREATE TABLE IF NOT EXISTS club (
     club_id     TEXT,
     name        TEXT NOT NULL,
     role        TEXT DEFAULT 'leader',
-    synced_at   REAL
+    synced_at   REAL,
+    country_code TEXT NOT NULL DEFAULT '',
+    province    TEXT NOT NULL DEFAULT '',
+    city        TEXT NOT NULL DEFAULT '',
+    address     TEXT NOT NULL DEFAULT '',
+    postal_code TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS track (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
     addr        TEXT,
+    country_code TEXT NOT NULL DEFAULT '',
+    province    TEXT NOT NULL DEFAULT '',
+    city        TEXT NOT NULL DEFAULT '',
+    postal_code TEXT NOT NULL DEFAULT '',
     width_m     REAL,                 -- legacy track length; never used for speed
     note        TEXT,
     best_ms     INTEGER,
@@ -170,6 +180,36 @@ CREATE TABLE IF NOT EXISTS event_meet (
     sync_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_event_meet_club ON event_meet(club_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS event_stage_result (
+    id          TEXT PRIMARY KEY,
+    event_id    TEXT NOT NULL,
+    stage_id    TEXT NOT NULL,
+    class_id    TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    saved_at    REAL NOT NULL,
+    sync        TEXT NOT NULL DEFAULT 'belum',
+    UNIQUE(event_id, stage_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_result_event
+    ON event_stage_result(event_id, saved_at);
+
+CREATE TABLE IF NOT EXISTS event_lap (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id    TEXT NOT NULL,
+    stage_id    TEXT NOT NULL,
+    class_id    TEXT NOT NULL,
+    entry_id    TEXT NOT NULL,
+    account_id  TEXT,
+    track_id    TEXT,
+    lap_no      INTEGER,
+    lap_ms      INTEGER NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'decoder',
+    valid       INTEGER NOT NULL DEFAULT 1,
+    recorded_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_lap_best
+    ON event_lap(event_id, track_id, entry_id, valid, lap_ms);
 """
 
 def locked(method):
@@ -217,7 +257,16 @@ class ClubStore:
             # PR #2 and older cloud prototypes both used version 2 differently.
             # Inspect columns rather than assuming what a version number means.
             additions = {
+                "club": {"country_code": "TEXT NOT NULL DEFAULT ''",
+                         "province": "TEXT NOT NULL DEFAULT ''",
+                         "city": "TEXT NOT NULL DEFAULT ''",
+                         "address": "TEXT NOT NULL DEFAULT ''",
+                         "postal_code": "TEXT NOT NULL DEFAULT ''"},
                 "track": {"loop_width_m": "REAL", "min_lap_ms": "INTEGER NOT NULL DEFAULT 1500",
+                          "country_code": "TEXT NOT NULL DEFAULT ''",
+                          "province": "TEXT NOT NULL DEFAULT ''",
+                          "city": "TEXT NOT NULL DEFAULT ''",
+                          "postal_code": "TEXT NOT NULL DEFAULT ''",
                           "active": "INTEGER NOT NULL DEFAULT 0", "remote_revision": "INTEGER DEFAULT 0",
                           "mutation_id": "TEXT", "deleted": "INTEGER DEFAULT 0", "sync_error": "TEXT"},
                 "race": {"club_id": "TEXT", "result_json": "TEXT"},
@@ -296,7 +345,8 @@ class ClubStore:
 
     @locked
     def set_club(self, **kw) -> None:
-        kolom = [k for k in ("club_id", "name", "role", "synced_at") if k in kw]
+        kolom = [k for k in ("club_id", "name", "role", "synced_at", "country_code",
+                             "province", "city", "address", "postal_code") if k in kw]
         if not kolom:
             return
         sets = ", ".join(f"{k} = ?" for k in kolom)
@@ -349,18 +399,28 @@ class ClubStore:
         if min_lap_ms < 100:
             raise ValueError("Minimum waktu lap harus minimal 0,1 detik")
         active = 1 if data.get("active") in (True, 1, "1", "true", "on") else 0
+        location = data.get("location") if isinstance(data.get("location"), dict) else {}
+        country_code = str(location.get("country_code") or data.get("country_code") or "").strip().upper()[:2]
+        province = str(location.get("province") or data.get("province") or "").strip()[:80]
+        city = str(location.get("city") or data.get("city") or "").strip()[:80]
+        postal_code = str(location.get("postal_code") or data.get("postal_code") or "").strip()[:16]
+        address = str(location.get("address") or data.get("address") or data.get("addr") or "").strip()[:240]
 
         if tid and self.track(tid):
             self._conn.execute(
-                "UPDATE track SET name=?, addr=?, width_m=?, note=?, min_lap_ms=?, active=?, synced=0,"
+                "UPDATE track SET name=?, addr=?, country_code=?, province=?, city=?, postal_code=?,"
+                " width_m=?, note=?, min_lap_ms=?, active=?, synced=0,"
                 " updated_at=? WHERE id=?",
-                (nama, data.get("addr") or "", lebar, data.get("note") or "", min_lap_ms, active, now, tid))
+                (nama, address, country_code, province, city, postal_code,
+                 lebar, data.get("note") or "", min_lap_ms, active, now, tid))
         else:
             tid = tid or str(uuid.uuid4())
             self._conn.execute(
-                "INSERT INTO track (id, name, addr, width_m, note, best_ms, holder,"
-                " synced, updated_at, min_lap_ms, active) VALUES (?,?,?,?,?,NULL,NULL,0,?,?,?)",
-                (tid, nama, data.get("addr") or "", lebar, data.get("note") or "", now, min_lap_ms, active))
+                "INSERT INTO track (id, name, addr, country_code, province, city, postal_code,"
+                " width_m, note, best_ms, holder, synced, updated_at, min_lap_ms, active)"
+                " VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,0,?,?,?)",
+                (tid, nama, address, country_code, province, city, postal_code,
+                 lebar, data.get("note") or "", now, min_lap_ms, active))
         width = data.get("loop_width_m")
         try:
             width = float(width) if width not in (None, "") else None
@@ -407,6 +467,216 @@ class ClubStore:
             self._conn.execute("UPDATE track SET best_ms = ?, holder = ?, synced=0, mutation_id=? WHERE id = ?",
                                (best_ms, holder, str(uuid.uuid4()), track_id))
             self._conn.commit()
+
+    # -- event -----------------------------------------------------------
+    @locked
+    def save_event(self, document: dict) -> dict:
+        """Create or update an Event document.
+
+        Event results live in ``event_stage_result``/``event_lap`` and never
+        enter the Quick Race ``race`` tables.  Revision increments here are
+        local; the cloud sync layer remains responsible for remote revisions.
+        """
+        from .events import normalize_format
+        if not isinstance(document, dict):
+            raise ValueError("Dokumen Event harus objek")
+        event_id = str(document.get("id") or "").strip()
+        if not event_id:
+            raise ValueError("ID Event wajib diisi")
+        doc = copy.deepcopy(document)
+        doc["id"] = event_id
+        doc["format"] = normalize_format(doc.get("format"))
+        doc.setdefault("schema_version", 1)
+        doc.setdefault("championship_id", None)
+        now = time.time()
+        row = self._conn.execute(
+            "SELECT document_json FROM event_meet WHERE id=?", (event_id,)
+        ).fetchone()
+        old = {}
+        if row:
+            try:
+                old = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                old = {}
+        old_revision = int(old.get("revision") or 0)
+        doc["revision"] = max(int(doc.get("revision") or 0), old_revision + 1)
+        doc["updated_at"] = now
+        club_id = doc.get("club_id") or self.club().get("club_id")
+        self._conn.execute(
+            "INSERT INTO event_meet (id, club_id, document_json, updated_at,"
+            " remote_revision, synced_revision, sync_error)"
+            " VALUES (?,?,?,?,COALESCE((SELECT remote_revision FROM event_meet WHERE id=?),0),"
+            " COALESCE((SELECT synced_revision FROM event_meet WHERE id=?),0),NULL)"
+            " ON CONFLICT(id) DO UPDATE SET club_id=excluded.club_id,"
+            " document_json=excluded.document_json, updated_at=excluded.updated_at,"
+            " sync_error=NULL",
+            (event_id, club_id, json.dumps(doc, ensure_ascii=False),
+             now, event_id, event_id),
+        )
+        self._conn.commit()
+        return self.event(event_id) or doc
+
+    @locked
+    def events(self, limit: int = 200) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT document_json FROM event_meet ORDER BY updated_at DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        output = []
+        for row in rows:
+            try:
+                doc = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(doc, dict):
+                output.append(doc)
+        return output
+
+    @locked
+    def event(self, event_id: str) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT document_json FROM event_meet WHERE id=?", (str(event_id),)
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            doc = json.loads(row["document_json"] or "{}")
+        except (TypeError, ValueError):
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    @locked
+    def delete_event(self, event_id: str) -> bool:
+        event_id = str(event_id)
+        cur = self._conn.execute("DELETE FROM event_meet WHERE id=?", (event_id,))
+        self._conn.execute("DELETE FROM event_stage_result WHERE event_id=?", (event_id,))
+        self._conn.execute("DELETE FROM event_lap WHERE event_id=?", (event_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    @locked
+    def delete_event_stage_result(self, event_id: str, stage_id: str) -> bool:
+        event_id = str(event_id)
+        stage_id = str(stage_id)
+        cur = self._conn.execute(
+            "DELETE FROM event_stage_result WHERE event_id=? AND stage_id=?",
+            (event_id, stage_id),
+        )
+        self._conn.execute(
+            "DELETE FROM event_lap WHERE event_id=? AND stage_id=?",
+            (event_id, stage_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    @locked
+    def save_event_stage_result(self, event_id: str, stage_id: str, class_id: str,
+                                rows: list[dict], *, track_id: Optional[str] = None,
+                                laps: Optional[list[dict]] = None,
+                                saved_at: Optional[float] = None) -> dict:
+        """Persist one Event stage result, never a Quick Race archive."""
+        event_id = str(event_id)
+        stage_id = str(stage_id)
+        class_id = str(class_id)
+        if not self.event(event_id):
+            raise ValueError("Event tidak ditemukan")
+        rows = [copy.deepcopy(row) for row in (rows or [])]
+        now = float(saved_at if saved_at is not None else time.time())
+        encoded = json.dumps({"rows": rows, "track_id": track_id,
+                              "saved_at": now}, ensure_ascii=False)
+        old = self._conn.execute(
+            "SELECT id FROM event_stage_result WHERE event_id=? AND stage_id=?",
+            (event_id, stage_id),
+        ).fetchone()
+        result_id = old["id"] if old else str(uuid.uuid4())
+        self._conn.execute(
+            "INSERT INTO event_stage_result"
+            " (id,event_id,stage_id,class_id,result_json,saved_at,sync)"
+            " VALUES (?,?,?,?,?,?,'belum')"
+            " ON CONFLICT(event_id,stage_id) DO UPDATE SET"
+            " class_id=excluded.class_id, result_json=excluded.result_json,"
+            " saved_at=excluded.saved_at, sync='belum'",
+            (result_id, event_id, stage_id, class_id, encoded, now),
+        )
+        self._conn.execute(
+            "DELETE FROM event_lap WHERE event_id=? AND stage_id=?",
+            (event_id, stage_id),
+        )
+        for lap in laps or []:
+            entry_id = str(lap.get("entry_id") or "").strip()
+            if not entry_id:
+                continue
+            try:
+                lap_ms = int(round(float(lap.get("lap_ms"))))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if lap_ms <= 0:
+                continue
+            source = str(lap.get("source") or "decoder")
+            valid = lap.get("valid")
+            if valid is None:
+                valid = source not in ("estimated", "synthetic")
+            self._conn.execute(
+                "INSERT INTO event_lap (event_id,stage_id,class_id,entry_id,"
+                " account_id,track_id,lap_no,lap_ms,source,valid,recorded_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (event_id, stage_id, class_id, entry_id,
+                 lap.get("account_id") or None,
+                 lap.get("track_id") or track_id or None,
+                 lap.get("lap_no"), lap_ms, source, 1 if valid else 0, now),
+            )
+        self._conn.commit()
+        return self.event_stage_result(event_id, stage_id) or {}
+
+    @locked
+    def event_stage_result(self, event_id: str, stage_id: str) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM event_stage_result WHERE event_id=? AND stage_id=?",
+            (str(event_id), str(stage_id)),
+        ).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        try:
+            payload = json.loads(result.pop("result_json") or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        result.update(payload)
+        return result
+
+    @locked
+    def event_stage_results(self, event_id: str) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT stage_id FROM event_stage_result WHERE event_id=?"
+            " ORDER BY saved_at", (str(event_id),),
+        ).fetchall()
+        output = []
+        for row in rows:
+            result = self.event_stage_result(event_id, row["stage_id"])
+            if result:
+                output.append(result)
+        return output
+
+    @locked
+    def event_laps(self, event_id: str, *, track_id: Optional[str] = None,
+                   account_id: Optional[str] = None, entry_id: Optional[str] = None,
+                   valid_only: bool = True, limit: int = 5000) -> list[dict]:
+        query = "SELECT * FROM event_lap WHERE event_id=?"
+        args = [str(event_id)]
+        if track_id is not None:
+            query += " AND track_id=?"
+            args.append(str(track_id))
+        if account_id is not None:
+            query += " AND account_id=?"
+            args.append(str(account_id))
+        if entry_id is not None:
+            query += " AND entry_id=?"
+            args.append(str(entry_id))
+        if valid_only:
+            query += " AND valid=1"
+        query += " ORDER BY lap_ms ASC, recorded_at ASC LIMIT ?"
+        args.append(int(limit))
+        return [dict(row) for row in self._conn.execute(query, args).fetchall()]
 
     # -- member ----------------------------------------------------------
     def member_for_transponder(self, transponder):

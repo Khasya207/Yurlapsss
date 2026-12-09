@@ -1,0 +1,421 @@
+"""HTTP contract for the local Event API.
+
+The important invariant here is that an Event stage owns its race session but
+archives the result in ``event_stage_result``/``event_lap`` only.  Quick Race
+history must stay untouched.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from app.club import ClubStore
+from app.config import Config
+from app.engine import Engine
+from app.events import default_format
+from app.webapp import AppContext, EventBus, make_handler
+
+
+class EventApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        env = patch.dict(os.environ, {"YURLAPS_DATA": self.temp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = ClubStore(Path(self.temp.name) / "club.sqlite3")
+        self.addCleanup(self.store.close)
+        for member_id, transponder in (("member-a", 11), ("member-b", 22)):
+            self.store.save_member({"id": member_id, "name": member_id,
+                                    "transponder": [transponder]})
+        self.store.save_track({"id": "track-1", "name": "Test Track",
+                               "active": True, "loop_width_m": 0.3,
+                               "min_lap_ms": 1500})
+        self.engine = Engine(Config())
+        self.ctx = AppContext(self.engine.cfg, self.engine, None, EventBus())
+        self.ctx._club = self.store
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                          make_handler(self.ctx))
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def _call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(
+            f"http://127.0.0.1:{self.server.server_port}{path}",
+            data=data, method=method,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+    def post(self, path, body=None):
+        return self._call("POST", path, body or {})
+
+    def get(self, path):
+        return self._call("GET", path)
+
+    def event(self, *, event_id="event-1", format_data=None, min_size=1):
+        fmt = format_data or default_format("3q3f")
+        if min_size and fmt["phases"][0]["kind"] == "qualifying":
+            fmt["phases"][0]["groups"]["min"] = min_size
+        return {
+            "id": event_id,
+            "name": "Club Race",
+            "date": "2026-12-08",
+            "status": "draft",
+            "track": {
+                "local_id": "track-1",
+                "name": "Test Track",
+                "location": {"country_code": "ID", "province": "Jawa Barat",
+                             "city": "Bandung", "address": "Jalan Tes"},
+            },
+            "classes": [{"id": "c1", "name": "1/10 Buggy"}],
+            "entries": [
+                {"id": "entry-a", "class_id": "c1", "member_id": "member-a",
+                 "name": "Alpha", "transponder": "11", "status": "checked_in"},
+                {"id": "entry-b", "class_id": "c1", "member_id": "member-b",
+                 "name": "Beta", "transponder": "22", "status": "checked_in"},
+            ],
+            "format": fmt,
+        }
+
+    def save_and_generate(self, event=None):
+        event = event or self.event()
+        status, saved = self.post("/api/event/save", {"event": event})
+        self.assertEqual(status, 200, saved)
+        status, generated = self.post("/api/event/generate-stage",
+                                      {"event_id": event["id"]})
+        self.assertEqual(status, 200, generated)
+        return generated["event"]
+
+    def test_save_list_and_detail(self):
+        status, saved = self.post("/api/event/save", {"event": self.event()})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["event"]["championship_id"], None)
+        self.assertEqual(saved["event"]["track"]["local_id"], "track-1")
+        self.assertEqual(saved["event"]["track"]["location"]["city"], "Bandung")
+
+        status, listing = self.get("/api/event/list")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in listing["events"]], ["event-1"])
+        self.assertEqual(listing["events"][0]["entry_count"], 2)
+
+        status, detail = self.get("/api/event?id=event-1")
+        self.assertEqual(status, 200, detail)
+        self.assertEqual(detail["event"]["name"], "Club Race")
+        self.assertEqual(detail["results"], [])
+        self.assertEqual(detail["standings"], [])
+
+    def test_generate_start_and_save_never_enter_quick_race(self):
+        event = self.save_and_generate()
+        self.assertEqual(len(event["stages"]), 12)  # 3 Q + 9 final placeholders
+        self.assertEqual(event["stages"][0]["status"], "ready")
+        self.assertEqual(event["stages"][0]["entry_ids"], ["entry-a", "entry-b"])
+
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/start",
+                                    {"event_id": "event-1",
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        self.assertEqual(started["race"]["status"], "countdown")
+        self.assertEqual(started["event"]["stages"][0]["status"], "live")
+        active = self.ctx.active_event or {}
+        self.assertEqual(active.get("event_id"), "event-1")
+        self.assertEqual(active.get("stage_id"), stage_id)
+        self.assertEqual(active.get("event_name"), "Club Race")
+        self.assertEqual(active.get("stage_name"), "Q1A")
+        self.assertEqual(active.get("class_name"), "1/10 Buggy")
+
+        status, blocked = self.post("/api/race/save", {"nama": "Must not save"})
+        self.assertEqual(status, 409)
+        self.assertIn("Event", blocked["error"])
+        self.assertEqual(self.store.races(), [])
+
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1",
+            "stage_id": stage_id,
+            "rows": [
+                {"entry_id": "entry-a", "position": 1, "status": "FIN",
+                 "best_ms": 10000, "total_ms": 50000, "laps": 5},
+                {"entry_id": "entry-b", "position": 2, "status": "DNF",
+                 "best_ms": 11000, "total_ms": 30000, "laps": 3},
+            ],
+            "laps": [
+                {"entry_id": "entry-a", "lap_no": 1, "lap_ms": 10000,
+                 "source": "decoder", "valid": True},
+                {"entry_id": "entry-a", "lap_no": 2, "lap_ms": 10500,
+                 "source": "estimated", "valid": False},
+            ],
+        })
+        self.assertEqual(status, 200, result)
+        saved_stage = result["event"]["stages"][0]
+        self.assertEqual(saved_stage["status"], "saved")
+        self.assertTrue(saved_stage["result_id"])
+        self.assertEqual(result["result"]["rows"][1]["status"], "DNF")
+        self.assertEqual(self.store.races(), [])
+        self.assertEqual(len(self.store.event_stage_results("event-1")), 1)
+        laps = self.store.event_laps("event-1", track_id="track-1")
+        self.assertEqual([lap["lap_ms"] for lap in laps], [10000])
+        self.assertEqual(self.ctx.race.status, "idle")
+        self.assertIsNone(self.ctx.active_event)
+
+    def test_cancel_live_stage_discards_session_without_result(self):
+        event = self.save_and_generate()
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/start",
+                                    {"event_id": "event-1",
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        self.assertEqual(self.ctx.race.status, "countdown")
+        status, cancelled = self.post("/api/event/cancel",
+                                      {"event_id": "event-1",
+                                       "stage_id": stage_id})
+        self.assertEqual(status, 200, cancelled)
+        stage = next(item for item in cancelled["event"]["stages"]
+                     if item["id"] == stage_id)
+        self.assertEqual(stage["status"], "ready")
+        self.assertEqual(stage["result_id"], None)
+        self.assertEqual(self.ctx.active_event, None)
+        self.assertEqual(self.ctx.race.status, "idle")
+        self.assertEqual(self.store.races(), [])
+        self.assertEqual(self.store.event_stage_results("event-1"), [])
+
+    def test_qualifying_only_standings_use_best_lap(self):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        event = self.save_and_generate(self.event(format_data=fmt))
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/start",
+                                    {"event_id": "event-1",
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage_id,
+            "rows": [
+                {"entry_id": "entry-a", "position": 2, "status": "FIN",
+                 "best_ms": 9000, "total_ms": 50000, "laps": 5},
+                {"entry_id": "entry-b", "position": 1, "status": "FIN",
+                 "best_ms": 10000, "total_ms": 50000, "laps": 5},
+            ],
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual([row["entry_id"] for row in result["standings"]],
+                         ["entry-a", "entry-b"])
+
+    def test_publish_builds_public_projection_and_locks_event(self):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        event = self.save_and_generate(self.event(format_data=fmt))
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/start",
+                                    {"event_id": "event-1",
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage_id,
+            "rows": [
+                {"entry_id": "entry-a", "position": 1, "status": "FIN",
+                 "best_ms": 10000, "total_ms": 50000, "laps": 5},
+                {"entry_id": "entry-b", "position": 2, "status": "DNF",
+                 "best_ms": 11000, "total_ms": 30000, "laps": 3},
+            ],
+            "laps": [
+                {"entry_id": "entry-a", "lap_no": 1, "lap_ms": 10000,
+                 "source": "decoder", "valid": True},
+                {"entry_id": "entry-a", "lap_no": 2, "lap_ms": 9000,
+                 "source": "synthetic", "valid": False},
+                {"entry_id": "entry-b", "lap_no": 1, "lap_ms": 11000,
+                 "source": "decoder", "valid": True},
+            ],
+        })
+        self.assertEqual(status, 200, result)
+        status, published = self.post("/api/event/publish",
+                                      {"event_id": "event-1"})
+        self.assertEqual(status, 200, published)
+        document = published["event"]
+        self.assertEqual(document["status"], "completed")
+        self.assertIsNotNone(document["published_at"])
+        self.assertEqual(document["stages"][0]["status"], "published")
+        self.assertTrue(document["published_stages"][0]["results"])
+        self.assertEqual(document["published_stages"][0]["class_name"],
+                         "1/10 Buggy")
+        self.assertEqual(document["published_stages"][0]["results"][0]["name"],
+                         "Alpha")
+        self.assertEqual(len(published["standings"]), 2)
+        self.assertEqual(published["standings"][0]["name"], "Alpha")
+        self.assertEqual([row["entry_id"] for row in published["standings"]],
+                         ["entry-a", "entry-b"])
+        self.assertEqual(published["best_laps"][0]["best_ms"], 10000)
+        self.assertEqual(len(published["best_laps"]), 2)
+        self.assertNotIn("transponder", json.dumps(document["published_stages"]))
+        self.assertNotIn("transponder", json.dumps(published["best_laps"]))
+        self.assertEqual(self.store.races(), [])
+
+        status, refused = self.post("/api/event/publish",
+                                    {"event_id": "event-1"})
+        self.assertEqual(status, 409)
+        status, blocked = self.post("/api/event/save", {"event": self.event()})
+        self.assertEqual(status, 409)
+        self.assertIn("dipublikasikan", blocked["error"])
+
+    def test_seed_stage_fills_next_qualifying_round(self):
+        fmt = default_format("3q3f")
+        fmt["phases"][0]["groups"].update({"min": 4, "max": 8})
+        event = self.event(format_data=fmt)
+        event["entries"] = [
+            {"id": f"e{index}", "class_id": "c1", "member_id": f"m{index}",
+             "name": f"Driver {index}", "transponder": str(100 + index),
+             "status": "checked_in"}
+            for index in range(1, 13)
+        ]
+        generated = self.save_and_generate(event)
+        q1 = [stage for stage in generated["stages"]
+              if stage["kind"] == "qualifying" and stage["round"] == 1]
+        q2 = [stage for stage in generated["stages"]
+              if stage["kind"] == "qualifying" and stage["round"] == 2]
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["id"] in {item["id"] for item in q1}:
+                stage["status"] = "saved"
+                stage["result_id"] = f"result-{stage['id']}"
+        self.store.save_event(document)
+        for stage in q1:
+            rows = [
+                {"entry_id": entry_id, "position": index, "status": "FIN",
+                 "best_ms": 10000 + int(entry_id.lstrip("e")) * 100,
+                 "total_ms": 50000, "laps": 5}
+                for index, entry_id in enumerate(stage["entry_ids"], 1)
+            ]
+            self.store.save_event_stage_result("event-1", stage["id"], "c1", rows)
+        status, seeded = self.post("/api/event/seed-stage",
+                                   {"event_id": "event-1",
+                                    "stage_id": q2[0]["id"]})
+        self.assertEqual(status, 200, seeded)
+        fresh = [stage for stage in seeded["event"]["stages"]
+                 if stage["round"] == 2 and stage["kind"] == "qualifying"]
+        self.assertEqual(sorted(len(stage["entry_ids"]) for stage in fresh),
+                         [6, 6])
+        self.assertEqual(len({entry for stage in fresh
+                              for entry in stage["entry_ids"]}), 12)
+
+    def test_stage_entries_sets_manual_grid(self):
+        generated = self.save_and_generate()
+        stage = generated["stages"][0]
+        status, response = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": stage["id"],
+            "entry_ids": ["entry-b", "entry-a"],
+        })
+        self.assertEqual(status, 200, response)
+        updated = next(item for item in response["event"]["stages"]
+                       if item["id"] == stage["id"])
+        self.assertEqual(updated["entry_ids"], ["entry-b", "entry-a"])
+        self.assertEqual(updated["grid"], ["entry-b", "entry-a"])
+        self.assertEqual(updated["seed"]["order"], ["entry-b", "entry-a"])
+        self.assertEqual(updated["status"], "ready")
+
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": stage["id"],
+            "entry_ids": ["entry-a", "missing"],
+        })
+        self.assertEqual(status, 400, refused)
+        self.assertIn("tidak aktif", refused["error"])
+
+    def test_withdrawn_entry_blocks_stage_start(self):
+        generated = self.save_and_generate()
+        stage = generated["stages"][0]
+        document = self.store.event("event-1")
+        document["entries"][1]["status"] = "withdrawn"
+        self.store.save_event(document)
+        status, response = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"],
+        })
+        self.assertEqual(status, 409, response)
+        self.assertIn("sudah mundur", response["error"])
+        self.assertEqual(self.store.event("event-1")["stages"][0]["status"],
+                         "ready")
+
+    def test_setup_is_locked_while_stage_is_live(self):
+        generated = self.save_and_generate()
+        stage = generated["stages"][0]
+        status, started = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"],
+        })
+        self.assertEqual(status, 200, started)
+        status, refused = self.post("/api/event/save", {"event": generated})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("sedang berjalan", refused["error"])
+
+    def test_published_event_cannot_be_deleted(self):
+        generated = self.save_and_generate()
+        stage = generated["stages"][0]
+        self.post("/api/event/start", {"event_id": "event-1",
+                                       "stage_id": stage["id"]})
+        self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage["id"],
+            "rows": [{"entry_id": "entry-a", "position": 1, "status": "FIN",
+                      "best_ms": 10000, "total_ms": 50000, "laps": 5}],
+        })
+        status, published = self.post("/api/event/publish",
+                                      {"event_id": "event-1"})
+        self.assertEqual(status, 200, published)
+        status, refused = self.post("/api/event/delete",
+                                    {"event_id": "event-1"})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("dipublikasikan", refused["error"])
+
+    def test_invalid_group_size_blocks_generation(self):
+        status, saved = self.post("/api/event/save", {"event": self.event(min_size=4)})
+        self.assertEqual(status, 200, saved)
+        status, generated = self.post("/api/event/generate-stage",
+                                      {"event_id": "event-1"})
+        self.assertEqual(status, 400)
+        self.assertIn("minimum 4", generated["error"])
+
+    def test_reset_clears_saved_stage_and_laps(self):
+        event = self.save_and_generate()
+        stage_id = event["stages"][0]["id"]
+        self.post("/api/event/start", {"event_id": "event-1",
+                                       "stage_id": stage_id})
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage_id,
+            "rows": [{"entry_id": "entry-a", "position": 1,
+                      "status": "FIN", "best_ms": 10000, "laps": 5}],
+            "laps": [{"entry_id": "entry-a", "lap_ms": 10000,
+                      "source": "decoder"}],
+        })
+        self.assertEqual(status, 200, result)
+        status, reset = self.post("/api/event/reset", {
+            "event_id": "event-1", "stage_id": stage_id})
+        self.assertEqual(status, 200, reset)
+        self.assertEqual(reset["event"]["stages"][0]["status"], "ready")
+        self.assertEqual(self.store.event_stage_results("event-1"), [])
+        self.assertEqual(self.store.event_laps("event-1"), [])
+
+    def test_published_event_is_read_only(self):
+        status, saved = self.post("/api/event/save", {"event": self.event()})
+        self.assertEqual(status, 200, saved)
+        document = self.store.event("event-1")
+        document["published_at"] = 100.0
+        document["status"] = "completed"
+        self.store.save_event(document)
+        status, refused = self.post("/api/event/save", {"event": self.event()})
+        self.assertEqual(status, 409)
+        self.assertIn("dipublikasikan", refused["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

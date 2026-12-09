@@ -22,6 +22,7 @@ import urllib.error
 from .club import ClubStore
 from .cloud_credentials import CredentialStore
 from .cloud_entities import sync_entities, conflicts
+from .cloud_events import sync_events
 from .member_sync import _read_all, refresh_members, refresh_visiting_drivers
 from .race_upload import SupabaseRaceClient, UploadError, upload_pending, upload_pending_practice, upload_pending_deletions
 
@@ -114,9 +115,17 @@ class CloudService:
                          "role": "eq.leader", "status": "eq.active", "order": "club_id.asc"})
         ids = [str(uuid.UUID(r["club_id"])) for r in rows if r.get("role") == "leader" and r.get("status") == "active"]
         clubs = []
+        columns = "id,name,description,address,country_code,province,city,postal_code,role_permissions"
         for start in range(0, len(ids), 50):
-            clubs.extend(_read_all(client, "clubs", {"select": "id,name,description,address,role_permissions",
-                         "id": "in.(" + ",".join(ids[start:start+50]) + ")", "order": "id.asc"}))
+            query = {"select": columns, "id": "in.(" + ",".join(ids[start:start+50]) + ")", "order": "id.asc"}
+            try:
+                clubs.extend(_read_all(client, "clubs", query))
+            except UploadError as exc:
+                # Older deployments do not have structured location columns yet.
+                if exc.status != 400:
+                    raise
+                query["select"] = "id,name,description,address,role_permissions"
+                clubs.extend(_read_all(client, "clubs", query))
         return [dict(c, role="leader") for c in clubs if c["id"] in ids]
 
     def accept_session(self, session):
@@ -145,7 +154,12 @@ class CloudService:
                 if fresh:
                     with store._conn:
                         store._conn.execute("DELETE FROM track WHERE id='t-local'")
-                store.set_club(club_id=selected["id"], name=selected["name"], role="leader")
+                store.set_club(club_id=selected["id"], name=selected["name"], role="leader",
+                               country_code=selected.get("country_code") or "",
+                               province=selected.get("province") or "",
+                               city=selected.get("city") or "",
+                               address=selected.get("address") or "",
+                               postal_code=selected.get("postal_code") or "")
                 if fresh:
                     self._migrate_unassigned_local_history(store, selected["id"])
             finally:
@@ -220,7 +234,12 @@ class CloudService:
                 if fresh:
                     with store._conn:
                         store._conn.execute("DELETE FROM track WHERE id='t-local'")
-                store.set_club(club_id=club_id, name=club["name"], role="leader")
+                store.set_club(club_id=club_id, name=club["name"], role="leader",
+                               country_code=club.get("country_code") or "",
+                               province=club.get("province") or "",
+                               city=club.get("city") or "",
+                               address=club.get("address") or "",
+                               postal_code=club.get("postal_code") or "")
             finally:
                 store.close()
             self.on_switch(path)
@@ -320,10 +339,21 @@ class CloudService:
                                 refresh_members(store, club["id"], client)
                                 refresh_visiting_drivers(store, club["id"], client)
                                 sync_entities(store, club["id"], client)
-                                store.set_club(name=club["name"], role="leader", synced_at=time.time())
+                                store.set_club(name=club["name"], role="leader", synced_at=time.time(),
+                                               country_code=club.get("country_code") or "",
+                                               province=club.get("province") or "",
+                                               city=club.get("city") or "",
+                                               address=club.get("address") or "",
+                                               postal_code=club.get("postal_code") or "")
                             except Exception as exc:
                                 # Entity/member refresh must not hide successful
                                 # race/practice uploads from the operator.
+                                errors.append(str(exc))
+                            try:
+                                sync_events(store, club["id"], client)
+                            except Exception as exc:
+                                # Event sync is optional until the website
+                                # migration is installed; never block races.
                                 errors.append(str(exc))
                     except Exception as exc:
                         errors.append(str(exc))
