@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -88,6 +88,24 @@ CREATE TABLE IF NOT EXISTS observed_transponder (
     transponder TEXT PRIMARY KEY,
     observed_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rc_class (
+    id          TEXT PRIMARY KEY,     -- stable class_id used by Events/garage
+    key         TEXT NOT NULL,        -- human slug, optional global mapping
+    name        TEXT NOT NULL,
+    scale       TEXT NOT NULL DEFAULT '',
+    surface     TEXT NOT NULL DEFAULT '',
+    drive       TEXT NOT NULL DEFAULT '',
+    power       TEXT NOT NULL DEFAULT '',
+    motor       TEXT NOT NULL DEFAULT '',
+    ruleset     TEXT NOT NULL DEFAULT '',
+    scope       TEXT NOT NULL DEFAULT 'club',  -- club | global
+    club_id     TEXT,
+    active      INTEGER NOT NULL DEFAULT 1,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    updated_at  REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rc_class_key ON rc_class(key COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS preset (
     id          TEXT PRIMARY KEY,
@@ -570,6 +588,35 @@ class ClubStore:
         return cur.rowcount > 0
 
     @locked
+    def update_event_stage_result_rows(self, event_id: str, stage_id: str,
+                                       rows: list[dict]) -> bool:
+        """Replace only the row block of an existing stage result.
+
+        Combined qualifying re-scores earlier groups of the same round when a
+        later group is saved.  Their stored laps must survive that update, so
+        this method never touches ``event_lap``.
+        """
+        row = self._conn.execute(
+            "SELECT id, result_json FROM event_stage_result"
+            " WHERE event_id=? AND stage_id=?",
+            (str(event_id), str(stage_id)),
+        ).fetchone()
+        if not row:
+            return False
+        try:
+            payload = json.loads(row["result_json"] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        payload["rows"] = [copy.deepcopy(item) for item in (rows or [])]
+        self._conn.execute(
+            "UPDATE event_stage_result SET result_json=?, sync='belum'"
+            " WHERE event_id=? AND stage_id=?",
+            (json.dumps(payload, ensure_ascii=False), str(event_id), str(stage_id)),
+        )
+        self._conn.commit()
+        return True
+
+    @locked
     def save_event_stage_result(self, event_id: str, stage_id: str, class_id: str,
                                 rows: list[dict], *, track_id: Optional[str] = None,
                                 laps: Optional[list[dict]] = None,
@@ -832,6 +879,103 @@ class ClubStore:
             d["transponder_details"] = json.loads(d.get("transponder_details") or "[]")
             out.append(d)
         return out
+
+    # -- class catalog ---------------------------------------------------
+    @locked
+    def classes(self, *, include_inactive: bool = False) -> list[dict]:
+        """Club-level class catalog used by Events and driver garages.
+
+        ``id`` is the stable class_id.  ``key`` is a human slug that may later
+        be mapped to a global class, but Events always store ``id`` so a
+        renamed class never breaks historical results.
+        """
+        where = "" if include_inactive else " WHERE active=1"
+        rows = self._conn.execute(
+            "SELECT * FROM rc_class" + where +
+            " ORDER BY sort_order, name COLLATE NOCASE").fetchall()
+        output = []
+        for row in rows:
+            item = dict(row)
+            item["active"] = bool(item.get("active"))
+            output.append(item)
+        return output
+
+    @staticmethod
+    def _class_key(name: str, key: str = "") -> str:
+        raw = str(key or name or "").strip().lower()
+        cleaned = "".join(ch if ch.isalnum() else "-" for ch in raw)
+        while "--" in cleaned:
+            cleaned = cleaned.replace("--", "-")
+        return cleaned.strip("-") or "kelas"
+
+    @locked
+    def save_class(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError("Kelas harus objek")
+        name = str(data.get("name") or "").strip()
+        if not name:
+            raise ValueError("Nama kelas wajib diisi")
+        if len(name) > 80:
+            raise ValueError("Nama kelas terlalu panjang")
+        class_id = str(data.get("id") or "cls-" + uuid.uuid4().hex)
+        key = self._class_key(name, data.get("key"))
+        duplicate = self._conn.execute(
+            "SELECT id FROM rc_class WHERE name=? COLLATE NOCASE AND id<>?",
+            (name, class_id)).fetchone()
+        if duplicate:
+            raise ValueError("Nama kelas sudah ada")
+        duplicate = self._conn.execute(
+            "SELECT id FROM rc_class WHERE key=? COLLATE NOCASE AND id<>?",
+            (key, class_id)).fetchone()
+        if duplicate:
+            raise ValueError("Kunci kelas sudah dipakai kelas lain")
+        scope = str(data.get("scope") or "club").lower()
+        if scope != "club":
+            raise ValueError("Katalog kelas dimulai dari scope club")
+        try:
+            sort_order = int(data.get("sort_order") or 0)
+        except (TypeError, ValueError):
+            sort_order = 0
+        self._conn.execute(
+            "INSERT INTO rc_class (id,key,name,scale,surface,drive,power,motor,"
+            " ruleset,scope,club_id,active,sort_order,updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(id) DO UPDATE SET key=excluded.key, name=excluded.name,"
+            " scale=excluded.scale, surface=excluded.surface, drive=excluded.drive,"
+            " power=excluded.power, motor=excluded.motor, ruleset=excluded.ruleset,"
+            " scope=excluded.scope, active=excluded.active,"
+            " sort_order=excluded.sort_order, updated_at=excluded.updated_at",
+            (class_id, key, name,
+             str(data.get("scale") or "").strip()[:40],
+             str(data.get("surface") or "").strip()[:40],
+             str(data.get("drive") or "").strip()[:40],
+             str(data.get("power") or "").strip()[:40],
+             str(data.get("motor") or "").strip()[:60],
+             str(data.get("ruleset") or "").strip()[:80],
+             scope, self.club().get("club_id"),
+             1 if data.get("active", True) else 0,
+             sort_order, time.time()))
+        self._conn.commit()
+        row = self._conn.execute(
+            "SELECT * FROM rc_class WHERE id=?", (class_id,)).fetchone()
+        item = dict(row)
+        item["active"] = bool(item.get("active"))
+        return item
+
+    @locked
+    def delete_class(self, class_id: str) -> bool:
+        class_id = str(class_id)
+        for event in self.events():
+            if any(str(item.get("id")) == class_id
+                   for item in (event.get("classes") or [])):
+                raise ValueError("Kelas dipakai Event dan tidak dapat dihapus")
+        for member in self.members():
+            for detail in member.get("transponder_details") or []:
+                if str(detail.get("class_id") or "") == class_id:
+                    raise ValueError("Kelas dipakai garage pembalap dan tidak dapat dihapus")
+        cur = self._conn.execute("DELETE FROM rc_class WHERE id=?", (class_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
 
     # -- preset ----------------------------------------------------------
     @locked

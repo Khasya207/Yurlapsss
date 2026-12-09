@@ -312,6 +312,104 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(len({entry for stage in fresh
                               for entry in stage["entry_ids"]}), 12)
 
+    def test_class_catalog_api(self):
+        status, saved = self.post("/api/class", {
+            "name": "1/10 Buggy 17.5T", "scale": "1/10",
+            "surface": "offroad", "drive": "4WD"})
+        self.assertEqual(status, 200, saved)
+        class_id = saved["class"]["id"]
+        status, listing = self.get("/api/classes")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in listing["classes"]], [class_id])
+        status, bootstrap = self.get("/api/club/bootstrap")
+        self.assertEqual(status, 200)
+        self.assertIn(class_id, [item["id"] for item in bootstrap["classes"]])
+        status, deleted = self.post("/api/class/delete", {"class_id": class_id})
+        self.assertEqual(status, 200, deleted)
+        self.assertEqual(deleted["classes"], [])
+
+    def test_registration_and_manual_checkin(self):
+        event = self.save_and_generate()
+        status, closed = self.post("/api/event/registration",
+                                   {"event_id": event["id"], "action": "close"})
+        self.assertEqual(status, 200, closed)
+        self.assertEqual(closed["event"]["status"], "registration_closed")
+        status, opened = self.post("/api/event/registration",
+                                   {"event_id": event["id"], "action": "open"})
+        self.assertEqual(status, 200, opened)
+        self.assertEqual(opened["event"]["status"], "registration")
+
+        status, checked = self.post("/api/event/entry-status", {
+            "event_id": event["id"], "entry_id": "entry-a",
+            "action": "checkout"})
+        self.assertEqual(status, 200, checked)
+        entry = next(item for item in checked["event"]["entries"]
+                     if item["id"] == "entry-a")
+        self.assertEqual(entry["status"], "registered")
+        status, checked = self.post("/api/event/entry-status", {
+            "event_id": event["id"], "entry_id": "entry-a",
+            "action": "checkin"})
+        self.assertEqual(status, 200, checked)
+        entry = next(item for item in checked["event"]["entries"]
+                     if item["id"] == "entry-a")
+        self.assertEqual(entry["status"], "checked_in")
+        self.assertEqual(entry["checkin_source"], "manual")
+
+    def test_sensor_checkin_arm_and_stop(self):
+        event = self.save_and_generate()
+        status, armed = self.post("/api/event/checkin/arm",
+                                  {"event_id": event["id"], "minutes": 5})
+        self.assertEqual(status, 200, armed)
+        self.assertTrue(armed["checkin"]["until"] > 0)
+        status, state = self.get("/api/event/checkin/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["checkin"]["event_id"], event["id"])
+        status, stopped = self.post("/api/event/checkin/stop", {})
+        self.assertEqual(status, 200)
+        self.assertIsNone(stopped["checkin"])
+
+    def test_practice_start_and_stop_without_result(self):
+        event = self.save_and_generate()
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/practice/start",
+                                    {"event_id": event["id"],
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        self.assertEqual(started["active_event"]["mode"], "practice")
+        status, stopped = self.post("/api/event/practice/stop",
+                                    {"event_id": event["id"],
+                                     "stage_id": stage_id})
+        self.assertEqual(status, 200, stopped)
+        stage = next(item for item in stopped["event"]["stages"]
+                     if item["id"] == stage_id)
+        self.assertEqual(stage["status"], "practice_done")
+        self.assertIsNone(stage["result_id"])
+        self.assertEqual(stopped["results"], [])
+        self.assertIsNone(self.ctx.active_event)
+
+    def test_provisional_qualifying_in_event_detail(self):
+        event = self.save_and_generate()
+        stage_id = event["stages"][0]["id"]
+        status, started = self.post("/api/event/start", {
+            "event_id": event["id"], "stage_id": stage_id})
+        self.assertEqual(status, 200, started)
+        status, saved = self.post("/api/event/result", {
+            "event_id": event["id"], "stage_id": stage_id,
+            "rows": [
+                {"entry_id": "entry-a", "position": 1, "status": "FIN",
+                 "best_ms": 9000, "total_ms": 45000, "laps": 5},
+                {"entry_id": "entry-b", "position": 2, "status": "FIN",
+                 "best_ms": 9500, "total_ms": 47000, "laps": 5},
+            ]})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual([row["entry_id"] for row in saved["result"]["rows"]],
+                         ["entry-a", "entry-b"])
+        status, detail = self.get("/api/event?id=" + event["id"])
+        self.assertEqual(status, 200, detail)
+        self.assertTrue(detail["qualifying"])
+        self.assertTrue(detail["qualifying"][0]["provisional"])
+        self.assertEqual(detail["qualifying"][0]["entry_id"], "entry-a")
+
     def test_stage_entries_sets_manual_grid(self):
         generated = self.save_and_generate()
         stage = generated["stages"][0]

@@ -96,17 +96,22 @@ function remainingWords(threshold){
   if(ms>=60000)return Math.round(ms/60000)+(Math.round(ms/60000)===1?' minute':' minutes');
   return Math.round(ms/1000)+(Math.round(ms/1000)===1?' second':' seconds');
 }
-function processEvents(race){
+function processEvents(race,activeEvent){
   const sid=race.session_id;
   if(sid!==sessionId){sessionId=sid;pendingBest=null;}
   raceCfg=race.cfg||raceCfg||{};
   raceActive=['live','countdown','paused'].includes(race.status);
+  const practice=activeEvent&&activeEvent.mode==='practice';
   const staggered=raceCfg.start_mode==='staggered';
   // IDs are monotonic for the engine lifetime, even across Reset. Never reset
   // this cursor while iterating old events or announcements would replay.
   for(const e of race.events||[]){
     if(!Number.isFinite(e.id)||e.id<=lastEvent)continue;
     lastEvent=e.id;
+    // Event practice reuses the timing engine, but its laps never become race
+    // announcements. Practice beeps and lap TTS arrive through the dedicated
+    // practice snapshot and SSE stream instead.
+    if(practice)continue;
     // Per-preset master switch. Keep the event cursor above so re-enabling
     // later never replays old announcements.
     if(raceCfg.sound===0||raceCfg.sound===false)continue;
@@ -229,12 +234,16 @@ const source=new EventSource('/api/events'+(token?'?t='+encodeURIComponent(token
 source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){
   // Practice keeps its own beep; only a live race respects the preset mute.
   if(!raceActive||(raceCfg.sound!==0&&raceCfg.sound!==false))beep(!e.result?.diterima);
-  practiceAnnouncement(e);}}catch(_) {}};
+  practiceAnnouncement(e);}else if(e.kind==='event_practice_end'){
+  // The backend already suppresses race announcements while practice runs.
+  // Only the automatic deadline is spoken; a manual stop stays silent.
+  if(e.auto !== false && settings.announce_time_up)
+    say(e.message||'Waktu latihan habis');}}catch(_) {}};
 // One warm-up snapshot avoids replaying already spoken events after reopening
 // the window. Subsequent snapshots can be consumed by the main UI as well.
 let ready=false;
-const poll=async()=>{if(pollBusy)return;pollBusy=true;try{const race=(await api('/api/race/state')).race||{};if(!ready){sessionId=race.session_id;lastEvent=Math.max(0,...(race.events||[]).map(e=>e.id));ready=true;}else processEvents(race);}catch(_){}finally{pollBusy=false;}};
+const poll=async()=>{if(pollBusy)return;pollBusy=true;try{const r=await api('/api/race/state');const race=r.race||{};if(!ready){sessionId=race.session_id;lastEvent=Math.max(0,...(race.events||[]).map(e=>e.id));ready=true;}else processEvents(race,r.active_event);}catch(_){}finally{pollBusy=false;}};
 window.YurLapsSound={enqueue,say,load,processEvents};
-window.YurLapsEvents={race:race=>{if(ready)processEvents(race);}};
+window.YurLapsEvents={race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);}};
 load().then(poll);setInterval(poll,250);
 })();

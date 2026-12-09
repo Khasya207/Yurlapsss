@@ -100,6 +100,9 @@ class AppContext:
         # results are archived in the event tables, never in Quick Race
         # history, so the Quick Race save/discard/reset routes check this.
         self.active_event = None
+        # Armed sensor check-in: the next decoder passings mark an Event entry
+        # checked in without starting a race.
+        self.event_checkin = None
         self.update_pending = False
         self.guest_capture_until = 0.0
         self.guest_capture_result = None
@@ -115,6 +118,49 @@ class AppContext:
                                idle_seconds=getattr(self.cfg, "idle_split_seconds", 120))
             if event.get("kind") == "passing":
                 self.club.observe_transponder(event["transponder_id"])
+                active = self.active_event or {}
+                if active.get("mode") == "practice" and self.race.status != "idle":
+                    doc = self.club.event(str(active.get("event_id") or ""))
+                    if doc:
+                        entry_id = _event_entry_for_transponder(
+                            self.club, doc, event.get("transponder_id"))
+                        if entry_id and entry_id not in active.setdefault(
+                                "detected_entry_ids", []):
+                            active["detected_entry_ids"].append(entry_id)
+                            self.bus.publish({
+                                "kind": "event_practice_detect",
+                                "at": time.time(),
+                                "event_id": active.get("event_id"),
+                                "stage_id": active.get("stage_id"),
+                                "entry_id": entry_id,
+                                "transponder_id": event.get("transponder_id"),
+                            })
+                armed = self.event_checkin
+                if (armed and self.race.status == "idle"
+                        and time.time() < float(armed.get("until") or 0)):
+                    doc = self.club.event(str(armed.get("event_id") or ""))
+                    if doc:
+                        entry_id = _event_entry_for_transponder(
+                            self.club, doc, event.get("transponder_id"))
+                        entry = next((item for item in doc.get("entries") or []
+                                      if str(item.get("id")) == entry_id), None)
+                        if entry and str(entry.get("status") or "") not in (
+                                "withdrawn", "rejected"):
+                            entry["status"] = "checked_in"
+                            entry["checked_in_at"] = time.time()
+                            entry["checkin_source"] = "sensor"
+                            entry["detected_at"] = time.time()
+                            self.club.save_event(doc)
+                            detected = armed.setdefault("detected_entry_ids", [])
+                            if entry_id not in detected:
+                                detected.append(entry_id)
+                            self.bus.publish({
+                                "kind": "event_checkin",
+                                "at": time.time(),
+                                "event_id": armed.get("event_id"),
+                                "entry_id": entry_id,
+                                "transponder_id": event.get("transponder_id"),
+                            })
                 capturing = (self.race.status == "idle" and
                              time.monotonic() < self.guest_capture_until)
                 if capturing:
@@ -156,6 +202,12 @@ class AppContext:
                 previous_event(event)
         def route_event(event):
             if event.get("kind") not in ("passing", "noise", "clock_reset"):
+                if ((self.active_event or {}).get("mode") == "practice"):
+                    # Practice must stay silent: no race finish, last-lap,
+                    # countdown or remaining-time announcements.  The UI gets
+                    # timing from snapshots and one explicit practice-end
+                    # event when the clock expires.
+                    return
                 if previous_event:
                     previous_event(event)
                 return
@@ -164,6 +216,58 @@ class AppContext:
             with self._club_lock:
                 handle_timing_event(event)
         engine.on_event = route_event
+
+    def _finish_event_practice(self, *, auto: bool = False):
+        """Close the active practice without ever starting the race."""
+        with self._club_lock:
+            active = self.active_event or {}
+            if active.get("mode") != "practice":
+                return None
+            event_id = str(active.get("event_id") or "")
+            stage_id = str(active.get("stage_id") or "")
+            event = self.club.event(event_id)
+            if not event:
+                self.active_event = None
+                return None
+            detected = [str(value) for value in
+                        (active.get("detected_entry_ids") or [])]
+            race = self.race
+            if race.status != "idle":
+                try:
+                    snap = race.snapshot()
+                    for driver in snap.get("peserta") or []:
+                        if driver.get("first_decoder_ts") is None:
+                            continue
+                        entry_id = _event_entry_for_driver(event, driver)
+                        if entry_id and entry_id not in detected:
+                            detected.append(entry_id)
+                except Exception:
+                    pass
+                try:
+                    if race.status != "done":
+                        race.selesai("Latihan selesai")
+                    race.buang()
+                    race.reset()
+                except ValueError:
+                    pass
+            from .events import EventError, finish_practice
+            try:
+                finish_practice(event, stage_id, detected)
+                self.club.save_event(event)
+            except (EventError, ValueError):
+                pass
+            self.active_event = None
+            if getattr(self, "bus", None) is not None:
+                self.bus.publish({
+                    "kind": "event_practice_end",
+                    "at": time.time(),
+                    "auto": bool(auto),
+                    "message": "Waktu latihan habis",
+                    "event_id": event_id,
+                    "stage_id": stage_id,
+                    "detected_entry_ids": detected,
+                })
+            return event
 
     def _maybe_persist_practice(self) -> None:
         """Checkpoint an active practice session for periodic cloud upload."""
@@ -229,6 +333,12 @@ class AppContext:
         self.practice.tick(race_status=self.race.status, track=self.race._track(),
                            idle_seconds=getattr(self.cfg, "idle_split_seconds", 120))
         self._maybe_persist_practice()
+        active = self.active_event or {}
+        if active.get("mode") == "practice":
+            ends_at = active.get("ends_at")
+            if self.race.status == "done" or (
+                    ends_at and time.time() >= float(ends_at)):
+                self._finish_event_practice(auto=True)
 
     @property
     def club(self):
@@ -361,6 +471,26 @@ def _event_entry_for_driver(event: dict, driver: dict) -> str:
                  if str(entry.get("member_id") or "") == member_id), "")
 
 
+def _event_entry_for_transponder(store, event: dict, transponder) -> str:
+    """Map a decoder transponder to one Event entry.
+
+    Direct entry transponders win; a member garage transponder is the
+    fallback so an Entry does not need to duplicate the garage value.
+    """
+    text = str(transponder if transponder is not None else "")
+    if not text:
+        return ""
+    for entry in event.get("entries") or []:
+        if str(entry.get("transponder") or "") == text:
+            return str(entry.get("id") or "")
+    member = store.member_for_transponder(transponder)
+    member_id = str((member or {}).get("id") or "")
+    if not member_id:
+        return ""
+    return next((str(entry.get("id") or "") for entry in event.get("entries") or []
+                 if str(entry.get("member_id") or "") == member_id), "")
+
+
 def _event_rows_from_race(event: dict, stage: dict, snapshot: dict) -> list:
     allowed = {str(value) for value in (stage.get("entry_ids") or [])}
     rows = []
@@ -410,7 +540,7 @@ def _event_laps_from_race(event: dict, stage: dict, snapshot: dict,
 
 
 def _event_state(store, event_id: str):
-    from .events import EventError, event_standings
+    from .events import EventError, event_standings, qualifying_standings
     event = store.event(event_id)
     if not event:
         raise ValueError("Event tidak ditemukan")
@@ -421,7 +551,11 @@ def _event_state(store, event_id: str):
         standings = event_standings(event, by_stage)
     except EventError:
         standings = []
-    return event, results, by_stage, standings
+    try:
+        qualifying = qualifying_standings(event, by_stage)
+    except EventError:
+        qualifying = []
+    return event, results, by_stage, standings, qualifying
 
 
 def make_handler(ctx: AppContext):
@@ -643,6 +777,7 @@ def make_handler(ctx: AppContext):
                     "cloud": ctx.cloud.status(),
                     "tracks": ctx.club.tracks(),
                     "members": ctx.club.members(),
+                    "classes": ctx.club.classes(),
                     "presets": ctx.club.presets(),
                     "ringkasan": ctx.club.ringkasan(),
                     "race": ctx.race.snapshot(),
@@ -655,6 +790,16 @@ def make_handler(ctx: AppContext):
 
             if path == "/api/members":
                 return self._json({"ok": True, "members": ctx.club.members()})
+
+            if path == "/api/classes":
+                return self._json({
+                    "ok": True,
+                    "classes": ctx.club.classes(
+                        include_inactive=str((qs.get("include_inactive")
+                                              or [""])[0]).lower()
+                        in ("1", "true", "yes")),
+                })
+
 
             if path == "/api/guest/capture":
                 result = ctx.guest_capture_result
@@ -758,6 +903,13 @@ def make_handler(ctx: AppContext):
                         ctx.decoder_manager.find_decoder() is not None)
                 return self._json(snap)
 
+            if path == "/api/event/checkin/status":
+                armed = getattr(ctx, "event_checkin", None)
+                if armed and time.time() >= float(armed.get("until") or 0):
+                    ctx.event_checkin = None
+                    armed = None
+                return self._json({"ok": True, "checkin": armed})
+
             if path == "/api/event/formats":
                 from .events import default_formats
                 return self._json({"ok": True, "formats": default_formats()})
@@ -778,13 +930,16 @@ def make_handler(ctx: AppContext):
                 if not event_id:
                     return self._err(400, "id Event wajib diisi")
                 try:
-                    event, results, _, standings = _event_state(ctx.club, event_id)
+                    event, results, _, standings, qualifying = _event_state(
+                        ctx.club, event_id)
                 except ValueError as exc:
                     return self._err(404, str(exc))
                 except Exception as exc:
                     return self._err(400, str(exc))
                 return self._json({"ok": True, "event": event, "results": results,
-                                   "standings": standings})
+                                   "standings": standings,
+                                   "qualifying": qualifying,
+                                   "active_event": getattr(ctx, "active_event", None)})
 
             if path == "/api/events":
                 return self._stream(qs)
@@ -1043,13 +1198,15 @@ def make_handler(ctx: AppContext):
                 except EventError as exc:
                     return self._err(409, str(exc))
                 saved = ctx.club.save_event(event)
-                _, result_rows, _, standings = _event_state(ctx.club, event_id)
+                _, result_rows, _, standings, qualifying = _event_state(
+                    ctx.club, event_id)
                 return self._json({"ok": True, "event": saved,
                                    "results": result_rows,
-                                   "standings": standings})
+                                   "standings": standings,
+                                   "qualifying": qualifying})
 
             if path == "/api/event/stage-entries":
-                from .events import EventError, find_stage
+                from .events import EventError, can_edit_stage_entries, find_stage
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 stage_id = str(data.get("stage_id") or "")
                 if not event_id or not stage_id:
@@ -1067,13 +1224,16 @@ def make_handler(ctx: AppContext):
                     stage = find_stage(event, stage_id)
                 except EventError as exc:
                     return self._err(404, str(exc))
-                if str(stage.get("status") or "") not in ("planned", "ready"):
-                    return self._err(409, "Reset hasil babak sebelum mengubah peserta")
+                allowed_edit, reason = can_edit_stage_entries(
+                    event, stage, override=bool(data.get("override")))
+                if not allowed_edit:
+                    return self._err(409, reason)
                 requested = [str(value) for value in (data.get("entry_ids") or [])]
                 if len(requested) != len(set(requested)):
                     return self._err(400, "Peserta babak tidak boleh ganda")
                 allowed = {str(entry.get("id")) for entry in (event.get("entries") or [])
-                           if str(entry.get("status") or "") != "withdrawn"
+                           if str(entry.get("status") or "") not in
+                           ("withdrawn", "rejected")
                            and str(entry.get("class_id") or "")
                            == str(stage.get("class_id") or "")}
                 invalid = [entry_id for entry_id in requested
@@ -1090,10 +1250,328 @@ def make_handler(ctx: AppContext):
                 }
                 stage["status"] = "ready" if requested else "planned"
                 saved = ctx.club.save_event(event)
-                _, result_rows, _, standings = _event_state(ctx.club, event_id)
+                _, result_rows, _, standings, qualifying = _event_state(
+                    ctx.club, event_id)
                 return self._json({"ok": True, "event": saved,
                                    "results": result_rows,
-                                   "standings": standings})
+                                   "standings": standings,
+                                   "qualifying": qualifying})
+
+            if path == "/api/class":
+                try:
+                    item = ctx.club.save_class(data.get("class")
+                                               if isinstance(data.get("class"), dict)
+                                               else data)
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                return self._json({"ok": True, "class": item,
+                                   "classes": ctx.club.classes()})
+
+            if path == "/api/class/delete":
+                class_id = str(data.get("class_id") or data.get("id") or "")
+                if not class_id:
+                    return self._err(400, "id kelas wajib diisi")
+                try:
+                    deleted = ctx.club.delete_class(class_id)
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                if not deleted:
+                    return self._err(404, "Kelas tidak ditemukan")
+                return self._json({"ok": True, "deleted": class_id,
+                                   "classes": ctx.club.classes()})
+
+            if path == "/api/event/practice/start":
+                from .events import (EventError, find_stage, phase_for_stage,
+                                     seed_stage, start_practice)
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                stage_id = str(data.get("stage_id") or "")
+                if not event_id or not stage_id:
+                    return self._err(400, "id Event dan id babak wajib diisi")
+                if getattr(ctx, "active_event", None):
+                    return self._err(409, "Masih ada babak Event yang aktif")
+                if ctx.race.status != "idle":
+                    return self._err(409, "Selesaikan race sebelum memulai latihan")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if event.get("published_at"):
+                    return self._err(409, "Event sudah dipublikasikan")
+                try:
+                    saved_results = ctx.club.event_stage_results(event_id)
+                    by_stage = {str(result.get("stage_id")): result.get("rows") or []
+                                for result in saved_results}
+                    seed_stage(event, by_stage, stage_id)
+                    stage = find_stage(event, stage_id)
+                    phase = phase_for_stage(event, stage)
+                    start_practice(event, stage_id)
+                    track = _event_track(ctx.club, event)
+                    peserta = _event_peserta(ctx.club, event, stage)
+                    minutes = int(phase.get("practice") or 0)
+                    race_cfg = _event_race_cfg(event, stage, phase)
+                    race_cfg.update({"name": f"Latihan - {stage.get('name') or ''}"[:100],
+                                     "target": "time", "value": minutes * 60,
+                                     "rank": "best"})
+                    ctx.race.set_track(track["id"])
+                    ctx.race.set_cfg(race_cfg)
+                    ctx.race.set_peserta(peserta)
+                    snap = ctx.race.mulai()
+                    ctx.club.save_event(event)
+                    class_name = next(
+                        (str(item.get("name") or "") for item in (event.get("classes") or [])
+                         if str(item.get("id")) == str(stage.get("class_id"))), "")
+                    ctx.active_event = {
+                        "event_id": event_id,
+                        "stage_id": stage_id,
+                        "event_name": event.get("name") or "",
+                        "stage_name": stage.get("name") or "",
+                        "class_name": class_name,
+                        "kind": stage.get("kind") or "",
+                        "group": stage.get("group") or "",
+                        "mode": "practice",
+                        "practice_minutes": minutes,
+                        "started_at": time.time(),
+                        "ends_at": time.time() + minutes * 60 + 15,
+                        "detected_entry_ids": [],
+                    }
+                    ctx.tick()
+                except (EventError, ValueError, TypeError) as exc:
+                    if ctx.race.status != "idle":
+                        try:
+                            ctx.race.buang()
+                            ctx.race.reset()
+                        except ValueError:
+                            pass
+                    ctx.active_event = None
+                    return self._err(409, str(exc))
+                return self._json({"ok": True, "event": event, "race": snap,
+                                   "active_event": ctx.active_event})
+
+            if path == "/api/event/practice/stop":
+                active = getattr(ctx, "active_event", None) or {}
+                event_id = str(data.get("event_id") or active.get("event_id") or "")
+                stage_id = str(data.get("stage_id") or active.get("stage_id") or "")
+                if active.get("mode") != "practice" \
+                        or active.get("event_id") != event_id \
+                        or active.get("stage_id") != stage_id:
+                    return self._err(409, "Tidak ada latihan Event yang berjalan")
+                ctx._finish_event_practice(auto=False)
+                event, results, _, standings, qualifying = _event_state(
+                    ctx.club, event_id)
+                return self._json({"ok": True, "event": event,
+                                   "results": results,
+                                   "standings": standings,
+                                   "qualifying": qualifying,
+                                   "active_event": ctx.active_event})
+
+            if path == "/api/event/practice/state":
+                active = getattr(ctx, "active_event", None) or {}
+                if active.get("mode") != "practice":
+                    return self._json({"ok": True, "active": False,
+                                       "active_event": active})
+                remaining = max(0, int(float(active.get("ends_at") or 0)
+                                       - time.time()))
+                return self._json({"ok": True, "active": True,
+                                   "remaining_s": remaining,
+                                   "detected_entry_ids":
+                                       active.get("detected_entry_ids") or [],
+                                   "race": ctx.race.snapshot(),
+                                   "active_event": active})
+
+            if path == "/api/event/registration":
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                action = str(data.get("action") or "").lower()
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if event.get("published_at"):
+                    return self._err(409, "Event sudah dipublikasikan")
+                if action not in ("open", "close"):
+                    return self._err(400, "Aksi registrasi harus open atau close")
+                if action == "open":
+                    if event.get("status") in ("completed",):
+                        return self._err(409, "Event sudah selesai")
+                    event["status"] = "registration"
+                    event["registration_closed_at"] = None
+                else:
+                    event["status"] = "registration_closed"
+                    event["registration_closed_at"] = time.time()
+                saved = ctx.club.save_event(event)
+                if ctx.cloud is not None:
+                    ctx.cloud.wake.set()
+                return self._json({"ok": True, "event": saved})
+
+            if path == "/api/event/entry-status":
+                from .events import find_stage
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                entry_id = str(data.get("entry_id") or "")
+                action = str(data.get("action") or "").lower()
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if event.get("published_at"):
+                    return self._err(409, "Event sudah dipublikasikan")
+                active = getattr(ctx, "active_event", None) or {}
+                if active.get("event_id") == event_id:
+                    return self._err(409, "Selesaikan babak Event sebelum mengubah peserta")
+                entry = next((item for item in event.get("entries") or []
+                              if str(item.get("id")) == entry_id), None)
+                if not entry:
+                    return self._err(404, "Peserta tidak ditemukan")
+                now = time.time()
+                if action == "approve":
+                    entry["status"] = "approved"
+                    entry["approved_at"] = now
+                elif action == "reject":
+                    entry["status"] = "rejected"
+                    entry["rejected_at"] = now
+                elif action == "checkin":
+                    entry["status"] = "checked_in"
+                    entry["checked_in_at"] = now
+                    entry["checkin_source"] = "manual"
+                elif action == "checkout":
+                    entry["status"] = "registered"
+                    entry["checked_in_at"] = None
+                    entry["checkin_source"] = ""
+                elif action == "withdraw":
+                    entry["status"] = "withdrawn"
+                    for stage in event.get("stages") or []:
+                        if str(stage.get("status") or "") not in ("planned", "ready"):
+                            if entry_id in (stage.get("entry_ids") or []):
+                                return self._err(
+                                    409, "Peserta sudah masuk babak yang berjalan")
+                    for stage in event.get("stages") or []:
+                        if str(stage.get("status") or "") in ("planned", "ready"):
+                            stage["entry_ids"] = [value for value in
+                                                  (stage.get("entry_ids") or [])
+                                                  if str(value) != entry_id]
+                            stage["grid"] = [value for value in (stage.get("grid") or [])
+                                             if str(value) != entry_id]
+                            if not stage["entry_ids"]:
+                                stage["status"] = "planned"
+                else:
+                    return self._err(400, "Aksi peserta tidak dikenal")
+                saved = ctx.club.save_event(event)
+                if ctx.cloud is not None:
+                    ctx.cloud.wake.set()
+                return self._json({"ok": True, "event": saved})
+
+            if path == "/api/event/entry":
+                from .events import normalize_event
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if event.get("published_at"):
+                    return self._err(409, "Event sudah dipublikasikan")
+                active = getattr(ctx, "active_event", None) or {}
+                if active.get("event_id") == event_id:
+                    return self._err(409, "Selesaikan babak Event sebelum mengubah peserta")
+                incoming = data.get("entry") if isinstance(data.get("entry"), dict) else data
+                entry_id = str(incoming.get("id") or "")
+                entries = list(event.get("entries") or [])
+                current = next((item for item in entries
+                                if str(item.get("id")) == entry_id), None)
+                if data.get("delete") or str(data.get("action") or "") == "delete":
+                    if not current:
+                        return self._err(404, "Peserta tidak ditemukan")
+                    for stage in event.get("stages") or []:
+                        if entry_id in (stage.get("entry_ids") or []) and \
+                                str(stage.get("status") or "") not in ("planned", "ready"):
+                            return self._err(409, "Peserta sudah masuk babak yang berjalan")
+                    event["entries"] = [item for item in entries
+                                        if str(item.get("id")) != entry_id]
+                    for stage in event.get("stages") or []:
+                        stage["entry_ids"] = [value for value in
+                                              (stage.get("entry_ids") or [])
+                                              if str(value) != entry_id]
+                        stage["grid"] = [value for value in (stage.get("grid") or [])
+                                         if str(value) != entry_id]
+                        if not stage["entry_ids"] and stage.get("status") == "ready":
+                            stage["status"] = "planned"
+                    saved = ctx.club.save_event(event)
+                    return self._json({"ok": True, "event": saved})
+                class_ids = {str(item.get("id")) for item in event.get("classes") or []}
+                class_id = str(incoming.get("class_id") or (current or {}).get("class_id") or "")
+                if class_id not in class_ids:
+                    return self._err(400, "Pilih kelas Event yang tersedia")
+                merged = dict(current or {})
+                merged.update(incoming)
+                merged["id"] = entry_id or str(uuid.uuid4())
+                merged["class_id"] = class_id
+                if not str(merged.get("name") or "").strip():
+                    return self._err(400, "Nama pembalap wajib diisi")
+                merged.setdefault("status", "registered")
+                if not current:
+                    entries.append(merged)
+                else:
+                    entries = [merged if str(item.get("id")) == entry_id else item
+                               for item in entries]
+                event["entries"] = entries
+                try:
+                    saved = ctx.club.save_event(normalize_event(event))
+                except (ValueError, TypeError) as exc:
+                    return self._err(400, str(exc))
+                if ctx.cloud is not None:
+                    ctx.cloud.wake.set()
+                return self._json({"ok": True, "event": saved})
+
+            if path == "/api/event/checkin/arm":
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if event.get("published_at"):
+                    return self._err(409, "Event sudah dipublikasikan")
+                if getattr(ctx, "active_event", None):
+                    return self._err(409, "Masih ada babak Event yang aktif")
+                try:
+                    minutes = int(data.get("minutes") or 10)
+                except (TypeError, ValueError):
+                    minutes = 10
+                minutes = max(1, min(minutes, 240))
+                ctx.event_checkin = {
+                    "event_id": event_id,
+                    "armed_at": time.time(),
+                    "until": time.time() + minutes * 60,
+                    "minutes": minutes,
+                    "detected_entry_ids": [],
+                }
+                return self._json({"ok": True, "checkin": ctx.event_checkin})
+
+            if path == "/api/event/checkin/status":
+                armed = getattr(ctx, "event_checkin", None)
+                if armed and time.time() >= float(armed.get("until") or 0):
+                    ctx.event_checkin = None
+                    armed = None
+                return self._json({"ok": True, "checkin": armed})
+
+            if path == "/api/event/checkin/stop":
+                ctx.event_checkin = None
+                return self._json({"ok": True, "checkin": None})
+
+            if path == "/api/event/stop":
+                active = getattr(ctx, "active_event", None) or {}
+                if active.get("mode") == "practice":
+                    return self._err(409, "Gunakan tombol latihan untuk menghentikan latihan")
+                event_id = str(data.get("event_id") or active.get("event_id") or "")
+                stage_id = str(data.get("stage_id") or active.get("stage_id") or "")
+                if active.get("event_id") != event_id \
+                        or active.get("stage_id") != stage_id:
+                    return self._err(409, "Tidak ada babak Event yang sedang berjalan")
+                if ctx.race.status not in ("live", "paused", "countdown"):
+                    return self._err(409, "Timing babak belum berjalan")
+                try:
+                    snap = ctx.race.selesai("Dihentikan operator")
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                event = ctx.club.event(event_id)
+                if event:
+                    stage = next((item for item in event.get("stages") or []
+                                  if str(item.get("id")) == stage_id), None)
+                    if stage and str(stage.get("status")) == "live":
+                        stage["status"] = "review"
+                    ctx.club.save_event(event)
+                return self._json({"ok": True, "race": snap, "event": event})
 
             if path == "/api/event/start":
                 from .events import (EventError, find_stage, phase_for_stage,
@@ -1154,7 +1632,7 @@ def make_handler(ctx: AppContext):
 
             if path == "/api/event/result":
                 from .events import (EventError, find_stage, mark_stage_saved,
-                                     phase_for_stage, stage_points)
+                                     phase_for_stage, score_round)
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 stage_id = str(data.get("stage_id") or "")
                 if not event_id or not stage_id:
@@ -1228,18 +1706,28 @@ def make_handler(ctx: AppContext):
                     phase = phase_for_stage(event, stage)
                 except EventError as exc:
                     return self._err(400, str(exc))
-                group_sizes = {
-                    str(item.get("group") or "A"): len(item.get("entry_ids") or [])
-                    for item in (event.get("stages") or [])
+                round_stages = [
+                    item for item in (event.get("stages") or [])
                     if str(item.get("phase_id")) == str(stage.get("phase_id"))
                     and str(item.get("class_id")) == str(stage.get("class_id"))
                     and int(item.get("round") or 0) == int(stage.get("round") or 0)
-                }
-                scored = stage_points(stage, normalized, phase,
-                                      group_sizes=group_sizes)
+                ]
+                round_results = {}
+                if len(round_stages) > 1:
+                    for item in ctx.club.event_stage_results(event_id):
+                        round_results[str(item.get("stage_id"))] = item.get("rows") or []
+                round_results[stage_id] = normalized
+                scored_by_stage = score_round(round_stages, round_results, phase)
+                scored = scored_by_stage.get(stage_id, [])
                 result = ctx.club.save_event_stage_result(
                     event_id, stage_id, str(stage.get("class_id") or ""),
                     scored, track_id=track_id, laps=laps or [])
+                for other_stage, other_rows in scored_by_stage.items():
+                    if other_stage == stage_id:
+                        continue
+                    if round_results.get(other_stage):
+                        ctx.club.update_event_stage_result_rows(
+                            event_id, other_stage, other_rows)
                 mark_stage_saved(event, stage_id,
                                  result_id=str(result.get("id") or ""))
                 ctx.club.save_event(event)
@@ -1253,9 +1741,10 @@ def make_handler(ctx: AppContext):
                     except ValueError:
                         pass
                     ctx.active_event = None
-                _, _, _, standings = _event_state(ctx.club, event_id)
+                _, _, _, standings, qualifying = _event_state(ctx.club, event_id)
                 return self._json({"ok": True, "event": event, "result": result,
-                                   "standings": standings})
+                                   "standings": standings,
+                                   "qualifying": qualifying})
 
             if path == "/api/event/cancel":
                 from .events import EventError, cancel_stage
@@ -1286,10 +1775,12 @@ def make_handler(ctx: AppContext):
                 if active_match:
                     ctx.active_event = None
                 ctx.tick()
-                _, result_rows, _, standings = _event_state(ctx.club, event_id)
+                _, result_rows, _, standings, qualifying = _event_state(
+                    ctx.club, event_id)
                 return self._json({"ok": True, "event": saved,
                                    "results": result_rows,
-                                   "standings": standings})
+                                   "standings": standings,
+                                   "qualifying": qualifying})
 
             if path == "/api/event/publish":
                 from .events import EventError, publish_event
@@ -1333,7 +1824,9 @@ def make_handler(ctx: AppContext):
                 try:
                     stage = find_stage(event, stage_id)
                     later = [str(item.get("id")) for item in (event.get("stages") or [])
-                             if int(item.get("sequence") or 0)
+                             if str(item.get("class_id") or "")
+                             == str(stage.get("class_id") or "")
+                             and int(item.get("sequence") or 0)
                              > int(stage.get("sequence") or 0)]
                     reset_stage(event, stage_id, force=bool(data.get("force")))
                 except EventError as exc:

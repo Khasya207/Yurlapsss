@@ -11,7 +11,8 @@ import uuid
 
 from .member_sync import _read_all
 
-EDITABLE_STATUSES = ("draft", "registration")
+EDITABLE_STATUSES = ("draft", "registration", "registration_closed",
+                     "scheduled")
 
 
 def remote_event_id(club_id: str, local_id: str) -> str:
@@ -85,8 +86,10 @@ def _remote_entry(entry: dict, class_ids: set) -> dict | None:
         "nick": str(entry.get("nick") or "")[:80],
         "tts_name": str(entry.get("tts_name") or "")[:120],
         "transponder": str(entry.get("transponder") or ""),
+        "car_id": str(entry.get("car_id") or "")[:80],
         "car_class": str(entry.get("car_class") or "")[:80],
         "car_brand": str(entry.get("car_brand") or "")[:80],
+        "car_model": str(entry.get("car_model") or "")[:80],
         "status": "registered",
         "source": str(entry.get("source") or "guest")[:20],
         "seed": None,
@@ -107,7 +110,7 @@ def merge_remote_event(store, local_document: dict, remote_document: dict) -> tu
     class_ids = {str(item.get("id")) for item in (document.get("classes") or [])}
     by_id = {str(item.get("id")): item for item in entries}
     identities = {_entry_identity(item) for item in entries
-                  if str(item.get("status") or "") != "withdrawn"}
+                  if str(item.get("status") or "") not in ("withdrawn", "rejected")}
     changed = False
     for raw in remote_document.get("entries") or []:
         if not isinstance(raw, dict):

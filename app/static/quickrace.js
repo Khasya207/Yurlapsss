@@ -24,6 +24,10 @@ function fmtClock(ms){
   const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, d = Math.floor((ms % 1000) / 100);
   return `${pad(m)}:${pad(s)}.${d}`;
 }
+function fmtDurationSeconds(value){
+  const total = Math.max(0, Math.round(Number(value) || 0));
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor(total % 3600 / 60))}:${pad(total % 60)}`;
+}
 function fmtTgl(ts){
   if(!ts) return '—';
   const d = new Date(ts > 1e11 ? ts : ts * 1000);
@@ -94,11 +98,16 @@ async function api(path, body){
    STATE LOKAL UI
    ========================================================================== */
 const DATA = {
-  club:null, ringkasan:{}, track:[], member:[], preset:[],
+  club:null, ringkasan:{}, track:[], member:[], preset:[], classes:[],
   activeEvent:null, events:[], eventFormats:{}, eventCurrent:null,
-  eventResults:[], eventStandings:[], eventDirty:false,
+  eventResults:[], eventStandings:[], eventQualifying:[], eventDirty:false,
   eventTab:'setup', eventClassFilter:null, eventBusy:false,
-  eventStageEdit:null, eventStageDraft:[]
+  eventStageEdit:null, eventStageDraft:[], eventStageFilter:'all',
+  eventTimingStage:null, eventLastActiveId:null, classCatalogOpen:false,
+  classDraft:null, classEditingId:null, eventCheckin:null,
+  eventPracticeState:null, eventPracticeWasActive:false,
+  eventPracticeNotice:null, eventPracticeEnd:null, eventPracticeStopping:false,
+  eventStageOverride:false
 };
 const state = { trackId:null, presetId:null, peserta:[] };
 let sesi = null;        // snapshot dari server
@@ -134,6 +143,7 @@ async function muatAwal(){
   DATA.ringkasan = b.ringkasan || {};
   DATA.track = b.tracks || [];
   DATA.member = b.members || [];
+  DATA.classes = b.classes || [];
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
   sesi = b.race;
@@ -157,10 +167,13 @@ function pulihkanPeserta(){
 }
 
 async function segarkanSesi(){
+  const previousActive = DATA.activeEvent;
   const r = await api('/api/race/state');
   sesi = r.race;
   DATA.activeEvent = r.active_event || null;
-  if(window.YurLapsEvents) window.YurLapsEvents.race(sesi);
+  if(previousActive?.mode === 'practice' && !DATA.activeEvent)
+    DATA.eventPracticeEnd = previousActive;
+  if(window.YurLapsEvents) window.YurLapsEvents.race(sesi, DATA.activeEvent);
   return sesi;
 }
 
@@ -646,9 +659,13 @@ async function refreshRace(){
   if(racePollBusy)return;racePollBusy=true;
   const before=sesi?.status;
   try{
-    await segarkanSesi();renderChips();renderWarnings();renderBoard();renderDetail();renderLog();renderTombol();renderRaceStatus();
+    await segarkanSesi();
+    await handleEventPracticeAutoEnd();
+    await refreshEventTiming();
+    renderChips();renderWarnings();renderBoard();renderDetail();renderLog();renderTombol();renderRaceStatus();
     if(!$('modalLap').hidden)renderLapModal();
-    if(before!=='done'&&sesi.status==='done')selesaiTampil();
+    if(before!=='done'&&sesi.status==='done'
+        &&DATA.activeEvent?.mode!=='practice'&&!DATA.eventPracticeEnd)selesaiTampil();
   }catch(e){$('qrLead').textContent=e.message;}finally{racePollBusy=false;}
 }
 
@@ -664,6 +681,7 @@ async function selesai(alasan){
 
 function bukaFinish(){
   if(!sesi || !['live','paused','countdown'].includes(sesi.status)) return;
+  if(DATA.activeEvent?.mode === 'practice'){ stopEventPractice(); return; }
   if(DATA.activeEvent){
     const a = DATA.activeEvent;
     if(confirm('Stop timing babak ' + (a.stage_name || 'Event')
@@ -1812,13 +1830,18 @@ function renderHistFilter(){
 }
 
 async function muatUlangData(){
+  const previousActive = DATA.activeEvent;
   const b = await api('/api/club/bootstrap');
   DATA.club = b.club || {};
   DATA.ringkasan = b.ringkasan || {};
   DATA.track = b.tracks || [];
   DATA.member = b.members || [];
+  DATA.classes = b.classes || [];
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
+  if(previousActive?.mode === 'practice' && !DATA.activeEvent
+      && !DATA.eventPracticeStopping)
+    DATA.eventPracticeEnd = previousActive;
   sesi = b.race;
   if(!DATA.track.some(t => t.id === state.trackId)){
     state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
@@ -2006,21 +2029,32 @@ $('sesiPdf').onclick=async()=>{
    its result is archived only through /api/event/result.
    ========================================================================== */
 const EVENT_STATUS_LABEL = {
-  draft:'Draft', registration:'Pendaftaran', running:'Berjalan', completed:'Selesai'
+  draft:'Draft', registration:'Pendaftaran', registration_closed:'Pendaftaran ditutup',
+  scheduled:'Terjadwal', running:'Berjalan', completed:'Selesai'
 };
 const EVENT_STAGE_LABEL = {
-  planned:'Belum siap', ready:'Siap', live:'Live', review:'Review',
-  saved:'Tersimpan', locked:'Terkunci', published:'Publik',
-  cancelled:'Dibatalkan'
+  planned:'Belum siap', ready:'Siap', practice:'Latihan', practice_done:'Latihan selesai',
+  live:'Live', review:'Review', saved:'Tersimpan', locked:'Terkunci',
+  published:'Publik', cancelled:'Dibatalkan'
 };
 const EVENT_ENTRY_LABEL = {
-  registered:'Terdaftar', approved:'Disetujui', checked_in:'Hadir', withdrawn:'Mundur'
+  registered:'Terdaftar', approved:'Disetujui', checked_in:'Hadir',
+  withdrawn:'Mundur', rejected:'Ditolak'
 };
+const EVENT_ENTRY_INACTIVE = ['withdrawn', 'rejected'];
+const EVENT_STAGE_ACTIVE = ['practice', 'practice_done', 'live', 'review'];
 const EVENT_PHASE_KIND = { qualifying:'Kualifikasi', heat:'Heat', final:'Final' };
 const EVENT_PHASE_ORDER = { qualifying:0, heat:1, final:2 };
 const EVENT_RANK_LABEL = {
-  best:'Lap tercepat', result:'Total waktu', position:'Posisi lintasan',
-  top3:'Rata-rata 3 lap', top5:'Rata-rata 5 lap'
+  result:'Total waktu', best:'Lap tercepat', top3:'Rata-rata 3 lap',
+  top5:'Rata-rata 5 lap', position:'Posisi lintasan'
+};
+const EVENT_RANK_HELP = {
+  result:'Total waktu dari clock mulai sampai finis. Jumlah lap tetap menjadi urutan pertama.',
+  best:'Satu lap penuh tercepat. Lap pembuka tidak dihitung.',
+  top3:'Rata-rata tiga lap penuh tercepat. Butuh minimal tiga lap nyata.',
+  top5:'Rata-rata lima lap penuh tercepat. Butuh minimal lima lap nyata.',
+  position:'Posisi lintasan saat crossing. Pilihan lama; gunakan Total waktu untuk race modern.'
 };
 const EVENT_SEED_LABEL = {
   registration:'Urutan pendaftaran', random:'Acak', manual:'Manual',
@@ -2055,7 +2089,28 @@ function eventEntryName(event, id){
   return item ? (item.nick || item.name || item.id) : String(id || '—');
 }
 function eventActiveEntries(event){
-  return (event.entries || []).filter(item => item.status !== 'withdrawn');
+  return (event.entries || []).filter(item =>
+    !EVENT_ENTRY_INACTIVE.includes(String(item.status || '')));
+}
+function eventStageIsActive(stage){
+  return EVENT_STAGE_ACTIVE.includes(String(stage?.status || ''));
+}
+function eventPracticeMinutes(event, stage){
+  const phase = eventPhaseById(event, stage?.phase_id);
+  return Math.max(0, Number(phase?.practice) || 0);
+}
+function eventPracticeDetected(event, stage){
+  const active = DATA.eventPracticeState;
+  if(DATA.activeEvent?.mode === 'practice'
+      && String(DATA.activeEvent.stage_id) === String(stage?.id)
+      && active?.detected_entry_ids)
+    return active.detected_entry_ids.map(String);
+  return (stage?.practice?.detected_entry_ids || []).map(String);
+}
+function eventPracticeMissing(event, stage){
+  if(String(stage?.status) !== 'practice_done') return [];
+  const detected = new Set(eventPracticeDetected(event, stage));
+  return (stage.entry_ids || []).map(String).filter(id => !detected.has(id));
 }
 function eventPhaseById(event, id){
   return (event.format?.phases || []).find(item => String(item.id) === String(id)) || null;
@@ -2069,10 +2124,7 @@ function eventMemberForEntry(entry){
 }
 function eventPhaseTargetText(phase){
   if(!phase) return '—';
-  if(phase.target === 'time'){
-    const minutes = Math.round((Number(phase.value) || 0) / 6) / 10;
-    return String(minutes).replace('.', ',') + ' menit';
-  }
+  if(phase.target === 'time') return fmtDurationSeconds(phase.value);
   return (Number(phase.value) || 0) + ' lap';
 }
 function eventFormatSummary(format){
@@ -2125,6 +2177,8 @@ function updateEventHeader(){
   badge.textContent = eventStatusLabel(status);
   badge.className = 'event-status ' + status;
   $('eventStageCount').textContent = (event.stages || []).length;
+  const entryCount = $('eventEntryCount');
+  if(entryCount) entryCount.textContent = eventActiveEntries(event).length;
   const generate = $('eventGenerate');
   if(generate){
     generate.style.display = event.published_at ? 'none' : '';
@@ -2151,7 +2205,7 @@ function updateEventHeader(){
 function renderEventTabs(){
   document.querySelectorAll('.event-tabs [data-etab]').forEach(button =>
     button.classList.toggle('on', button.dataset.etab === DATA.eventTab));
-  ['setup','stages','standings'].forEach(tab => {
+  ['setup','driver','stages','standings'].forEach(tab => {
     const panel = $('eventTab-' + tab);
     if(panel) panel.hidden = tab !== DATA.eventTab;
   });
@@ -2273,11 +2327,20 @@ async function openEvent(eventId){
   DATA.eventCurrent = data.event;
   DATA.eventResults = data.results || [];
   DATA.eventStandings = data.standings || [];
+  DATA.eventQualifying = data.qualifying || [];
+  DATA.activeEvent = data.active_event || DATA.activeEvent || null;
   DATA.eventDirty = false;
   DATA.eventTab = 'setup';
   DATA.eventClassFilter = null;
+  DATA.eventStageFilter = 'all';
   DATA.eventStageEdit = null;
   DATA.eventStageDraft = [];
+  DATA.eventStageOverride = false;
+  DATA.eventTimingStage = DATA.activeEvent
+    && String(DATA.activeEvent.event_id) === String(eventId)
+    ? DATA.activeEvent.stage_id : null;
+  DATA.eventPracticeState = null;
+  DATA.eventPracticeNotice = null;
   prepareEventLocation(DATA.eventCurrent);
   $('eventListPane').hidden = true;
   $('eventDetailPane').hidden = false;
@@ -2292,8 +2355,13 @@ async function reloadCurrentEvent(keepTab){
   DATA.eventCurrent = data.event;
   DATA.eventResults = data.results || [];
   DATA.eventStandings = data.standings || [];
+  DATA.eventQualifying = data.qualifying || [];
+  DATA.activeEvent = data.active_event || null;
   DATA.eventDirty = false;
   DATA.eventTab = tab;
+  if(DATA.eventTimingStage && !(DATA.eventCurrent.stages || []).some(stage =>
+      String(stage.id) === String(DATA.eventTimingStage)))
+    DATA.eventTimingStage = null;
   prepareEventLocation(DATA.eventCurrent);
   renderEventDetail();
 }
@@ -2304,8 +2372,12 @@ function closeEventDetail(force){
   DATA.eventCurrent = null;
   DATA.eventResults = [];
   DATA.eventStandings = [];
+  DATA.eventQualifying = [];
   DATA.eventStageEdit = null;
   DATA.eventStageDraft = [];
+  DATA.eventTimingStage = null;
+  DATA.eventPracticeState = null;
+  DATA.eventPracticeNotice = null;
   $('eventDetailPane').hidden = true;
   $('eventListPane').hidden = false;
   renderEventList();
@@ -2316,6 +2388,7 @@ function renderEventDetail(){
   if(!event) return;
   updateEventHeader();
   renderEventSetup();
+  renderEventDrivers();
   renderEventStages();
   renderEventStandings();
   renderEventTabs();
@@ -2370,7 +2443,9 @@ document.querySelectorAll('.event-tabs [data-etab]').forEach(button => {
     if(DATA.eventTab !== 'stages'){
       DATA.eventStageEdit = null;
       DATA.eventStageDraft = [];
+      DATA.eventStageOverride = false;
     }
+    if(DATA.eventTab === 'driver') refreshEventCheckin();
     if(DATA.eventTab === 'stages') renderEventStages();
     if(DATA.eventTab === 'standings') renderEventStandings();
     renderEventTabs();
@@ -2488,7 +2563,7 @@ function eventSetupWarnings(event){
     for(const stage of stages.filter(item => ['planned','ready'].includes(String(item.status)))){
       for(const entryId of stage.entry_ids || []){
         const entry = (event.entries || []).find(item => String(item.id) === String(entryId));
-        if(!entry || entry.status === 'withdrawn'
+        if(!entry || EVENT_ENTRY_INACTIVE.includes(String(entry.status || ''))
             || String(entry.class_id) !== String(stage.class_id)){
           unavailable.push(`${stage.name || 'Babak'}: ${entry ? (entry.nick || entry.name || entryId) : entryId}`);
         }
@@ -2525,51 +2600,70 @@ function renderEventSetup(){
   );
   const warnings = eventSetupWarnings(event);
   const classes = event.classes || [];
-  const entries = event.entries || [];
-  const active = eventActiveEntries(event);
-
-  const classRows = classes.map(klass => `
-    <div class="event-class-row">
-      <div><input data-class-name="${esc(klass.id)}" data-class-id="${esc(klass.id)}"
-        value="${esc(klass.name || '')}" maxlength="80" aria-label="Nama kelas"${lock}></div>
-      <button class="btn sm danger" type="button" data-event-class-remove="${esc(klass.id)}"${lock}>Hapus</button>
-    </div>`).join('');
-
-  const entryRows = entries.map(entry => {
-    const member = eventMemberForEntry(entry);
-    const linked = !!member;
-    const tps = (member?.transponder || []).map(String);
-    if(entry.transponder != null && entry.transponder !== ''
-        && !tps.includes(String(entry.transponder))) tps.unshift(String(entry.transponder));
-    const tpOptions = (tps.length ? tps : ['']).map(tp =>
-      `<option value="${esc(tp)}"${String(entry.transponder || '') === String(tp) ? ' selected' : ''}>${tp === '' ? 'Belum dipilih' : 'TP ' + esc(tp)}</option>`
-    ).join('');
-    const statusOptions = Object.entries(EVENT_ENTRY_LABEL).map(([value, label]) =>
-      `<option value="${value}"${entry.status === value ? ' selected' : ''}>${label}</option>`
-    ).join('');
-    const classOptions = classes.map(klass =>
-      `<option value="${esc(klass.id)}"${String(entry.class_id) === String(klass.id) ? ' selected' : ''}>${esc(klass.name)}</option>`
-    ).join('');
-    const memberOptions = [['', 'Hubungkan member lokal…']].concat(
-      DATA.member.filter(item => item.status === 'active')
-        .map(item => [item.id, (item.nick || item.name) + ' · ' + (item.transponder || []).length + ' TP'])
-    );
-    return `<div class="event-entry-row">
-      <div class="event-entry-name">
-        <b>${esc(entry.nick || entry.name || 'Peserta')}</b>
-        <small>${esc(entry.name || '')} · ${esc(eventClassLabel(event, entry.class_id))} · ${esc(EVENT_ENTRY_LABEL[entry.status] || entry.status)}</small>
-        ${!linked ? `<div class="event-entry-warn">Belum terhubung ke member lokal.</div>
-          <select data-entry-link="${esc(entry.id)}"${lock}>${eventOptions(memberOptions, '')}</select>` : ''}
-        ${linked && entry.transponder != null && entry.transponder !== ''
-          && !(member.transponder || []).map(String).includes(String(entry.transponder))
-          ? '<div class="event-entry-warn">Transponder tidak terdaftar pada member ini.</div>' : ''}
-      </div>
-      <select class="event-entry-class" data-entry-class="${esc(entry.id)}" aria-label="Kelas peserta"${lock}>${classOptions}</select>
-      <select class="event-entry-tp" data-entry-tp="${esc(entry.id)}" aria-label="Transponder peserta"${lock}>${tpOptions}</select>
-      <select class="event-entry-status" data-entry-status="${esc(entry.id)}" aria-label="Status peserta"${lock}>${statusOptions}</select>
-      <button class="btn sm danger" type="button" data-event-entry-remove="${esc(entry.id)}"${lock}>Hapus</button>
+  const catalog = DATA.classes || [];
+  const catalogById = new Map(catalog.map(item => [String(item.id), item]));
+  const availableClasses = catalog.filter(item =>
+    !classes.some(klass => String(klass.id) === String(item.id)));
+  const classUsage = id => (event.entries || []).filter(entry =>
+    String(entry.class_id) === String(id)).length;
+  const classStageUsage = id => (event.stages || []).some(stage =>
+    String(stage.class_id) === String(id));
+  const classRows = classes.map(klass => {
+    const catalogItem = catalogById.get(String(klass.id));
+    const meta = catalogItem
+      ? [catalogItem.scale, catalogItem.surface, catalogItem.drive,
+         catalogItem.power, catalogItem.motor, catalogItem.ruleset].filter(Boolean).join(' · ')
+      : 'Kelas dari Event lama · tambahkan padanan di katalog untuk data baru.';
+    const used = classUsage(klass.id);
+    const stageUsed = classStageUsage(klass.id);
+    return `<div class="event-class-row">
+      <div><b>${esc(klass.name || 'Kelas')}</b><small>${esc(meta || 'Tanpa detail')}</small></div>
+      <span class="event-class-count">${used} driver</span>
+      <button class="btn sm danger" type="button" data-event-class-remove="${esc(klass.id)}"
+        title="${stageUsed ? 'Kelas sudah dipakai jadwal babak' : used ? 'Kelas masih dipakai peserta' : 'Keluarkan kelas dari Event'}"
+        ${lock || stageUsed || used ? ' disabled' : ''}>Hapus</button>
     </div>`;
   }).join('');
+
+  const classDraft = DATA.classDraft || {};
+  const classForm = DATA.classCatalogOpen ? `
+    <div class="event-catalog">
+      <div class="event-catalog-head">
+        <b>${DATA.classEditingId ? 'Ubah kelas katalog' : 'Kelas baru di katalog club'}</b>
+        <span class="note">ID kelas stabil dipakai Event dan garage.</span>
+      </div>
+      <div class="event-form-grid three">
+        <div class="field"><label>Nama kelas</label><input id="classCatalogName" maxlength="80"
+          value="${esc(classDraft.name || '')}" placeholder="1/10 Buggy 17.5T"></div>
+        <div class="field"><label>Skala</label><input id="classCatalogScale" maxlength="40"
+          value="${esc(classDraft.scale || '')}" placeholder="1/10"></div>
+        <div class="field"><label>Permukaan</label><input id="classCatalogSurface" maxlength="40"
+          value="${esc(classDraft.surface || '')}" placeholder="Offroad / aspal"></div>
+        <div class="field"><label>Penggerak</label><input id="classCatalogDrive" maxlength="40"
+          value="${esc(classDraft.drive || '')}" placeholder="2WD / 4WD"></div>
+        <div class="field"><label>Power</label><input id="classCatalogPower" maxlength="40"
+          value="${esc(classDraft.power || '')}" placeholder="17.5T / Open"></div>
+        <div class="field"><label>Motor</label><input id="classCatalogMotor" maxlength="60"
+          value="${esc(classDraft.motor || '')}" placeholder="Brushless 17.5T"></div>
+        <div class="field"><label>Ruleset</label><input id="classCatalogRules" maxlength="80"
+          value="${esc(classDraft.ruleset || '')}" placeholder="IFMAR / club"></div>
+        <div class="field"><label>Urutan</label><input id="classCatalogSort" type="number" step="1"
+          value="${esc(classDraft.sort_order ?? 0)}"></div>
+      </div>
+      <div class="event-inline" style="margin-top:9px">
+        <button class="btn sm primary" type="button" data-class-save>${DATA.classEditingId ? 'Simpan perubahan' : 'Tambah ke katalog'}</button>
+        ${DATA.classEditingId ? '<button class="btn sm" type="button" data-class-cancel>Batal ubah</button>' : ''}
+      </div>
+      <div class="event-catalog-list">
+        ${catalog.length ? catalog.map(item => `
+          <div class="event-catalog-row">
+            <div><b>${esc(item.name)}</b><small>${esc([item.scale,item.surface,item.drive,item.power,item.motor,item.ruleset].filter(Boolean).join(' · ') || item.key)}</small></div>
+            <button class="btn sm" type="button" data-class-edit="${esc(item.id)}">Ubah</button>
+            <button class="btn sm danger" type="button" data-class-delete="${esc(item.id)}">Hapus</button>
+          </div>`).join('')
+          : '<div class="event-empty-soft">Katalog masih kosong. Buat kelas club pertama di atas.</div>'}
+      </div>
+    </div>` : '';
 
   const format = event.format || eventFallbackFormat();
   const phaseCards = (format.phases || []).map((phase, index) =>
@@ -2617,25 +2711,35 @@ function renderEventSetup(){
     </div>
 
     <section class="event-section">
-      <h3>Kelas <span class="event-section-note">${classes.length} kelas</span></h3>
-      <div class="event-classes">${classRows || '<div class="event-empty-soft">Belum ada kelas. Minimal satu kelas diperlukan untuk membuat babak.</div>'}</div>
-      ${published ? '' : `<div class="event-inline" style="margin-top:9px">
-        <input id="eventNewClass" maxlength="80" placeholder="Nama kelas, contoh 1/10 Buggy">
-        <button class="btn sm" type="button" data-event-class-add>Tambah kelas</button>
-      </div>`}
+      <h3>Kelas Event <span class="event-section-note">${classes.length} kelas · katalog club</span></h3>
+      <div class="event-class-picker">
+        <div class="field" style="flex:1;min-width:190px">
+          <label>Tambah kelas dari katalog</label>
+          <select id="eventClassCatalog"${lock}>
+            <option value="">${availableClasses.length ? 'Pilih kelas katalog…' : 'Semua kelas katalog sudah dipakai'}</option>
+            ${availableClasses.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}
+          </select>
+        </div>
+        <button class="btn sm primary" type="button" data-event-class-add
+          ${lock || !availableClasses.length ? ' disabled' : ''}>Tambahkan ke Event</button>
+        <button class="btn sm" type="button" data-class-catalog-toggle${lock}>${DATA.classCatalogOpen ? 'Tutup katalog' : 'Kelola katalog kelas'}</button>
+      </div>
+      <div class="event-classes" style="margin-top:9px">${classRows || '<div class="event-empty-soft">Belum ada kelas. Buat kelas club di katalog, lalu tambahkan ke Event.</div>'}</div>
+      ${classForm}
+      <p class="note">Kelas Event selalu memakai <b>class_id</b> dari katalog. Nama kelas tidak dapat diketik bebas di Event atau peserta.</p>
     </section>
 
     <section class="event-section">
-      <h3>Peserta <span class="event-section-note">${active.length} aktif · ${entries.length} terdaftar</span></h3>
-      ${published ? '' : `<div class="event-form-grid three">
-        <div class="field"><label>Member lokal</label><select id="eventEntryMember"></select></div>
-        <div class="field"><label>Kelas</label><select id="eventEntryClass"></select></div>
-        <div class="field"><label>Transponder</label>
-          <div class="event-inline"><select id="eventEntryTp" style="flex:1;min-width:100px"></select>
-          <button class="btn sm primary" type="button" data-event-entry-add>Tambah</button></div>
-        </div>
-      </div>`}
-      <div class="event-entries" style="margin-top:10px">${entryRows || '<div class="event-empty-soft">Belum ada peserta. Tambahkan member lokal yang sudah memiliki transponder.</div>'}</div>
+      <h3>Race day <span class="event-section-note">Latihan, check-in, dan pengamanan final</span></h3>
+      <div class="event-form-grid three">
+        <div class="field"><label class="event-check-row"><input type="checkbox" data-evt="settings.practice_checkin"${event.settings?.practice_checkin !== false ? ' checked' : ''}${lock}> Check-in dari latihan</label>
+          <button type="button" class="help" data-help="Peserta yang transpondernya terdeteksi saat latihan otomatis ditandai hadir. Matikan bila check-in hanya manual." aria-label="Penjelasan check-in latihan">?</button></div>
+        <div class="field"><label class="event-check-row"><input type="checkbox" data-evt="settings.require_checkin"${event.settings?.require_checkin ? ' checked' : ''}${lock}> Wajib check-in</label>
+          <button type="button" class="help" data-help="Babak tidak dapat dimulai bila masih ada peserta yang belum check-in. Pesan akan menyebut nama peserta yang belum hadir." aria-label="Penjelasan wajib check-in">?</button></div>
+        <div class="field"><label class="event-check-row"><input type="checkbox" data-evt="settings.allow_final_override"${event.settings?.allow_final_override ? ' checked' : ''}${lock}> Izinkan override Final</label>
+          <button type="button" class="help" data-help="Membuka tombol override peserta Final sebelum Final dimulai. Setelah Final berjalan, peserta tidak dapat diubah lagi." aria-label="Penjelasan override Final">?</button></div>
+      </div>
+      <p class="note">Latihan berjalan per babak dan tidak pernah otomatis memulai race. Lap latihan tidak masuk hasil Event.</p>
     </section>
 
     <section class="event-section">
@@ -2657,7 +2761,21 @@ function renderEventSetup(){
         <button class="btn primary" type="button" data-event-save>Simpan Event</button>`}
       </div>
     </div>`;
-  refreshEventEntryPicker();
+}
+function eventDurationPicker(index, value, lock){
+  const total = Math.max(0, Math.round(Number(value) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const seconds = total % 60;
+  const part = (unit, amount, label) =>
+    `<label><input type="number" min="0" max="${unit === 'h' ? 24 : 59}" step="1"
+      data-event-duration="${index}" data-duration-unit="${unit}" value="${amount}"
+      inputmode="numeric" aria-label="${label}"${lock}><span class="unit">${label}</span></label>`;
+  return `<div class="timer event-duration" data-event-duration-box="${index}">
+    ${part('h', hours, 'Jam')}<span class="colon">:</span>
+    ${part('m', minutes, 'Menit')}<span class="colon">:</span>
+    ${part('s', seconds, 'Detik')}
+  </div>`;
 }
 function renderEventPhaseCard(event, phase, index, published){
   const lock = published ? ' disabled' : '';
@@ -2667,17 +2785,14 @@ function renderEventPhaseCard(event, phase, index, published){
   const seed = phase.seed || {};
   const drop = phase.drop || {};
   const advance = phase.advance || {mode:'all', top_n:1, fastest:0};
-  const kindOptions = eventOptions([['qualifying','Kualifikasi'],['heat','Heat'],['final','Final']], phase.kind);
   const sessionValue = Number(phase.sessions) || 1;
-  const targetValue = phase.target === 'time'
-    ? Math.round((Number(phase.value) || 0) / 6) / 10
-    : (Number(phase.value) || 1);
-  const targetLabel = phase.target === 'time' ? 'Target (menit)' : 'Target (lap)';
+  const targetValue = Math.max(1, Number(phase.value) || 1);
   const seedBest = seed.best_of == null ? '' : seed.best_of;
   const groupCount = groups.count == null ? '' : groups.count;
   const countChecked = points.count && points.mode !== 'none' ? ' checked' : '';
   const countLocked = published || points.mode === 'none' ? ' disabled' : '';
   const enableAdvance = phase.kind !== 'final';
+  const practiceValue = Math.max(0, Number(phase.practice) || 0);
   return `<article class="event-phase" data-phase-index="${index}">
     <div class="event-phase-head">
       <span class="event-kind">${esc(EVENT_PHASE_KIND[phase.kind] || phase.kind)}</span>
@@ -2688,25 +2803,71 @@ function renderEventPhaseCard(event, phase, index, published){
       </span>
     </div>
     <div class="event-phase-body">
-      <div class="event-form-grid three">
-        <div class="field"><label>Jenis fase</label><select disabled>${kindOptions}</select></div>
-        <div class="field"><label>Nama fase</label><input data-evt="${path}.name" value="${esc(phase.name || '')}" maxlength="80"${lock}></div>
+      <div class="event-form-grid">
+        <div class="field span2"><label>Nama fase</label><input data-evt="${path}.name" value="${esc(phase.name || '')}" maxlength="80"${lock}></div>
         <div class="field"><label>Jumlah sesi</label><input type="number" min="1" max="20" step="1" data-evt="${path}.sessions" value="${sessionValue}"${lock}></div>
       </div>
       <div class="event-form-grid three">
-        <div class="field"><label>Target</label><select data-event-phase-target="${index}"${lock}>
+        <div class="field">
+          <div class="field-label"><label>Target</label>
+            <button type="button" class="help" data-help="Batas waktu memakai hh:mm:ss dan dihitung dari clock start. Jumlah lap menyelesaikan race setelah driver mencapai lap target." aria-label="Penjelasan target">?</button></div>
+          <select data-event-phase-target="${index}"${lock}>
           ${eventOptions([['time','Batas waktu'],['laps','Jumlah lap']], phase.target)}</select></div>
-        <div class="field"><label>${targetLabel}</label><input type="number" min="0.1" step="${phase.target === 'time' ? '0.5' : '1'}"
-          data-event-phase-value="${index}" value="${targetValue}"${lock}></div>
-        <div class="field"><label>Peringkat</label><select data-evt="${path}.rank"${lock}>
-          ${eventOptions(Object.entries(EVENT_RANK_LABEL), phase.rank)}</select></div>
+        <div class="field"><label>${phase.target === 'time' ? 'Batas waktu (hh:mm:ss)' : 'Target lap'}</label>
+          ${phase.target === 'time'
+            ? eventDurationPicker(index, phase.value, lock)
+            : `<input type="number" min="1" step="1" data-event-phase-value="${index}" value="${targetValue}"${lock}>`}</div>
+        <div class="field">
+          <div class="field-label"><label>Peringkat</label>
+            <button type="button" class="help" data-help="${esc(EVENT_RANK_HELP[phase.rank] || '')}" aria-label="Penjelasan peringkat">?</button></div>
+          <select data-evt="${path}.rank"${lock}>
+            ${eventOptions(Object.entries(EVENT_RANK_LABEL), phase.rank)}</select></div>
       </div>
       <div class="event-form-grid three">
-        <div class="field"><label>Mode poin</label><select data-evt="${path}.points.mode"${lock}>
+        <div class="field">
+          <div class="field-label"><label>Latihan sebelum babak (menit)</label>
+            <button type="button" class="help" data-help="Latihan berjalan sebelum race dan tidak otomatis memulai race. 0 = lewati latihan. Peserta yang terdeteksi dapat otomatis check-in sesuai pengaturan Race day." aria-label="Penjelasan latihan">?</button></div>
+          <input type="number" min="0" max="60" step="1" data-evt="${path}.practice" value="${practiceValue}"${lock}>
+          <p class="note">0 = lewati latihan. Latihan tidak otomatis memulai race.</p></div>
+        <div class="field span2">
+          <div class="field-label"><label>Mode poin</label>
+            <button type="button" class="help" data-help="Tanpa poin: hasil hanya untuk seeding/advancement. Poin posisi: tabel poin menentukan urutan. Poin TQ menambahkan bonus untuk lap tercepat." aria-label="Penjelasan mode poin">?</button></div>
+          <select data-evt="${path}.points.mode"${lock}>
           ${eventOptions(Object.entries(EVENT_POINTS_MODE), points.mode)}</select></div>
+      </div>
+      <div class="event-form-grid three">
         <div class="field span2"><label>Tabel poin (pisahkan koma)</label>
           <input class="event-points-input" data-evt="${path}.points.table" data-event-points
             value="${esc((points.table || []).join(', '))}" placeholder="100, 90, 80, 70…"${lock}></div>
+      </div>
+      <div class="event-form-grid three">
+        <div class="field">
+          <div class="field-label"><label>Arah poin</label>
+            <button type="button" class="help" data-help="High-point: poin besar lebih baik (contoh 100, 90, 80). Low-point: poin kecil lebih baik (IFMAR Q P1=0). Pilih low untuk IFMAR." aria-label="Penjelasan arah poin">?</button></div>
+          <select data-evt="${path}.points.direction"${lock}>
+            ${eventOptions([['high','High-point'],['low','Low-point (IFMAR)']], points.direction || 'high')}</select>
+        </div>
+        <div class="field">
+          <div class="field-label"><label>DNS</label>
+            <button type="button" class="help" data-help="Poin untuk peserta yang tidak start. Kosong = otomatis: 0 pada high-point, 500 pada kualifikasi low-point, atau poin posisi terakhir pada Final low-point." aria-label="Penjelasan poin DNS">?</button></div>
+          <input type="number" min="0" step="1" data-evt="${path}.points.dns"
+            value="${points.dns == null ? '' : Number(points.dns)}" placeholder="Otomatis"${lock}>
+        </div>
+        <div class="field">
+          <div class="field-label"><label>DNF</label>
+            <button type="button" class="help" data-help="Poin untuk peserta yang start tetapi tidak finis. Kosong = otomatis seperti DNS. DNF tetap dapat di-drop bila opsi drop DNF dicentang." aria-label="Penjelasan poin DNF">?</button></div>
+          <input type="number" min="0" step="1" data-evt="${path}.points.dnf"
+            value="${points.dnf == null ? '' : Number(points.dnf)}" placeholder="Otomatis"${lock}>
+        </div>
+      </div>
+      <div class="event-form-grid three">
+        <div class="field">
+          <div class="field-label"><label>DSQ</label>
+            <button type="button" class="help" data-help="Poin untuk peserta yang didiskualifikasi. Kosong = otomatis. DSQ tidak dapat di-drop secara default karena penalti harus tetap terlihat." aria-label="Penjelasan poin DSQ">?</button></div>
+          <input type="number" min="0" step="1" data-evt="${path}.points.dsq"
+            value="${points.dsq == null ? '' : Number(points.dsq)}" placeholder="Otomatis"${lock}>
+        </div>
+        <div class="field span2"><span class="note">Penalti low-point tidak boleh 0. Isi angka lebih besar dari poin posisi terakhir bila club memakai penalti khusus.</span></div>
       </div>
       <div class="event-form-grid three">
         <div class="field"><label>Bonus TQ</label><input type="number" min="0" max="100" step="1"
@@ -2721,9 +2882,15 @@ function renderEventPhaseCard(event, phase, index, published){
       <div class="event-form-grid three">
         <div class="field"><label>Mode grup</label><select data-evt="${path}.groups.mode"${lock}>
           ${eventOptions([['auto','Otomatis'],['manual','Manual']], groups.mode)}</select></div>
-        <div class="field"><label>Minimum driver</label><input type="number" min="1" max="100" step="1"
+        <div class="field">
+          <div class="field-label"><label>Minimum driver</label>
+            <button type="button" class="help" data-help="Batas bawah jumlah driver per grup. Bila grup lebih kecil dari minimum, babak diberi peringatan dan tidak dapat dimulai. Minimum tidak boleh lebih besar dari maksimum." aria-label="Penjelasan minimum driver">?</button></div>
+          <input type="number" min="1" max="100" step="1"
           data-evt="${path}.groups.min" value="${Number(groups.min) || 1}"${lock}></div>
-        <div class="field"><label>Maksimum driver</label><input type="number" min="1" max="100" step="1"
+        <div class="field">
+          <div class="field-label"><label>Maksimum driver</label>
+            <button type="button" class="help" data-help="Batas atas jumlah driver per grup. Pembagian grup otomatis memakai angka ini sebelum jumlah grup manual." aria-label="Penjelasan maksimum driver">?</button></div>
+          <input type="number" min="1" max="100" step="1"
           data-evt="${path}.groups.max" value="${Number(groups.max) || 1}"${lock}></div>
       </div>
       <div class="event-form-grid three">
@@ -2732,7 +2899,10 @@ function renderEventPhaseCard(event, phase, index, published){
             placeholder="Otomatis"${lock}></div>
         <div class="field"><label>Distribusi</label><select data-evt="${path}.groups.distribution"${lock}>
           ${eventOptions(Object.entries(EVENT_DIST_LABEL), groups.distribution)}</select></div>
-        <div class="field"><label>Drop terburuk</label><input type="number" min="0" max="20" step="1"
+        <div class="field">
+          <div class="field-label"><label>Drop terburuk</label>
+            <button type="button" class="help" data-help="Jumlah hasil terburuk yang dibuang saat menjumlahkan poin. Best N sesi = drop sesi dikurangi N. DNS/DNF/DSQ mengikuti centang drop di bawah." aria-label="Penjelasan drop">?</button></div>
+          <input type="number" min="0" max="20" step="1"
           data-evt="${path}.drop.worst" value="${Number(drop.worst) || 0}"${lock}></div>
       </div>
       <div class="event-form-grid three">
@@ -2773,29 +2943,375 @@ function renderEventPhaseCard(event, phase, index, published){
     </div>
   </article>`;
 }
-function refreshEventEntryPicker(){
-  const memberSelect = $('eventEntryMember');
-  if(!memberSelect) return;
-  const members = DATA.member.filter(item => item.status === 'active');
-  memberSelect.innerHTML = '<option value="">Pilih member…</option>' + members.map(member =>
-    `<option value="${esc(member.id)}">${esc(member.nick || member.name)} · ${(member.transponder || []).length} transponder</option>`
-  ).join('');
-  const classSelect = $('eventEntryClass');
-  const classes = DATA.eventCurrent?.classes || [];
-  classSelect.innerHTML = classes.length
-    ? classes.map(klass => `<option value="${esc(klass.id)}">${esc(klass.name)}</option>`).join('')
-    : '<option value="">Buat kelas dulu</option>';
-  refreshEventEntryTps();
+function eventClassIdFromName(event, name){
+  const wanted = String(name || '').trim().toLowerCase();
+  if(!wanted) return '';
+  return (event.classes || []).find(item =>
+    String(item.name || '').trim().toLowerCase() === wanted)?.id || '';
 }
-function refreshEventEntryTps(){
-  const memberSelect = $('eventEntryMember');
-  const tpSelect = $('eventEntryTp');
-  if(!memberSelect || !tpSelect) return;
+function eventMemberCars(member, event){
+  if(!member) return [];
+  const details = Array.isArray(member.transponder_details)
+    ? member.transponder_details : [];
+  return (member.transponder || []).map(String).filter(Boolean).map(transponder => {
+    const detail = details.find(item =>
+      String(item.transponder_id) === String(transponder)) || {};
+    const className = String(detail.rc_class || member.kelas || '');
+    const eventClassId = String(detail.class_id || '');
+    const classId = (event.classes || []).some(item =>
+      String(item.id) === eventClassId)
+      ? eventClassId
+      : eventClassIdFromName(event, className);
+    const brand = String(detail.rc_brand || member.mobil || '');
+    const model = String(detail.rc_model || '');
+    return {
+      id: String(detail.id || transponder),
+      transponder,
+      class_id: classId,
+      class_name: className || eventClassLabel(event, classId),
+      brand,
+      model,
+      label: [brand, model, className, 'TP ' + transponder].filter(Boolean).join(' · ')
+    };
+  });
+}
+function eventEntryStatusPill(entry){
+  const status = String(entry?.status || 'registered');
+  return `<span class="event-entry-pill ${esc(status)}">${esc(EVENT_ENTRY_LABEL[status] || status)}</span>`;
+}
+function eventDriverActions(entry){
+  const id = esc(entry.id);
+  const status = String(entry.status || 'registered');
+  const actions = [];
+  if(status === 'registered'){
+    actions.push(`<button class="btn sm primary" type="button" data-entry-action="approve" data-entry-id="${id}">Setujui</button>`);
+    actions.push(`<button class="btn sm danger" type="button" data-entry-action="reject" data-entry-id="${id}">Tolak</button>`);
+  } else if(status === 'approved'){
+    actions.push(`<button class="btn sm primary" type="button" data-entry-action="checkin" data-entry-id="${id}">Check-in</button>`);
+    actions.push(`<button class="btn sm danger" type="button" data-entry-action="reject" data-entry-id="${id}">Tolak</button>`);
+  } else if(status === 'checked_in'){
+    actions.push(`<button class="btn sm" type="button" data-entry-action="checkout" data-entry-id="${id}">Batal check-in</button>`);
+    actions.push(`<button class="btn sm danger" type="button" data-entry-action="withdraw" data-entry-id="${id}">Mundur</button>`);
+  } else {
+    actions.push(`<button class="btn sm" type="button" data-entry-action="approve" data-entry-id="${id}">Pulihkan</button>`);
+  }
+  actions.push(`<button class="btn sm danger" type="button" data-entry-delete="${id}" title="Hapus permanen dari Event">Hapus</button>`);
+  return actions.join('');
+}
+function renderEventDrivers(){
+  const event = DATA.eventCurrent;
+  if(!event) return;
+  const published = !!event.published_at;
+  const activeNow = !!DATA.activeEvent
+    && String(DATA.activeEvent.event_id) === String(event.id);
+  const lock = published || activeNow;
+  const classes = event.classes || [];
+  const entries = event.entries || [];
+  const active = eventActiveEntries(event);
+  const registrationOpen = String(event.status || '') === 'registration';
+  const registrationLabel = eventStatusLabel(event.published_at ? 'completed' : event.status);
+  const checkin = DATA.eventCheckin;
+  const checkinLeft = checkin
+    ? Math.max(0, Math.round((Number(checkin.until) || 0) - Date.now() / 1000))
+    : 0;
+  const memberOptions = [['', 'Pilih member lokal…']].concat(
+    DATA.member.filter(item => item.status === 'active')
+      .map(item => [item.id, (item.nick || item.name) +
+        ' · ' + (item.transponder || []).length + ' mobil/TP'])
+  );
+  const classSections = classes.map(klass => {
+    const rows = entries.filter(entry => String(entry.class_id) === String(klass.id));
+    const checked = rows.filter(entry => String(entry.status) === 'checked_in').length;
+    return `<section class="event-driver-class">
+      <div class="event-driver-class-head">
+        <h3>${esc(klass.name)}</h3>
+        <span class="note">${rows.length} terdaftar · ${checked} hadir</span>
+      </div>
+      ${rows.length ? `<div class="event-driver-list">${rows.map(entry => {
+        const member = eventMemberForEntry(entry);
+        const car = [entry.car_brand, entry.car_model].filter(Boolean).join(' ');
+        const source = entry.checkin_source === 'practice' ? 'check-in latihan'
+          : entry.checkin_source === 'sensor' ? 'check-in sensor'
+          : entry.checkin_source === 'manual' ? 'check-in manual' : '';
+        return `<div class="event-driver-row">
+          <div class="event-driver-name">
+            <b>${esc(entry.nick || entry.name || 'Peserta')}</b>
+            <small>${esc([entry.name, car, entry.transponder ? 'TP ' + entry.transponder : '', member ? '' : 'belum terhubung member'].filter(Boolean).join(' · '))}</small>
+            ${source ? `<span class="event-driver-source">${esc(source)}</span>` : ''}
+          </div>
+          ${eventEntryStatusPill(entry)}
+          <div class="event-driver-actions">${eventDriverActions(entry)}</div>
+        </div>`;
+      }).join('')}</div>` : '<div class="event-empty-soft">Belum ada driver di kelas ini.</div>'}
+    </section>`;
+  }).join('');
+  const orphans = entries.filter(entry => !classes.some(klass =>
+    String(klass.id) === String(entry.class_id)));
+  $('eventTab-driver').innerHTML = `
+    <div class="event-driver-top">
+      <div class="event-registration-card">
+        <div>
+          <span class="event-registration-state ${registrationOpen ? 'open' : 'closed'}">${esc(registrationLabel)}</span>
+          <b>Pendaftaran ${registrationOpen ? 'dibuka' : 'ditutup'}</b>
+          <p class="note">Pendaftaran daring tetap opsional. Race day dapat berjalan sepenuhnya offline dari daftar lokal.</p>
+        </div>
+        <div class="event-inline">
+          <button class="btn sm primary" type="button" data-event-registration="open"
+            ${lock || registrationOpen ? ' disabled' : ''}>Buka pendaftaran</button>
+          <button class="btn sm" type="button" data-event-registration="close"
+            ${lock || !registrationOpen ? ' disabled' : ''}>Tutup pendaftaran</button>
+        </div>
+      </div>
+      <div class="event-checkin-card">
+        <div>
+          <b>Sensor check-in</b>
+          <p class="note">${checkin
+            ? `Aktif · sisa ${Math.floor(checkinLeft / 60)} menit ${checkinLeft % 60} detik · ${(checkin.detected_entry_ids || []).length} terdeteksi`
+            : 'Tidak aktif. Transponder yang lewat akan menandai driver hadir.'}</p>
+        </div>
+        <div class="event-inline">
+          <input id="eventCheckinMinutes" type="number" min="1" max="240" step="1" value="10"
+            aria-label="Menit check-in" style="width:72px"${lock ? ' disabled' : ''}>
+          <button class="btn sm" type="button" data-event-checkin-arm${lock ? ' disabled' : ''}>Arm</button>
+          <button class="btn sm danger" type="button" data-event-checkin-stop${lock || !checkin ? ' disabled' : ''}>Stop</button>
+          <button class="btn sm" type="button" data-event-checkin-refresh>Status</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="event-section">
+      <h3>Tambah driver <span class="event-section-note">Pilih mobil/transponder · kelas mengikuti mobil</span></h3>
+      <div class="event-form-grid three">
+        <div class="field"><label>Member lokal</label>
+          <select id="eventDriverMember"${lock ? ' disabled' : ''}>${eventOptions(memberOptions, '')}</select></div>
+        <div class="field"><label>Mobil / transponder</label>
+          <select id="eventDriverCar"${lock ? ' disabled' : ''}><option value="">Pilih member dulu</option></select></div>
+        <div class="field"><label>Kelas Event</label>
+          <div class="event-driver-class-read" id="eventDriverClass">—</div>
+          <p class="note" id="eventDriverClassNote">Kelas diambil dari data mobil di garage.</p></div>
+      </div>
+      <div class="event-inline" style="margin-top:9px">
+        <button class="btn sm primary" type="button" data-event-driver-add${lock ? ' disabled' : ''}>Tambah ke Event</button>
+        <span class="note">${active.length} driver aktif · ${entries.length} total</span>
+      </div>
+    </section>
+
+    ${classSections}
+    ${orphans.length ? `<section class="event-warning">Ada ${orphans.length} peserta dengan kelas lama yang tidak ada di Event. Hapus atau daftarkan ulang dari kelas katalog.</section>` : ''}
+    ${!classes.length ? '<div class="event-empty-soft" style="padding:24px;text-align:center">Tambahkan kelas dari katalog di tab Setup sebelum mendaftarkan driver.</div>' : ''}
+  `;
+  refreshEventDriverForm();
+}
+function refreshEventDriverForm(){
+  const memberSelect = $('eventDriverMember');
+  if(!memberSelect) return;
+  const previous = memberSelect.value;
+  const members = DATA.member.filter(item => item.status === 'active');
+  memberSelect.innerHTML = '<option value="">Pilih member lokal…</option>' +
+    members.map(member => `<option value="${esc(member.id)}">${esc(member.nick || member.name)}
+      · ${(member.transponder || []).length} mobil/TP</option>`).join('');
+  if(previous && members.some(item => String(item.id) === String(previous)))
+    memberSelect.value = previous;
+  refreshEventDriverCars();
+}
+function refreshEventDriverCars(){
+  const memberSelect = $('eventDriverMember');
+  const carSelect = $('eventDriverCar');
+  const event = DATA.eventCurrent;
+  if(!memberSelect || !carSelect || !event) return;
   const member = DATA.member.find(item => String(item.id) === String(memberSelect.value));
-  const tps = (member?.transponder || []).map(String);
-  tpSelect.innerHTML = tps.length
-    ? tps.map(tp => `<option value="${esc(tp)}">TP ${esc(tp)}</option>`).join('')
-    : '<option value="">Tidak ada transponder</option>';
+  const cars = eventMemberCars(member, event);
+  carSelect.innerHTML = cars.length
+    ? '<option value="">Pilih mobil / transponder…</option>' + cars.map(car =>
+      `<option value="${esc(car.transponder)}">${esc(car.label || 'TP ' + car.transponder)}</option>`).join('')
+    : '<option value="">Member belum memiliki mobil/transponder</option>';
+  updateEventDriverClass();
+}
+function updateEventDriverClass(){
+  const event = DATA.eventCurrent;
+  const memberSelect = $('eventDriverMember');
+  const carSelect = $('eventDriverCar');
+  const target = $('eventDriverClass');
+  const note = $('eventDriverClassNote');
+  const addButton = document.querySelector('[data-event-driver-add]');
+  if(!event || !memberSelect || !carSelect || !target) return;
+  const member = DATA.member.find(item => String(item.id) === String(memberSelect.value));
+  const car = eventMemberCars(member, event).find(item =>
+    String(item.transponder) === String(carSelect.value));
+  if(!car){
+    target.textContent = '—';
+    target.classList.add('muted');
+    if(note) note.textContent = 'Kelas diambil dari data mobil di garage.';
+    if(addButton) addButton.disabled = true;
+    return;
+  }
+  const klass = (event.classes || []).find(item =>
+    String(item.id) === String(car.class_id));
+  if(klass){
+    target.textContent = klass.name;
+    target.classList.remove('muted');
+    if(note) note.textContent = [car.brand, car.model, 'TP ' + car.transponder].filter(Boolean).join(' · ');
+    if(addButton) addButton.disabled = false;
+  } else {
+    target.textContent = car.class_name || 'Kelas belum dikenal';
+    target.classList.add('muted');
+    if(note) note.textContent = 'Kelas mobil ini belum ada di Event. Tambahkan kelas yang sama di tab Setup.';
+    if(addButton) addButton.disabled = true;
+  }
+}
+async function refreshEventCheckin(){
+  if(!DATA.eventCurrent || DATA.eventTab !== 'driver') return;
+  try {
+    const data = await api('/api/event/checkin/status');
+    DATA.eventCheckin = data.checkin || null;
+    renderEventDrivers();
+  } catch(e) {
+    /* sensor check-in is optional */
+  }
+}
+async function eventRegistrationAction(action){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/registration',
+      {event_id:event.id, action});
+    DATA.eventCurrent = data.event;
+    await muatEventList();
+    renderEventDetail();
+    toast(action === 'open' ? 'Pendaftaran dibuka' : 'Pendaftaran ditutup');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+  }
+}
+async function eventEntryStatusAction(entryId, action){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  const labels = {approve:'Disetujui', reject:'Ditolak', checkin:'Check-in disimpan',
+    checkout:'Check-in dibatalkan', withdraw:'Peserta mundur'};
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/entry-status',
+      {event_id:event.id, entry_id:entryId, action});
+    DATA.eventCurrent = data.event;
+    await muatEventList();
+    renderEventDetail();
+    toast(labels[action] || 'Status peserta diperbarui');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+  }
+}
+async function addEventEntryFromGarage(){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  const member = DATA.member.find(item =>
+    String(item.id) === String($('eventDriverMember')?.value));
+  const car = eventMemberCars(member, event).find(item =>
+    String(item.transponder) === String($('eventDriverCar')?.value));
+  if(!member){ toast('Pilih member lokal terlebih dahulu'); return; }
+  if(!car){ toast('Pilih mobil/transponder dari garage member'); return; }
+  const klass = (event.classes || []).find(item =>
+    String(item.id) === String(car.class_id));
+  if(!klass){
+    toast('Kelas mobil belum ada di Event. Tambahkan kelas di tab Setup.');
+    return;
+  }
+  const duplicate = eventActiveEntries(event).some(entry =>
+    String(entry.member_id) === String(member.id)
+    && String(entry.class_id) === String(klass.id));
+  if(duplicate){ toast('Member ini sudah terdaftar di kelas tersebut'); return; }
+  const tpOwner = eventActiveEntries(event).find(entry =>
+    String(entry.class_id) === String(klass.id)
+    && String(entry.transponder) === String(car.transponder));
+  if(tpOwner){ toast('Transponder sudah dipakai peserta lain di kelas ini'); return; }
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/entry', {
+      event_id:event.id,
+      entry:{
+        class_id:klass.id,
+        member_id:member.id,
+        account_id:member.account_id || null,
+        name:member.name || '',
+        nick:member.nick || '',
+        tts_name:member.tts_name || '',
+        transponder:String(car.transponder),
+        car_id:car.id,
+        car_class:klass.name,
+        car_brand:car.brand,
+        car_model:car.model,
+        status:'checked_in',
+        checkin_source:'manual',
+        checked_in_at:Date.now() / 1000,
+        source:member.source || 'local'
+      }
+    });
+    DATA.eventCurrent = data.event;
+    await muatEventList();
+    renderEventDetail();
+    toast((member.nick || member.name) + ' ditambahkan ke Event');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+  }
+}
+async function deleteEventEntry(entryId){
+  const event = DATA.eventCurrent;
+  const entry = eventEntry(event, entryId);
+  if(!event || !entry || DATA.eventBusy) return;
+  if(!confirm('Hapus ' + (entry.nick || entry.name) + ' dari Event? Hasil babak tidak berubah.')) return;
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/entry',
+      {event_id:event.id, entry_id:entryId, delete:true});
+    DATA.eventCurrent = data.event;
+    await muatEventList();
+    renderEventDetail();
+    toast('Peserta dihapus dari Event');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+  }
+}
+async function armEventCheckin(){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  const minutes = Math.max(1, Math.min(240, Number($('eventCheckinMinutes')?.value) || 10));
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/checkin/arm', {event_id:event.id, minutes});
+    DATA.eventCheckin = data.checkin || null;
+    renderEventDrivers();
+    toast('Sensor check-in aktif ' + minutes + ' menit');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+  }
+}
+async function stopEventCheckin(){
+  if(DATA.eventBusy) return;
+  DATA.eventBusy = true;
+  try {
+    await api('/api/event/checkin/stop', {});
+    DATA.eventCheckin = null;
+    renderEventDrivers();
+    toast('Sensor check-in dihentikan');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+  }
 }
 function eventStageGroupProblem(event, stage, phase){
   if(!phase) return '';
@@ -2807,7 +3323,7 @@ function eventStageGroupProblem(event, stage, phase){
     [String(entry.id), entry]));
   const unavailable = entries.filter(entryId => {
     const entry = entryById.get(String(entryId));
-    return !entry || entry.status === 'withdrawn'
+    return !entry || EVENT_ENTRY_INACTIVE.includes(String(entry.status || ''))
       || String(entry.class_id) !== String(stage.class_id);
   });
   if(unavailable.length){
@@ -2841,6 +3357,180 @@ function eventStageResultText(event, result){
     return `${pos}. ${eventEntryName(event, row.entry_id)}${points ? ' · ' + points : ''}`;
   }).join(' · ');
 }
+function eventStageMatchesFilter(stage, filter){
+  const status = String(stage?.status || 'planned');
+  if(filter === 'active') return EVENT_STAGE_ACTIVE.includes(status);
+  if(filter === 'done') return ['saved','locked','published'].includes(status);
+  return true;
+}
+function eventStageFilterCounts(stages){
+  return {
+    all: stages.length,
+    active: stages.filter(stage => eventStageMatchesFilter(stage, 'active')).length,
+    done: stages.filter(stage => eventStageMatchesFilter(stage, 'done')).length
+  };
+}
+function eventTimingStageFor(event){
+  return (event?.stages || []).find(stage =>
+    String(stage.id) === String(DATA.eventTimingStage)) || null;
+}
+function eventTimingRace(){
+  const active = DATA.activeEvent;
+  if(active?.mode === 'practice' && DATA.eventPracticeState?.race)
+    return DATA.eventPracticeState.race;
+  return sesi;
+}
+function eventTimingClockParts(event, stage){
+  const active = DATA.activeEvent;
+  const activeMatch = !!active && String(active.event_id) === String(event.id)
+    && String(active.stage_id) === String(stage.id);
+  const race = eventTimingRace();
+  const cfg = race?.cfg || {};
+  const elapsed = Math.max(0, Number(race?.elapsed_ms) || 0);
+  const target = cfg.target === 'time' ? Math.max(0, Number(cfg.value) || 0) * 1000 : 0;
+  if(activeMatch && active.mode === 'practice')
+    return {label:'Sisa latihan', value:target ? Math.max(0, target - elapsed) : elapsed};
+  if(target && cfg.start_mode === 'grid')
+    return {label:'Sisa waktu', value:Math.max(0, target - elapsed)};
+  return {label:'Waktu berjalan', value:elapsed};
+}
+function eventTimingBoardHtml(event, stage, detectedIds){
+  const race = eventTimingRace();
+  const rows = (race?.klasemen || []).slice(0, 12);
+  if(!rows.length) return `<div class="event-empty-soft">Belum ada lap pada sesi timing ini.</div>`;
+  const done = ['done','review'].includes(String(race?.status || ''));
+  const detected = new Set((detectedIds || []).map(String));
+  return `<div class="event-timing-board"><table>
+    <thead><tr><th>#</th><th>Driver</th><th class="r">Lap</th><th class="r">Best</th>
+      <th class="r">Last</th><th class="r">Gap</th><th>Status</th></tr></thead>
+    <tbody>${rows.map((row, index) => {
+      const entryId = String(row.uid ?? row.entry_id ?? '');
+      const entry = eventEntry(event, entryId);
+      const status = String(row.result_status || '').toUpperCase();
+      const nc = row.classification === 'NC' && (done || row.first_decoder_ts != null
+        || Number(row.real_laps) > 0);
+      const gap = Number(row.pos || index + 1) === 1 ? 'Leader'
+        : row.gap_leader != null ? fmtGap(row.gap_leader)
+        : (row.total_ms != null && rows[0]?.total_ms != null
+          ? fmtGap({ms:Number(row.total_ms) - Number(rows[0].total_ms)}) : '—');
+      const marker = detected.has(entryId) || row.first_decoder_ts != null
+        ? '<span class="event-detected-dot" title="Terdeteksi decoder">●</span>'
+        : '';
+      return `<tr>
+        <td class="event-pos">${Number(row.pos || index + 1)}</td>
+        <td class="event-driver"><b>${marker}${esc(entry?.nick || row.nick || row.name || entryId)}</b>
+          <small>${esc(entry?.name || row.name || '')}${row.transponder != null ? ' · TP ' + esc(row.transponder) : ''}</small></td>
+        <td class="r">${Number(row.n_lap ?? row.real_laps ?? 0)}</td>
+        <td class="r">${fmtLap(row.best_ms)}</td>
+        <td class="r">${fmtLap(row.terakhir_ms)}</td>
+        <td class="r">${esc(gap)}</td>
+        <td>${nc || status ? esc([nc ? 'NC' : '', status].filter(Boolean).join(' · ')) : '—'}</td>
+      </tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+function renderEventTimingPanel(event, stage){
+  const phase = eventPhaseById(event, stage.phase_id);
+  const status = String(stage.status || 'planned');
+  const active = DATA.activeEvent;
+  const activeMatch = !!active && String(active.event_id) === String(event.id)
+    && String(active.stage_id) === String(stage.id);
+  const activePractice = activeMatch && active.mode === 'practice';
+  const activeRace = activeMatch && active.mode !== 'practice';
+  const published = !!event.published_at;
+  const practiceMinutes = eventPracticeMinutes(event, stage);
+  const detected = eventPracticeDetected(event, stage);
+  const missing = eventPracticeMissing(event, stage);
+  const entries = stage.entry_ids || [];
+  const clock = eventTimingClockParts(event, stage);
+  const problem = eventStageGroupProblem(event, stage, phase);
+  const dirty = DATA.eventDirty;
+  const otherActive = !!active && !activeMatch;
+  const clamp = status === 'live' || status === 'practice';
+  const notice = DATA.eventPracticeNotice
+    && (!DATA.eventPracticeNotice.stage_id
+      || String(DATA.eventPracticeNotice.stage_id) === String(stage.id))
+    ? DATA.eventPracticeNotice : null;
+  const detectionChips = entries.length && (status === 'practice'
+      || status === 'practice_done' || practiceMinutes > 0)
+    ? entries.map(entryId => {
+        const detectedNow = detected.map(String).includes(String(entryId));
+        const missingNow = missing.map(String).includes(String(entryId));
+        return `<span class="event-stage-entry ${detectedNow ? 'detected' : ''} ${missingNow ? 'missing' : ''}">
+          ${detectedNow ? '<span class="event-detected-dot">●</span> ' : ''}${esc(eventEntryName(event, entryId))}
+          ${missingNow ? '<small>belum terdeteksi</small>' : ''}</span>`;
+      }).join('')
+    : '';
+  const saveReady = activeRace && sesi && sesi.status !== 'idle'
+    && sesi.status !== 'countdown';
+  let actions = '';
+  if(!published && !activePractice && !activeRace){
+    if(['planned','ready','practice_done'].includes(status)){
+      if(practiceMinutes > 0){
+        actions += `<button class="btn sm${status === 'practice_done' ? '' : ' primary'}" type="button"
+          data-stage-practice-start="${esc(stage.id)}"
+          title="${status === 'practice_done' ? 'Ulangi latihan sebelum race' : 'Mulai latihan ' + practiceMinutes + ' menit'}"
+          ${DATA.eventBusy || dirty || otherActive ? ' disabled' : ''}>${status === 'practice_done' ? 'Latihan ulang' : 'Mulai latihan'}</button>`;
+      }
+      actions += `<button class="btn sm primary" type="button" data-stage-race-start="${esc(stage.id)}"
+        title="${esc(problem || (otherActive ? 'Masih ada babak aktif' : 'Mulai race'))}"
+        ${DATA.eventBusy || dirty || otherActive || !!problem ? ' disabled' : ''}>Mulai race</button>`;
+    } else if(status === 'review'){
+      actions += `<button class="btn sm primary" type="button" data-stage-save="${esc(stage.id)}"
+        ${saveReady ? '' : ' disabled'}>Simpan hasil</button>`;
+      if(activeMatch)
+        actions += `<button class="btn sm danger" type="button" data-stage-cancel="${esc(stage.id)}">Batalkan babak</button>`;
+      actions += `<button class="btn sm" type="button" data-stage-reset="${esc(stage.id)}"
+        ${dirty ? ' disabled' : ''}>Reset sesi</button>`;
+    } else if(['saved','locked'].includes(status)){
+      actions += `<button class="btn sm" type="button" data-stage-reset="${esc(stage.id)}"
+        ${dirty ? ' disabled' : ''}>Reset hasil</button>`;
+      if(status === 'locked')
+        actions += `<button class="btn sm danger" type="button" data-stage-force="${esc(stage.id)}">Reset paksa</button>`;
+    }
+  }
+  if(activePractice){
+    actions += `<button class="btn sm danger" type="button" data-stage-practice-stop="${esc(stage.id)}">Stop latihan</button>`;
+  }
+  if(activeRace && clamp){
+    actions += `<button class="btn sm danger" type="button" data-stage-race-stop="${esc(stage.id)}">Stop timing</button>`;
+  }
+  if(activeRace && !clamp && (status === 'live' || status === 'review')){
+    actions += `<button class="btn sm primary" type="button" data-stage-save="${esc(stage.id)}"
+      ${saveReady ? '' : ' disabled'}>Simpan hasil</button>`;
+  }
+  if(activeMatch)
+    actions += `<button class="btn sm" type="button" data-stage-open>Buka timing tower</button>`;
+  actions += `<button class="btn sm" type="button" data-stage-timing-close>Tutup panel</button>`;
+  const practicePanel = activePractice || status === 'practice'
+    || status === 'practice_done' || practiceMinutes > 0;
+  return `<section class="event-timing-panel ${activePractice ? 'practice' : activeRace ? 'live' : ''}">
+    <div class="event-timing-head">
+      <span class="event-timing-flag">${activePractice ? 'LATIHAN' : activeRace ? 'TIMING' : 'TIMING'}</span>
+      <div class="event-timing-title">
+        <b>${esc(stage.name || 'Babak')}</b>
+        <span>${esc(eventClassLabel(event, stage.class_id))} · ${phase ? esc(eventPhaseKindLabel(phase.kind)) : 'Fase lama'}
+          · ${phase ? esc(eventPhaseTargetText(phase)) : '—'}</span>
+      </div>
+      ${activeMatch || activePractice || activeRace
+        ? `<div class="event-timing-clock"><span>${esc(clock.label)}</span><b>${fmtClock(clock.value)}</b></div>`
+        : `<span class="event-stage-badge ${esc(status)}">${esc(EVENT_STAGE_LABEL[status] || status)}</span>`}
+    </div>
+    ${notice ? `<div class="event-practice-notice">${esc(notice.text || 'Waktu latihan habis')}</div>` : ''}
+    ${status === 'practice_done' && missing.length
+      ? `<div class="event-warning"><span>!</span><div><b>${missing.length} peserta belum terdeteksi saat latihan:</b>
+          ${missing.map(entryId => esc(eventEntryName(event, entryId))).join(', ')}.
+          Race tetap boleh dimulai; periksa transponder atau check-in manual di tab Driver.</div></div>` : ''}
+    ${problem ? `<div class="event-warning bad"><span>!</span><div>${esc(problem)}</div></div>` : ''}
+    ${practicePanel && detectionChips ? `<div class="event-detection">
+      <div class="event-detection-head"><b>Deteksi transponder</b>
+        <span class="note">${detected.length}/${entries.length} terdeteksi${status === 'practice_done' ? ' · latihan selesai' : ''}</span></div>
+      <div class="event-detection-list">${detectionChips}</div>
+      <p class="note">Deteksi dipakai untuk check-in dan peringatan sebelum race. Lap latihan tidak masuk hasil Event.</p>
+    </div>` : ''}
+    ${activeRace ? eventTimingBoardHtml(event, stage, detected) : activePractice ? eventTimingBoardHtml(event, stage, detected) : ''}
+    ${actions ? `<div class="event-timing-actions">${actions}</div>` : ''}
+  </section>`;
+}
 function renderEventStages(){
   const event = DATA.eventCurrent;
   if(!event) return;
@@ -2853,6 +3543,10 @@ function renderEventStages(){
       DATA.eventStageDraft = [];
     }
   }
+  if(DATA.eventTimingStage && !eventTimingStageFor(event))
+    DATA.eventTimingStage = null;
+  const filter = DATA.eventStageFilter || 'all';
+  const counts = eventStageFilterCounts(stages);
   const warnings = eventSetupWarnings(event);
   if(DATA.eventDirty) warnings.unshift('Setup Event belum disimpan. Simpan setup sebelum memulai, mereset, atau menyiapkan babak.');
   const resultByStage = new Map((DATA.eventResults || []).map(result =>
@@ -2862,9 +3556,19 @@ function renderEventStages(){
     html += `<div class="event-warning"><span>!</span><div>${warnings.map(item => esc(item)).join('<br>')}</div></div>`;
   }
   if(DATA.activeEvent){
+    const practice = DATA.activeEvent.mode === 'practice';
     html += `<div class="event-warning" style="border-color:#acd8ea;background:#f1f9fd;color:#075d85">
-      <span>!</span><div>Babak <b>${esc(DATA.activeEvent.stage_name || 'Event')}</b> sedang berjalan.
-      Selesaikan timing dan simpan hasil dari banner Quick Race.</div></div>`;
+      <span>!</span><div>${practice ? 'Latihan' : 'Babak'} <b>${esc(DATA.activeEvent.stage_name || 'Event')}</b> sedang berjalan.
+      Gunakan panel <b>Timing</b> di bawah untuk ${practice ? 'menghentikan latihan' : 'stop dan simpan hasil'}.</div></div>`;
+  }
+  html += `<div class="event-stage-filter" role="group" aria-label="Filter babak">
+    <button type="button" class="${filter === 'all' ? 'on' : ''}" data-stage-filter="all">Semua <span>${counts.all}</span></button>
+    <button type="button" class="${filter === 'active' ? 'on' : ''}" data-stage-filter="active">Aktif <span>${counts.active}</span></button>
+    <button type="button" class="${filter === 'done' ? 'on' : ''}" data-stage-filter="done">Selesai <span>${counts.done}</span></button>
+  </div>`;
+  if(DATA.eventTimingStage){
+    const timing = eventTimingStageFor(event);
+    if(timing) html += renderEventTimingPanel(event, timing);
   }
   if(!stages.length){
     html += `<div class="event-empty-soft" style="padding:28px;text-align:center">
@@ -2875,10 +3579,12 @@ function renderEventStages(){
   } else {
     const phases = event.format?.phases || [];
     const used = new Set();
+    const visible = stage => eventStageMatchesFilter(stage, filter);
     for(const phase of phases){
-      const phaseStages = stages.filter(stage => String(stage.phase_id) === String(phase.id));
+      const phaseStages = stages.filter(stage =>
+        String(stage.phase_id) === String(phase.id) && visible(stage));
       if(!phaseStages.length) continue;
-      phaseStages.forEach(stage => used.add(String(stage.id)));
+      for(const stage of phaseStages) used.add(String(stage.id));
       const classIds = [...new Set(phaseStages.map(stage => String(stage.class_id)))];
       html += `<div class="event-stage-group">
         <div class="event-stage-group-head">
@@ -2897,7 +3603,7 @@ function renderEventStages(){
       }
       html += '</div>';
     }
-    const orphan = stages.filter(stage => !used.has(String(stage.id)));
+    const orphan = stages.filter(stage => !used.has(String(stage.id)) && visible(stage));
     if(orphan.length){
       html += `<div class="event-stage-group">
         <div class="event-stage-group-head"><h3>Fase lain</h3>
@@ -2905,6 +3611,11 @@ function renderEventStages(){
         <div class="event-stage-grid">${orphan.map(stage =>
           renderEventStageCard(event, stage, null, resultByStage.get(String(stage.id)))).join('')}</div>
       </div>`;
+    }
+    if(!stages.some(visible)){
+      html += `<div class="event-empty-soft" style="padding:24px;text-align:center">
+        Tidak ada babak pada filter <b>${filter === 'active' ? 'Aktif' : 'Selesai'}</b>.
+        Pilih <b>Semua</b> untuk melihat seluruh jadwal.</div>`;
     }
   }
   $('eventTab-stages').innerHTML = html;
@@ -2953,8 +3664,15 @@ function renderEventStageCard(event, stage, phase, result){
   const otherActive = !!DATA.activeEvent && !activeMatch;
   let problem = eventStageGroupProblem(event, stage, phase);
   const entries = stage.entry_ids || [];
-  const chips = entries.map(entryId =>
-    `<span class="event-stage-entry">${esc(eventEntryName(event, entryId))}</span>`).join('');
+  const detected = new Set(eventPracticeDetected(event, stage).map(String));
+  const missing = new Set(eventPracticeMissing(event, stage).map(String));
+  const chips = entries.map(entryId => {
+    const isDetected = detected.has(String(entryId));
+    const isMissing = missing.has(String(entryId));
+    return `<span class="event-stage-entry ${isDetected ? 'detected' : ''} ${isMissing ? 'missing' : ''}"
+      title="${isDetected ? 'Terdeteksi decoder saat latihan' : isMissing ? 'Belum terdeteksi saat latihan' : ''}">
+      ${isDetected ? '<span class="event-detected-dot">●</span> ' : ''}${esc(eventEntryName(event, entryId))}</span>`;
+  }).join('');
   const resultText = eventStageResultText(event, result);
   const savedTime = stage.saved_at
     ? new Date(stage.saved_at * 1000).toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit'})
@@ -2968,40 +3686,36 @@ function renderEventStageCard(event, stage, phase, result){
   if(!entries.length && manualSeed)
     problem = 'Babak belum memiliki peserta. Atur peserta babak.';
   const editing = DATA.eventStageEdit === stage.id;
+  const practiceMinutes = eventPracticeMinutes(event, stage);
+  const detectionText = status === 'practice'
+    ? ` · ${detected.size}/${entries.length} terdeteksi`
+    : status === 'practice_done'
+      ? (missing.size ? ` · ${missing.size} belum terdeteksi` : ' · semua terdeteksi')
+      : '';
   let actions = '';
-  if(activeMatch){
-    actions += '<button class="btn sm primary" type="button" data-stage-open>Buka race</button>'
-      + '<button class="btn sm danger" type="button" data-stage-cancel="' + esc(stage.id) + '">Batalkan</button>';
-  } else if(['planned','ready'].includes(status) && !event.published_at && !editing){
-    const disabled = DATA.eventDirty || otherActive || !!problem;
+  if(!event.published_at && !editing){
+    actions += `<button class="btn sm ${activeMatch ? 'primary' : ''}" type="button"
+      data-stage-timing="${esc(stage.id)}"
+      title="Panel timing: latihan, start, stop, simpan, reset"
+      ${DATA.eventBusy ? ' disabled' : ''}>${activeMatch ? 'Timing live' : 'Timing'}</button>`;
+  }
+  if(['planned','ready'].includes(status) && !event.published_at && !editing){
     actions += `<button class="btn sm" type="button" data-stage-edit="${esc(stage.id)}"
       title="${DATA.eventDirty ? 'Simpan setup dulu' : 'Pilih dan urutkan peserta babak'}"
       ${DATA.eventDirty || otherActive ? ' disabled' : ''}>Atur peserta</button>`;
     if(!entries.length && !manualSeed){
       actions += `<button class="btn sm" type="button" data-stage-seed="${esc(stage.id)}"
-        title="${disabled ? esc(problem || 'Simpan setup dulu') : 'Siapkan peserta dari fase sebelumnya'}"
+        title="${DATA.eventDirty ? 'Simpan setup dulu' : 'Siapkan peserta dari fase sebelumnya'}"
         ${DATA.eventDirty || otherActive ? ' disabled' : ''}>Siapkan peserta</button>`;
     }
-    actions += `<button class="btn sm primary" type="button" data-stage-start="${esc(stage.id)}"
-      title="${esc(problem || (otherActive ? 'Masih ada babak aktif' : 'Mulai babak'))}"
-      ${disabled ? ' disabled' : ''}>Mulai${entries.length || manualSeed ? '' : ' & siapkan'}</button>`;
-  } else if(status === 'live'){
-    actions += `<button class="btn sm danger" type="button" data-stage-cancel="${esc(stage.id)}">Batalkan babak</button>`;
-  } else if(['saved','locked'].includes(status) && !event.published_at){
-    actions += `<button class="btn sm" type="button" data-stage-reset="${esc(stage.id)}"
-      title="${DATA.eventDirty ? 'Simpan setup dulu' : 'Reset hasil babak'}"
-      ${DATA.eventDirty ? ' disabled' : ''}>Reset</button>`;
-    if(status === 'locked'){
-      actions += `<button class="btn sm danger" type="button" data-stage-force="${esc(stage.id)}">Reset paksa</button>`;
-    }
   }
-  return `<article class="event-stage-card ${esc(status)}" data-stage-id="${esc(stage.id)}">
+  return `<article class="event-stage-card ${esc(status)}${activeMatch ? ' active' : ''}" data-stage-id="${esc(stage.id)}">
     <div class="event-stage-head">
       <b>${esc(stage.name || 'Babak')}</b>
       <span class="event-stage-badge ${esc(status)}">${esc(EVENT_STAGE_LABEL[status] || status)}</span>
       <span class="event-stage-time">${savedTime}</span>
     </div>
-    <div class="event-stage-meta">${phase ? esc(eventPhaseKindLabel(phase.kind)) + ' · putaran ' + Number(stage.round || 0) + ' · grup ' + esc(stage.group || 'A') : 'Fase lama'}${phase ? ' · ' + esc(eventPhaseTargetText(phase)) : ''}</div>
+    <div class="event-stage-meta">${phase ? esc(eventPhaseKindLabel(phase.kind)) + ' · putaran ' + Number(stage.round || 0) + ' · grup ' + esc(stage.group || 'A') : 'Fase lama'}${phase ? ' · ' + esc(eventPhaseTargetText(phase)) : ''}${practiceMinutes ? ' · latihan ' + practiceMinutes + ' mnt' : ''}${detectionText}</div>
     ${editing ? renderEventStageEntryEditor(event, stage)
       : `<div class="event-stage-entries">${chips || '<span class="note">Belum ada peserta</span>'}</div>`}
     ${problem ? `<div class="event-warning bad" style="margin:0;padding:7px 9px">${esc(problem)}</div>` : ''}
@@ -3014,10 +3728,16 @@ function renderEventStandings(){
   if(!event) return;
   const classes = event.classes || [];
   const scored = (event.format?.phases || []).some(phase => phase.points?.count);
+  const qualifyPhase = (event.format?.phases || []).find(phase => phase.kind === 'qualifying');
+  const qualifyPoints = !!(qualifyPhase && qualifyPhase.points?.mode !== 'none');
+  const qualifyLow = String(qualifyPhase?.points?.direction || 'high') === 'low';
   if(classes.length > 1 && DATA.eventClassFilter == null) DATA.eventClassFilter = 'all';
   const filter = DATA.eventClassFilter || 'all';
   const rows = (DATA.eventStandings || []).filter(row =>
     filter === 'all' || String(row.class_id) === String(filter));
+  const qualifyRows = (DATA.eventQualifying || []).filter(row =>
+    filter === 'all' || String(row.class_id) === String(filter));
+  const showClassColumn = filter === 'all' && classes.length > 1;
   const classButtons = classes.length > 1
     ? `<div class="event-class-filter">
         <button type="button" class="${filter === 'all' ? 'on' : ''}" data-event-class="all">Semua kelas</button>
@@ -3028,6 +3748,56 @@ function renderEventStandings(){
     <span class="note" style="margin-left:auto">${scored
       ? 'Poin dari fase yang ditandai masuk klasemen Event.'
       : 'Tidak ada fase yang menghitung poin ke Event. Urutan memakai fase terakhir yang selesai.'}</span></div>`;
+  if(qualifyPhase && (qualifyRows.length || DATA.eventQualifying?.length)){
+    const qChips = row => (row.results || []).map(item => {
+      const status = String(item.status || 'FIN').toUpperCase();
+      const detail = status === 'FIN'
+        ? 'P' + Number(item.scored_position || item.position || 0)
+        : status;
+      const points = qualifyPoints && item.points != null ? ' · ' + Number(item.points) : '';
+      return `<span class="event-q-chip${item.dropped ? ' dropped' : ''}${status !== 'FIN' ? ' penalty' : ''}"
+        title="${item.dropped ? 'Hasil di-drop' : 'Putaran kualifikasi'}">Q${Number(item.round) || 1}${esc(item.group || '')} ${esc(detail)}${points}</span>`;
+    }).join('');
+    const qBody = qualifyRows.length ? qualifyRows.map((row, index) => {
+      const entry = eventEntry(event, row.entry_id);
+      const position = Number(row.position) || index + 1;
+      return `<tr class="${position === 1 ? 'tq-row' : ''}">
+        <td class="event-pos">${position}</td>
+        <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}</b>
+          <small>${esc(entry?.name || '')}${entry?.transponder ? ' · TP ' + esc(entry.transponder) : ''}</small>
+          <div class="event-q-chips">${qChips(row)}</div></td>
+        ${showClassColumn ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
+        <td class="r">${fmtLap(row.best_lap)}</td>
+        ${qualifyPoints ? `<td class="r"><b>${Number(row.points || 0)}</b><small>poin</small></td>` : ''}
+        <td class="r">${row.best_finish == null ? '—' : 'P' + Number(row.best_finish)}</td>
+      </tr>`;
+    }).join('') : `<tr><td colspan="${4 + (showClassColumn ? 1 : 0) + (qualifyPoints ? 1 : 0)}"
+      class="event-empty-cell">Belum ada hasil kualifikasi untuk kelas ini.</td></tr>`;
+    html += `<section class="event-provisional">
+      <div class="event-provisional-head">
+        <b>Kualifikasi sementara</b>
+        <span class="event-provisional-badge">TQ sementara</span>
+        <span class="note">${qualifyLow
+          ? 'Low-point IFMAR: jumlah poin terbaik setelah drop. DNS/DNF/DSQ memakai penalti.'
+          : 'Urutan sementara dari babak kualifikasi yang sudah tersimpan.'}</span>
+      </div>
+      <div class="event-provisional-body">
+        <div style="overflow:auto">
+          <table class="event-standings-table event-qualifying-table">
+            <thead><tr><th>#</th><th>Driver</th>
+              ${showClassColumn ? '<th>Kelas</th>' : ''}
+              <th class="r">Best lap</th>
+              ${qualifyPoints ? '<th class="r">Poin Q</th>' : ''}
+              <th class="r">Best finish</th></tr></thead>
+            <tbody>${qBody}</tbody>
+          </table>
+        </div>
+        <p class="note">Sementara · hanya babak kualifikasi yang sudah disimpan. Hasil resmi tampil di website setelah Event dipublikasikan.</p>
+      </div>
+    </section>`;
+  }
+  html += `<div class="event-standings-subhead"><b>Klasemen Event</b>
+    <span class="note">${scored ? 'Poin final/heat yang masuk klasemen.' : 'Urutan keseluruhan Event.'}</span></div>`;
   if(!rows.length){
     const scoredPhases = (event.format?.phases || []).filter(phase => phase.points?.count);
     const scoredNames = scoredPhases.map(phase => phase.name || eventPhaseKindLabel(phase.kind));
@@ -3049,7 +3819,7 @@ function renderEventStandings(){
     html += `<div style="overflow:auto;background:#fff;border:1px solid var(--line);border-radius:11px">
       <table class="event-standings-table">
         <thead><tr><th>#</th><th>Driver</th>
-          ${filter === 'all' && classes.length > 1 ? '<th>Kelas</th>' : ''}
+          ${showClassColumn ? '<th>Kelas</th>' : ''}
           ${scored ? '<th class="r">Poin</th><th class="r">Menang</th>' : ''}
           <th class="r">Best lap</th><th class="r">Best finish</th></tr></thead>
         <tbody>${rows.map(row => {
@@ -3058,7 +3828,7 @@ function renderEventStandings(){
             <td class="event-pos">${Number(row.position) || '—'}</td>
             <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}</b>
               <small>${esc(entry?.name || '')}${entry?.transponder ? ' · TP ' + esc(entry.transponder) : ''}</small></td>
-            ${filter === 'all' && classes.length > 1 ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
+            ${showClassColumn ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
             ${scored ? `<td class="r"><b>${Number(row.points || 0)}</b></td><td class="r">${Number(row.wins || 0)}</td>` : ''}
             <td class="r">${fmtLap(row.best_lap)}</td>
             <td class="r">${row.best_finish == null ? '—' : 'P' + Number(row.best_finish)}</td>
@@ -3080,6 +3850,21 @@ function parseEventTiebreak(text){
 function applyEventField(field){
   const event = DATA.eventCurrent;
   if(!event) return;
+  if(field.matches('[data-event-duration]')){
+    const index = Number(field.dataset.eventDuration);
+    const box = field.closest('[data-event-duration-box]');
+    const phase = event.format?.phases?.[index];
+    if(box && phase){
+      const amount = unit => Math.max(0, Math.round(Number(
+        box.querySelector(`[data-duration-unit="${unit}"]`)?.value) || 0));
+      const total = amount('h') * 3600 + amount('m') * 60 + amount('s');
+      phase.value = Math.max(1, total);
+      field.dataset.applied = '1';
+      markEventDirty();
+      updateEventHeader();
+    }
+    return;
+  }
   if(field.matches('[data-event-track]')){
     eventPickTrack(field.value);
     markEventDirty();
@@ -3112,12 +3897,6 @@ function applyEventField(field){
     return;
   }
   if(field.dataset.className != null){
-    const klass = (event.classes || []).find(item => String(item.id) === String(field.dataset.className));
-    if(klass){
-      klass.name = field.value;
-      markEventDirty();
-      updateEventHeader();
-    }
     return;
   }
   const path = field.dataset.evt;
@@ -3141,104 +3920,115 @@ function applyEventField(field){
   markEventDirty();
   updateEventHeader();
 }
-function syncEventEntryLink(field){
-  const entry = eventEntry(DATA.eventCurrent, field.dataset.entryLink);
-  const member = DATA.member.find(item => String(item.id) === String(field.value));
-  if(!entry || !member) return;
-  entry.member_id = member.id;
-  entry.account_id = member.account_id || null;
-  entry.name = member.name || entry.name;
-  entry.nick = member.nick || '';
-  entry.tts_name = member.tts_name || '';
-  entry.car_class = member.kelas || '';
-  entry.car_brand = member.mobil || '';
-  entry.source = member.source || 'local';
-  if(!entry.transponder && (member.transponder || []).length)
-    entry.transponder = String(member.transponder[0]);
-  markEventDirty();
+function toggleClassCatalog(){
+  DATA.classCatalogOpen = !DATA.classCatalogOpen;
+  if(!DATA.classCatalogOpen){
+    DATA.classDraft = null;
+    DATA.classEditingId = null;
+  }
   renderEventSetup();
-  updateEventHeader();
 }
-function addEventClass(){
+function editClassCatalog(classId){
+  const item = (DATA.classes || []).find(row => String(row.id) === String(classId));
+  if(!item) return;
+  DATA.classEditingId = item.id;
+  DATA.classDraft = cloneEvent(item);
+  DATA.classCatalogOpen = true;
+  renderEventSetup();
+}
+function cancelClassCatalogEdit(){
+  DATA.classEditingId = null;
+  DATA.classDraft = null;
+  renderEventSetup();
+}
+function readClassCatalogForm(){
+  return {
+    id: DATA.classEditingId || undefined,
+    name: $('classCatalogName')?.value.trim() || '',
+    scale: $('classCatalogScale')?.value.trim() || '',
+    surface: $('classCatalogSurface')?.value.trim() || '',
+    drive: $('classCatalogDrive')?.value.trim() || '',
+    power: $('classCatalogPower')?.value.trim() || '',
+    motor: $('classCatalogMotor')?.value.trim() || '',
+    ruleset: $('classCatalogRules')?.value.trim() || '',
+    sort_order: Number($('classCatalogSort')?.value) || 0
+  };
+}
+async function saveClassCatalog(){
   const event = DATA.eventCurrent;
-  const input = $('eventNewClass');
-  if(!event || !input) return;
-  const name = input.value.trim();
-  if(!name){ toast('Isi nama kelas terlebih dahulu'); input.focus(); return; }
-  if((event.classes || []).some(item => (item.name || '').trim().toLowerCase() === name.toLowerCase())){
-    toast('Kelas dengan nama itu sudah ada'); return;
+  if(!event || DATA.eventBusy) return;
+  const payload = readClassCatalogForm();
+  if(!payload.name){ toast('Nama kelas wajib diisi'); $('classCatalogName')?.focus(); return; }
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/class', {class:payload});
+    DATA.classes = data.classes || [];
+    if(DATA.classEditingId && !event.published_at){
+      const klass = (event.classes || []).find(item =>
+        String(item.id) === String(DATA.classEditingId));
+      if(klass && klass.name !== data.class.name){
+        klass.name = data.class.name;
+        markEventDirty();
+      }
+    }
+    DATA.classDraft = null;
+    DATA.classEditingId = null;
+    renderEventSetup();
+    updateEventHeader();
+    toast('Katalog kelas disimpan');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+  }
+}
+async function deleteClassCatalog(classId){
+  const item = (DATA.classes || []).find(row => String(row.id) === String(classId));
+  if(!item || DATA.eventBusy) return;
+  if(!confirm('Hapus kelas ' + item.name + ' dari katalog club? Event dan garage yang memakainya akan menolak penghapusan.')) return;
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/class/delete', {class_id:classId});
+    DATA.classes = data.classes || [];
+    if(String(DATA.classEditingId) === String(classId)){
+      DATA.classEditingId = null;
+      DATA.classDraft = null;
+    }
+    renderEventSetup();
+    toast('Kelas dihapus dari katalog');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+  }
+}
+function addEventClassFromCatalog(){
+  const event = DATA.eventCurrent;
+  if(!event) return;
+  const classId = $('eventClassCatalog')?.value || '';
+  const item = (DATA.classes || []).find(row => String(row.id) === String(classId));
+  if(!item){ toast('Pilih kelas dari katalog'); return; }
+  if((event.classes || []).some(klass => String(klass.id) === String(item.id))){
+    toast('Kelas itu sudah ada di Event'); return;
   }
   event.classes = event.classes || [];
-  event.classes.push({id:eventUid('class'), name});
+  event.classes.push({id:item.id, name:item.name});
   markEventDirty();
   renderEventSetup();
   updateEventHeader();
-  const next = $('eventNewClass');
-  if(next) next.focus();
-  toast('Kelas ditambahkan. Simpan Event untuk menyimpan urutan babak.');
+  toast('Kelas ditambahkan. Simpan Event untuk menyimpan perubahan.');
 }
 function removeEventClass(classId){
   const event = DATA.eventCurrent;
   if(!event) return;
   const used = (event.entries || []).some(entry => String(entry.class_id) === String(classId));
-  if(used){ toast('Kelas masih dipakai peserta. Hapus atau pindahkan peserta dulu.'); return; }
+  if(used){ toast('Kelas masih dipakai peserta. Pindahkan atau hapus peserta dulu.'); return; }
+  const inStages = (event.stages || []).some(stage => String(stage.class_id) === String(classId));
+  if(inStages){ toast('Kelas sudah dipakai jadwal babak. Buat ulang babak setelah mengeluarkan kelas.'); return; }
   const klass = (event.classes || []).find(item => String(item.id) === String(classId));
   if(!klass) return;
-  if(!confirm('Hapus kelas ' + klass.name + '?')) return;
+  if(!confirm('Keluarkan kelas ' + klass.name + ' dari Event?')) return;
   event.classes = (event.classes || []).filter(item => String(item.id) !== String(classId));
-  markEventDirty();
-  renderEventSetup();
-  updateEventHeader();
-}
-function addEventEntry(){
-  const event = DATA.eventCurrent;
-  if(!event) return;
-  const member = DATA.member.find(item => String(item.id) === String($('eventEntryMember')?.value));
-  const classId = $('eventEntryClass')?.value || '';
-  const transponder = $('eventEntryTp')?.value || '';
-  if(!member){ toast('Pilih member lokal terlebih dahulu'); return; }
-  if(!classId){ toast('Buat dan pilih kelas terlebih dahulu'); return; }
-  if(!transponder){ toast('Member belum memiliki transponder. Daftarkan mobil/transponder dulu.'); return; }
-  if(!(member.transponder || []).map(String).includes(String(transponder))){
-    toast('Transponder tidak terdaftar pada member ini'); return;
-  }
-  const duplicate = (event.entries || []).some(entry =>
-    entry.status !== 'withdrawn'
-    && String(entry.member_id) === String(member.id)
-    && String(entry.class_id) === String(classId));
-  if(duplicate){ toast('Member ini sudah terdaftar di kelas tersebut'); return; }
-  const tpOwner = (event.entries || []).find(entry =>
-    entry.status !== 'withdrawn'
-    && String(entry.class_id) === String(classId)
-    && String(entry.transponder) === String(transponder));
-  if(tpOwner){ toast('Transponder sudah dipakai peserta lain di kelas ini'); return; }
-  event.entries = event.entries || [];
-  event.entries.push({
-    id:eventUid('entry'),
-    class_id:classId,
-    member_id:member.id,
-    account_id:member.account_id || null,
-    name:member.name || '',
-    nick:member.nick || '',
-    tts_name:member.tts_name || '',
-    transponder:String(transponder),
-    car_class:member.kelas || '',
-    car_brand:member.mobil || '',
-    status:'checked_in',
-    source:member.source || 'local',
-    seed:null
-  });
-  markEventDirty();
-  renderEventSetup();
-  updateEventHeader();
-  toast((member.nick || member.name) + ' ditambahkan ke Event');
-}
-function removeEventEntry(entryId){
-  const event = DATA.eventCurrent;
-  const entry = eventEntry(event, entryId);
-  if(!entry) return;
-  if(!confirm('Hapus ' + (entry.nick || entry.name) + ' dari Event?')) return;
-  event.entries = (event.entries || []).filter(item => String(item.id) !== String(entryId));
   markEventDirty();
   renderEventSetup();
   updateEventHeader();
@@ -3424,13 +4214,27 @@ async function startEventStage(stageId){
   if(!event) return;
   if(DATA.eventDirty){ toast('Simpan setup Event dulu sebelum memulai babak'); return; }
   if(DATA.eventBusy) return;
-  if(DATA.activeEvent){ toast('Masih ada babak Event yang aktif'); return; }
+  if(DATA.activeEvent){
+    const practice = DATA.activeEvent.mode === 'practice';
+    toast(practice
+      ? 'Latihan masih berjalan. Stop latihan dulu sebelum memulai race.'
+      : 'Masih ada babak Event yang aktif');
+    return;
+  }
   if(sesi && sesi.status !== 'idle'){ toast('Selesaikan race Quick Race yang berjalan dulu'); return; }
   const stage = (event.stages || []).find(item => String(item.id) === String(stageId));
   if(!stage) return;
   const phase = eventPhaseById(event, stage.phase_id);
   const problem = eventStageGroupProblem(event, stage, phase);
   if(problem){ toast(problem); return; }
+  const missing = eventPracticeMissing(event, stage);
+  if(missing.length && !confirm('Latihan selesai, tetapi ' + missing.length
+      + ' peserta belum terdeteksi: ' + missing.map(entryId => eventEntryName(event, entryId)).join(', ')
+      + '. Race tetap boleh dimulai. Lanjut mulai race?')) return;
+  if(!missing.length && ['planned','ready'].includes(String(stage.status))
+      && eventPracticeMinutes(event, stage) > 0
+      && !confirm('Latihan ' + eventPracticeMinutes(event, stage)
+        + ' menit belum dijalankan untuk babak ini. Mulai race tanpa latihan?')) return;
   if(!confirm('Mulai ' + (stage.name || 'babak') + '? Timer memakai ' + (eventPhaseTargetText(phase))
       + '. Hasil hanya masuk Event, bukan History Quick Race.')) return;
   DATA.eventBusy = true;
@@ -3445,13 +4249,16 @@ async function startEventStage(stageId){
       class_name:eventClassLabel(event, stage.class_id),
       kind:stage.kind || '', group:stage.group || ''
     };
+    DATA.eventPracticeNotice = null;
+    DATA.eventPracticeState = null;
+    DATA.eventTimingStage = stageId;
     await muatUlangData();
+    DATA.eventTimingStage = stageId;
     renderAll();
     renderRaceStatus();
-    show('quickrace');
-    renderAll();
-    renderRaceStatus();
-    toast('Babak ' + (stage.name || '') + ' dimulai');
+    renderEventLiveBar();
+    renderEventDetail();
+    toast('Babak ' + (stage.name || '') + ' dimulai · panel Timing ada di tab Babak');
   } catch(e) {
     gagal(e);
   } finally {
@@ -3459,6 +4266,142 @@ async function startEventStage(stageId){
     updateEventHeader();
     renderEventLiveBar();
   }
+}
+async function startEventPractice(stageId){
+  const event = DATA.eventCurrent;
+  if(!event) return;
+  if(DATA.eventDirty){ toast('Simpan setup Event dulu sebelum memulai latihan'); return; }
+  if(DATA.eventBusy) return;
+  if(DATA.activeEvent){ toast('Masih ada babak Event yang aktif'); return; }
+  if(sesi && sesi.status !== 'idle'){ toast('Selesaikan race Quick Race yang berjalan dulu'); return; }
+  const stage = (event.stages || []).find(item => String(item.id) === String(stageId));
+  if(!stage) return;
+  const minutes = eventPracticeMinutes(event, stage);
+  if(minutes <= 0){ toast('Latihan fase ini dimatikan (0 menit)'); return; }
+  if(!confirm('Mulai latihan ' + minutes + ' menit untuk ' + (stage.name || 'babak')
+      + '? Latihan tidak masuk hasil Event dan tidak otomatis memulai race.')) return;
+  DATA.eventBusy = true;
+  updateEventHeader();
+  try {
+    const data = await api('/api/event/practice/start',
+      {event_id:event.id, stage_id:stageId});
+    DATA.eventCurrent = data.event;
+    DATA.activeEvent = data.active_event || null;
+    DATA.eventPracticeState = data.active_event
+      ? {active:true, remaining_s:Math.max(0, Math.round(
+          (Number(data.active_event.ends_at) || 0) - Date.now() / 1000)),
+         detected_entry_ids:[], race:data.race}
+      : null;
+    DATA.eventPracticeWasActive = true;
+    DATA.eventPracticeNotice = {
+      stage_id:stageId,
+      text:'Latihan berjalan ' + minutes + ' menit. Lap latihan tidak masuk hasil Event.'
+    };
+    DATA.eventTimingStage = stageId;
+    await muatUlangData();
+    DATA.eventTimingStage = stageId;
+    DATA.eventPracticeNotice = {
+      stage_id:stageId,
+      text:'Latihan berjalan ' + minutes + ' menit. Lap latihan tidak masuk hasil Event.'
+    };
+    renderAll();
+    renderRaceStatus();
+    renderEventLiveBar();
+    renderEventDetail();
+    toast('Latihan ' + minutes + ' menit dimulai');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+    renderEventLiveBar();
+  }
+}
+async function stopEventPractice(){
+  const active = DATA.activeEvent;
+  if(!active || active.mode !== 'practice') return;
+  if(DATA.eventBusy) return;
+  if(!confirm('Stop latihan ' + (active.stage_name || 'babak')
+      + '? Race tidak otomatis dimulai. Peserta yang terdeteksi tetap tercatat.')) return;
+  DATA.eventBusy = true;
+  DATA.eventPracticeStopping = true;
+  updateEventHeader();
+  try {
+    const data = await api('/api/event/practice/stop',
+      {event_id:active.event_id, stage_id:active.stage_id});
+    DATA.activeEvent = null;
+    DATA.eventPracticeEnd = null;
+    DATA.eventPracticeState = null;
+    DATA.eventPracticeWasActive = false;
+    DATA.eventPracticeNotice = {
+      stage_id:active.stage_id,
+      text:'Latihan dihentikan. Periksa deteksi lalu mulai race.'
+    };
+    const state = await api('/api/race/state');
+    sesi = state.race;
+    pulihkanPeserta();
+    if(DATA.eventCurrent && String(DATA.eventCurrent.id) === String(active.event_id)){
+      DATA.eventCurrent = data.event;
+      DATA.eventResults = data.results || [];
+      DATA.eventStandings = data.standings || [];
+      DATA.eventQualifying = data.qualifying || [];
+      DATA.eventDirty = false;
+      DATA.eventTimingStage = active.stage_id;
+    }
+    renderAll();
+    renderRaceStatus();
+    renderEventLiveBar();
+    if(DATA.eventCurrent && !$('eventDetailPane').hidden) renderEventDetail();
+    await muatEventList();
+    toast('Latihan dihentikan');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    setTimeout(() => { DATA.eventPracticeStopping = false; }, 1500);
+    updateEventHeader();
+    renderEventLiveBar();
+  }
+}
+async function stopEventStageTiming(stageId){
+  const active = DATA.activeEvent;
+  if(!active || active.mode === 'practice') return;
+  if(DATA.eventBusy) return;
+  if(String(active.stage_id) !== String(stageId)) return;
+  if(!confirm('Stop timing ' + (active.stage_name || 'babak')
+      + '? Hasil belum masuk Event sampai tombol Simpan hasil ditekan.')) return;
+  DATA.eventBusy = true;
+  updateEventHeader();
+  renderEventLiveBar();
+  try {
+    await api('/api/event/stop', {event_id:active.event_id, stage_id:active.stage_id});
+    const state = await api('/api/race/state');
+    sesi = state.race;
+    DATA.activeEvent = state.active_event || null;
+    pulihkanPeserta();
+    if(DATA.eventCurrent && String(DATA.eventCurrent.id) === String(active.event_id))
+      await reloadCurrentEvent(true);
+    DATA.eventTimingStage = stageId;
+    renderAll();
+    renderRaceStatus();
+    renderEventLiveBar();
+    toast('Timing dihentikan · pilih Simpan hasil di panel Timing');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+    renderEventLiveBar();
+  }
+}
+async function saveEventStageResult(stageId){
+  const active = DATA.activeEvent;
+  if(!active || String(active.stage_id) !== String(stageId)){
+    toast('Tidak ada sesi timing aktif untuk babak ini. Simpan dilakukan dari panel Timing setelah race.');
+    return;
+  }
+  DATA.eventTimingStage = stageId;
+  await saveActiveEventResult();
 }
 async function seedEventStage(stageId){
   const event = DATA.eventCurrent;
@@ -3521,13 +4464,33 @@ async function saveEventStageEntries(){
   DATA.eventBusy = true;
   updateEventHeader();
   try {
-    const data = await api('/api/event/stage-entries', {
+    const attempt = override => api('/api/event/stage-entries', {
       event_id:event.id, stage_id:DATA.eventStageEdit,
-      entry_ids:DATA.eventStageDraft.slice()
+      entry_ids:DATA.eventStageDraft.slice(), override:!!override
     });
+    let data;
+    try {
+      data = await attempt(false);
+    } catch(e) {
+      const message = String(e.message || '');
+      if(/Override peserta Final/i.test(message)){
+        if(!confirm('Override peserta Final? Peserta Final dihasilkan dari kualifikasi. '
+            + 'Perubahan hanya boleh sebelum Final dimulai dan tidak dapat diubah setelah race berjalan.'))
+          return;
+        data = await attempt(true);
+      } else if(/dihasilkan dari babak sebelumnya|Putaran lanjutan/i.test(message)){
+        if(!confirm('Peserta babak ini dihasilkan otomatis dari hasil sebelumnya. '
+            + 'Override akan mengganti daftar peserta babak. Lanjutkan?'))
+          return;
+        data = await attempt(true);
+      } else {
+        throw e;
+      }
+    }
     DATA.eventCurrent = data.event;
     DATA.eventResults = data.results || [];
     DATA.eventStandings = data.standings || [];
+    DATA.eventQualifying = data.qualifying || [];
     DATA.eventStageEdit = null;
     DATA.eventStageDraft = [];
     await muatEventList();
@@ -3540,6 +4503,13 @@ async function saveEventStageEntries(){
     updateEventHeader();
   }
 }
+function confirmEventForceReset(stage){
+  return prompt('RESET PAKSA ' + (stage?.name || 'babak') + '\n\n'
+    + 'Semua hasil babak ini dan babak setelahnya di kelas yang sama akan dihapus. '
+    + 'Peserta babak lanjutan yang dihasilkan otomatis juga dikosongkan. '
+    + 'Final yang sudah dimulai tidak dapat direset dari babak sebelumnya.\n\n'
+    + 'Ketik RESET untuk melanjutkan:', '') === 'RESET';
+}
 async function resetEventStage(stageId, force){
   const event = DATA.eventCurrent;
   if(!event) return;
@@ -3547,27 +4517,30 @@ async function resetEventStage(stageId, force){
   if(DATA.eventBusy) return;
   const stage = (event.stages || []).find(item => String(item.id) === String(stageId));
   if(!stage) return;
-  const message = force
-    ? 'Reset paksa ' + (stage.name || 'babak') + '? Hasil babak setelahnya juga bisa dihapus.'
-    : 'Reset hasil ' + (stage.name || 'babak') + '? Babak kembali siap dijalankan.';
-  if(!confirm(message)) return;
+  if(force){
+    if(!confirmEventForceReset(stage)){ toast('Reset paksa dibatalkan'); return; }
+  } else if(!confirm('Reset hasil ' + (stage.name || 'babak')
+      + '? Babak kembali siap dijalankan dan hasil tersimpan dihapus.')) return;
   DATA.eventBusy = true;
   try {
     try {
       await api('/api/event/reset', {event_id:event.id, stage_id:stageId, force:!!force});
     } catch(e) {
       if(!force && /terkunci|putaran berikutnya|Buka kunci/i.test(e.message || '')){
-        if(!confirm('Babak ini terkunci karena putaran berikutnya sudah dimulai. Reset paksa dan hapus hasil setelahnya?')){
+        if(!confirmEventForceReset(stage)){
+          toast('Reset dibatalkan');
           return;
         }
         await api('/api/event/reset', {event_id:event.id, stage_id:stageId, force:true});
+        toast('Reset paksa selesai · hasil setelahnya ikut dihapus');
       } else {
         throw e;
       }
     }
+    DATA.eventTimingStage = stageId;
     await reloadCurrentEvent(true);
     await muatEventList();
-    toast('Babak ' + (stage.name || '') + ' direset');
+    if(!force) toast('Babak ' + (stage.name || '') + ' direset');
   } catch(e) {
     gagal(e);
   } finally {
@@ -3615,6 +4588,10 @@ function cancelActiveEvent(){
 async function saveActiveEventResult(){
   const active = DATA.activeEvent;
   if(!active) return;
+  if(active.mode === 'practice'){
+    toast('Latihan tidak disimpan sebagai hasil Event. Stop latihan lalu mulai race.');
+    return;
+  }
   if(DATA.eventBusy) return;
   if(!sesi || sesi.status === 'idle'){
     toast('Tidak ada sesi timing untuk disimpan');
@@ -3635,11 +4612,16 @@ async function saveActiveEventResult(){
     const data = await api('/api/event/result',
       {event_id:active.event_id, stage_id:active.stage_id});
     DATA.activeEvent = null;
+    DATA.eventPracticeNotice = null;
+    DATA.eventTimingStage = active.stage_id;
     const state = await api('/api/race/state');
     sesi = state.race;
     pulihkanPeserta();
     if(DATA.eventCurrent && String(DATA.eventCurrent.id) === String(active.event_id)){
       DATA.eventCurrent = data.event;
+      DATA.eventResults = data.results || [];
+      DATA.eventStandings = data.standings || [];
+      DATA.eventQualifying = data.qualifying || [];
     }
     renderAll();
     renderRaceStatus();
@@ -3661,56 +4643,122 @@ function renderEventLiveBar(){
   const active = DATA.activeEvent;
   if(!active){ bar.hidden = true; return; }
   bar.hidden = false;
+  const practice = active.mode === 'practice';
   const status = sesi?.status || 'idle';
-  const ended = status === 'done' || status === 'idle';
+  const ended = !practice && (status === 'done' || status === 'idle');
   bar.classList.toggle('ended', ended);
+  bar.classList.toggle('practice', practice);
+  const flag = bar.querySelector('.event-live-flag');
+  if(flag) flag.textContent = practice ? 'LATIHAN' : 'EVENT';
   $('eventLiveName').textContent = active.event_name || 'Event';
   let detail = [active.stage_name, active.class_name ? 'Kelas ' + active.class_name : '']
     .filter(Boolean).join(' · ');
-  detail += status === 'done' ? ' · timing selesai'
-    : status === 'countdown' ? ' · countdown'
-    : status === 'paused' ? ' · timing dijeda'
-    : status === 'live' ? ' · berjalan'
-    : ' · tidak ada sesi timing';
+  if(practice){
+    const race = DATA.eventPracticeState?.race || sesi;
+    const target = race?.cfg?.target === 'time' ? Number(race.cfg.value) * 1000 : 0;
+    const remaining = Math.max(0, target - (Number(race?.elapsed_ms) || 0));
+    detail += ' · latihan · sisa ' + fmtClock(remaining);
+  } else {
+    detail += status === 'done' ? ' · timing selesai'
+      : status === 'countdown' ? ' · countdown'
+      : status === 'paused' ? ' · timing dijeda'
+      : status === 'live' ? ' · berjalan'
+      : ' · tidak ada sesi timing';
+  }
   $('eventLiveStage').textContent = detail;
   const save = $('eventLiveSave');
-  save.disabled = DATA.eventBusy || !sesi || status === 'idle' || status === 'countdown';
+  save.hidden = practice;
+  save.disabled = DATA.eventBusy || practice || !sesi || status === 'idle' || status === 'countdown';
   save.title = status === 'countdown' ? 'Tunggu countdown selesai' : 'Simpan hasil babak ke Event';
-  $('eventLiveCancel').disabled = DATA.eventBusy;
+  const cancel = $('eventLiveCancel');
+  cancel.textContent = practice ? 'Stop latihan' : 'Batalkan babak';
+  cancel.disabled = DATA.eventBusy;
   $('eventLiveOpen').disabled = false;
 }
-$('eventLiveSave').onclick = () => saveActiveEventResult();
-$('eventLiveCancel').onclick = () => cancelActiveEvent();
+$('eventLiveSave').onclick = () => {
+  if(DATA.activeEvent?.mode === 'practice') return;
+  saveActiveEventResult();
+};
+$('eventLiveCancel').onclick = () => {
+  if(DATA.activeEvent?.mode === 'practice') stopEventPractice();
+  else cancelActiveEvent();
+};
 $('eventLiveOpen').onclick = async () => {
   const active = DATA.activeEvent;
   show('event');
   if(!active) return;
-  try { await openEvent(active.event_id); } catch(e) { gagal(e); }
+  try {
+    if(DATA.eventCurrent && String(DATA.eventCurrent.id) === String(active.event_id)){
+      await reloadCurrentEvent(true);
+    } else {
+      await openEvent(active.event_id);
+    }
+    if(active.stage_id) DATA.eventTimingStage = active.stage_id;
+    if(DATA.eventTab === 'stages') renderEventStages();
+  } catch(e) { gagal(e); }
 };
-function updateEventEntryField(field){
-  const entry = eventEntry(DATA.eventCurrent, field.dataset.entryStatus
-    || field.dataset.entryClass || field.dataset.entryTp);
-  if(!entry) return;
-  if(field.hasAttribute('data-entry-status')){
-    entry.status = field.value;
-  } else if(field.hasAttribute('data-entry-class')){
-    entry.class_id = field.value;
-  } else if(field.hasAttribute('data-entry-tp')){
-    entry.transponder = field.value;
+let eventPracticePollAt = 0;
+let eventPracticePollBusy = false;
+let eventTimingRenderAt = 0;
+async function refreshEventTiming(){
+  const active = DATA.activeEvent;
+  if(!active) return;
+  if(active.mode === 'practice'){
+    const now = Date.now();
+    if(!eventPracticePollBusy && now - eventPracticePollAt >= 500){
+      eventPracticePollAt = now;
+      eventPracticePollBusy = true;
+      try{
+        const state = await api('/api/event/practice/state');
+        DATA.eventPracticeState = state.active ? state : null;
+      }catch(e){
+        /* Keep the last practice snapshot; the next tick retries. */
+      }finally{
+        eventPracticePollBusy = false;
+      }
+    }
+  } else if(DATA.eventPracticeState){
+    DATA.eventPracticeState = null;
   }
-  markEventDirty();
-  renderEventSetup();
-  updateEventHeader();
+  renderEventLiveBar();
+  const now = Date.now();
+  if(DATA.eventCurrent && !$('eventDetailPane').hidden
+      && DATA.eventTab === 'stages' && DATA.eventTimingStage
+      && now - eventTimingRenderAt >= 900){
+    eventTimingRenderAt = now;
+    renderEventStages();
+  }
+}
+async function handleEventPracticeAutoEnd(){
+  const ended = DATA.eventPracticeEnd;
+  if(!ended) return;
+  DATA.eventPracticeEnd = null;
+  if(DATA.eventPracticeStopping) return;
+  DATA.eventPracticeState = null;
+  DATA.eventPracticeWasActive = false;
+  DATA.eventPracticeNotice = {
+    stage_id: ended.stage_id || '',
+    text: 'Waktu latihan habis'
+  };
+  if(ended.stage_id) DATA.eventTimingStage = ended.stage_id;
+  try{
+    if(DATA.eventCurrent && String(DATA.eventCurrent.id) === String(ended.event_id)){
+      await reloadCurrentEvent(true);
+      if(ended.stage_id) DATA.eventTimingStage = ended.stage_id;
+      if(DATA.eventTab === 'stages') renderEventStages();
+    }
+    await muatEventList();
+  }catch(e){
+    /* Keep the current Event view; the next refresh retries. */
+  }
+  renderEventLiveBar();
+  toast('Waktu latihan habis · periksa deteksi lalu mulai race');
 }
 function handleEventEdit(e){
   const field = e.target;
-  if(field.id === 'eventEntryMember'){ refreshEventEntryTps(); return; }
-  if(field.matches('[data-entry-link]')){ syncEventEntryLink(field); return; }
-  if(field.matches('[data-entry-status], [data-entry-class], [data-entry-tp]')){
-    updateEventEntryField(field);
-    return;
-  }
-  if(field.matches('[data-evt], [data-event-track], [data-event-phase-target], [data-event-phase-value], [data-class-name]')){
+  if(field.id === 'eventDriverMember'){ refreshEventDriverCars(); return; }
+  if(field.id === 'eventDriverCar'){ updateEventDriverClass(); return; }
+  if(field.matches('[data-evt], [data-event-track], [data-event-phase-target], [data-event-phase-value], [data-event-duration]')){
     applyEventField(field);
   }
 }
@@ -3721,14 +4769,34 @@ function handleEventClick(e){
   if(button){ saveEventDraft(false); return; }
   button = e.target.closest('[data-event-revert]');
   if(button){ revertEventDraft(); return; }
+  button = e.target.closest('[data-class-catalog-toggle]');
+  if(button){ toggleClassCatalog(); return; }
+  button = e.target.closest('[data-class-save]');
+  if(button){ saveClassCatalog(); return; }
+  button = e.target.closest('[data-class-cancel]');
+  if(button){ cancelClassCatalogEdit(); return; }
+  button = e.target.closest('[data-class-edit]');
+  if(button){ editClassCatalog(button.dataset.classEdit); return; }
+  button = e.target.closest('[data-class-delete]');
+  if(button){ deleteClassCatalog(button.dataset.classDelete); return; }
   button = e.target.closest('[data-event-class-add]');
-  if(button){ addEventClass(); return; }
+  if(button){ addEventClassFromCatalog(); return; }
   button = e.target.closest('[data-event-class-remove]');
   if(button){ removeEventClass(button.dataset.eventClassRemove); return; }
-  button = e.target.closest('[data-event-entry-add]');
-  if(button){ addEventEntry(); return; }
-  button = e.target.closest('[data-event-entry-remove]');
-  if(button){ removeEventEntry(button.dataset.eventEntryRemove); return; }
+  button = e.target.closest('[data-event-driver-add]');
+  if(button){ addEventEntryFromGarage(); return; }
+  button = e.target.closest('[data-event-registration]');
+  if(button){ eventRegistrationAction(button.dataset.eventRegistration); return; }
+  button = e.target.closest('[data-entry-action]');
+  if(button){ eventEntryStatusAction(button.dataset.entryId, button.dataset.entryAction); return; }
+  button = e.target.closest('[data-entry-delete]');
+  if(button){ deleteEventEntry(button.dataset.entryDelete); return; }
+  button = e.target.closest('[data-event-checkin-arm]');
+  if(button){ armEventCheckin(); return; }
+  button = e.target.closest('[data-event-checkin-stop]');
+  if(button){ stopEventCheckin(); return; }
+  button = e.target.closest('[data-event-checkin-refresh]');
+  if(button){ refreshEventCheckin(); return; }
   button = e.target.closest('[data-event-phase-add]');
   if(button){ addEventPhase(button.dataset.eventPhaseAdd); return; }
   button = e.target.closest('[data-event-phase-remove]');
@@ -3737,8 +4805,28 @@ function handleEventClick(e){
   if(button){ applyEventTemplate(button.dataset.eventTemplate); return; }
   button = e.target.closest('[data-event-generate]');
   if(button){ generateEventStages(false); return; }
+  button = e.target.closest('[data-stage-filter]');
+  if(button){
+    DATA.eventStageFilter = button.dataset.stageFilter || 'all';
+    renderEventStages();
+    return;
+  }
   button = e.target.closest('[data-event-class]');
   if(button){ DATA.eventClassFilter = button.dataset.eventClass; renderEventStandings(); return; }
+  button = e.target.closest('[data-stage-timing]');
+  if(button){ DATA.eventTimingStage = button.dataset.stageTiming; renderEventStages(); return; }
+  button = e.target.closest('[data-stage-timing-close]');
+  if(button){ DATA.eventTimingStage = null; renderEventStages(); return; }
+  button = e.target.closest('[data-stage-practice-start]');
+  if(button){ startEventPractice(button.dataset.stagePracticeStart); return; }
+  button = e.target.closest('[data-stage-practice-stop]');
+  if(button){ stopEventPractice(); return; }
+  button = e.target.closest('[data-stage-race-start]');
+  if(button){ startEventStage(button.dataset.stageRaceStart); return; }
+  button = e.target.closest('[data-stage-race-stop]');
+  if(button){ stopEventStageTiming(button.dataset.stageRaceStop); return; }
+  button = e.target.closest('[data-stage-save]');
+  if(button){ saveEventStageResult(button.dataset.stageSave); return; }
   button = e.target.closest('[data-stage-open]');
   if(button){ show('quickrace'); return; }
   button = e.target.closest('[data-stage-edit]');
@@ -3773,10 +4861,10 @@ function handleEventClick(e){
 }
 function handleEventKeydown(e){
   if(e.key !== 'Enter') return;
-  if(e.target.id === 'eventNewClass'){ e.preventDefault(); addEventClass(); return; }
-  if(['eventEntryMember','eventEntryClass','eventEntryTp'].includes(e.target.id)){
+  if(e.target.id === 'classCatalogName'){ e.preventDefault(); saveClassCatalog(); return; }
+  if(['eventDriverMember','eventDriverCar'].includes(e.target.id)){
     e.preventDefault();
-    addEventEntry();
+    addEventEntryFromGarage();
   }
 }
 $('eventDetailPane').addEventListener('input', handleEventEdit);

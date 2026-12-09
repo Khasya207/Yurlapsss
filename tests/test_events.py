@@ -11,16 +11,22 @@ from app.events import (
     EventValidationError,
     aggregate_phase,
     build_stages,
+    can_edit_stage_entries,
     can_reset_stage,
     default_format,
     event_standings,
+    find_stage,
+    finish_practice,
     format_summary,
     normalize_format,
     publish_event,
     published_best_laps,
+    qualifying_standings,
     reset_stage,
+    score_round,
     split_groups,
     stage_points,
+    start_practice,
     start_stage,
 )
 
@@ -530,6 +536,142 @@ class EventStorageTests(unittest.TestCase):
             ],
         )
         self.assertEqual(len(self.store.event_laps(event["id"])), 1)
+
+
+class IfmarScoringTests(unittest.TestCase):
+    def test_qualifying_round_is_combined_across_groups(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": "q1a", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["a", "b"]},
+            {"id": "q1b", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "B", "sequence": 2,
+             "entry_ids": ["c", "d"]},
+        ]
+        results = {
+            "q1a": [_result("a", 1, best_ms=90000), _result("b", 2, best_ms=91000)],
+            "q1b": [_result("c", 1, best_ms=89000), _result("d", 2, best_ms=92000)],
+        }
+        scored = score_round(stages, results, phase)
+        points = {row["entry_id"]: row["points"]
+                  for rows in scored.values() for row in rows}
+        self.assertEqual(points, {"a": 1, "b": 2, "c": 0, "d": 3})
+
+    def test_low_point_drop_worst_round(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": f"q{round_no}", "phase_id": "qualifying",
+             "kind": "qualifying", "round": round_no, "group": "A",
+             "sequence": round_no, "entry_ids": ["a", "b", "c"]}
+            for round_no in (1, 2, 3)
+        ]
+        results = {
+            "q1": [_result("a", 1, best_ms=90000),
+                   _result("b", 2, best_ms=91000),
+                   _result("c", 3, best_ms=92000)],
+            "q2": [_result("a", 1, best_ms=90000),
+                   _result("b", 2, best_ms=91000),
+                   _result("c", 3, best_ms=92000)],
+            "q3": [_result("a", 3, best_ms=92000),
+                   _result("b", 1, best_ms=90000),
+                   _result("c", 2, best_ms=91000)],
+        }
+        rows = {row["entry_id"]: row for row in aggregate_phase(stages, results, phase)}
+        # a = 0+0+2 drop 2 -> 0; b = 1+1+0 drop 1 -> 1; c = 2+2+1 drop 2 -> 3.
+        self.assertEqual(rows["a"]["points"], 0)
+        self.assertEqual(rows["b"]["points"], 1)
+        self.assertEqual(rows["c"]["points"], 3)
+        self.assertEqual(rows["a"]["dropped"], 1)
+
+    def test_final_dns_takes_last_place_inside_its_group(self):
+        phase = normalize_format("ifmar")["phases"][1]
+        stage_a = {"group": "A", "entry_ids": ["a1", "a2"], "round": 1}
+        stage_b = {"group": "B", "entry_ids": ["b1", "b2"], "round": 1}
+        sizes = {"A": 2, "B": 2}
+        rows_a = [_result("a1", 1), _result("a2", 2, status="DNS", best_ms=None)]
+        rows_b = [_result("b1", 1), _result("b2", 2, status="DNS", best_ms=None)]
+        scored_a = stage_points(stage_a, rows_a, phase, group_sizes=sizes)
+        scored_b = stage_points(stage_b, rows_b, phase, group_sizes=sizes)
+        self.assertEqual([row["points"] for row in scored_a], [1, 2])
+        self.assertEqual([row["points"] for row in scored_b], [3, 4])
+
+    def test_provisional_qualifying_ignores_unfinished_round(self):
+        event = _event("3q3f", entries=4, min_size=2)
+        event["format"] = normalize_format("ifmar")
+        event["stages"] = build_stages(event)
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1
+                  and stage["group"] == "A")
+        q2 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 2
+                  and stage["group"] == "A")
+        q1["status"] = "saved"
+        q2["status"] = "live"
+        results = {
+            q1["id"]: [_result("e1", 1, best_ms=9000),
+                       _result("e2", 2, best_ms=9500)],
+        }
+        rows = qualifying_standings(event, results, class_id="c1")
+        self.assertTrue(rows)
+        self.assertTrue(all(row["provisional"] for row in rows))
+        self.assertEqual(rows[0]["entry_id"], "e1")
+        self.assertEqual(rows[0]["class_name"], "1/10 Buggy")
+
+
+class EventPracticeTests(unittest.TestCase):
+    def test_practice_detection_checks_in_without_a_result(self):
+        event = _event("3q3f", entries=2)
+        event["stages"] = build_stages(event)
+        stage = find_stage(event, event["stages"][0]["id"])
+        start_practice(event, stage["id"])
+        self.assertEqual(stage["status"], "practice")
+        finish_practice(event, stage["id"], ["e1"])
+        self.assertEqual(stage["status"], "practice_done")
+        by_id = {entry["id"]: entry for entry in event["entries"]}
+        self.assertEqual(by_id["e1"]["status"], "checked_in")
+        self.assertEqual(by_id["e1"]["checkin_source"], "practice")
+        self.assertEqual(by_id["e2"]["status"], "checked_in")
+
+    def test_practice_can_be_disabled_per_phase(self):
+        event = _event("3q3f", entries=2)
+        event["format"]["phases"][0]["practice"] = 0
+        event["stages"] = build_stages(event)
+        with self.assertRaises(EventValidationError):
+            start_practice(event, event["stages"][0]["id"])
+
+    def test_final_entries_need_override_before_start(self):
+        event = _event("3q3f", entries=2)
+        event["stages"] = build_stages(event)
+        final = next(stage for stage in event["stages"]
+                     if stage["kind"] == "final")
+        final["status"] = "ready"
+        final["entry_ids"] = ["e1", "e2"]
+        allowed, reason = can_edit_stage_entries(event, final)
+        self.assertFalse(allowed)
+        self.assertIn("Override", reason)
+        event["settings"] = {"allow_final_override": True}
+        self.assertFalse(can_edit_stage_entries(event, final)[0])
+        self.assertTrue(can_edit_stage_entries(event, final, override=True)[0])
+        final["status"] = "saved"
+        self.assertFalse(can_edit_stage_entries(event, final, override=True)[0])
+
+
+class ClassCatalogTests(EventStorageTests):
+    def test_class_catalog_stable_ids_and_delete_guard(self):
+        saved = self.store.save_class({"name": "1/10 Buggy 17.5T",
+                                       "scale": "1/10", "drive": "4WD"})
+        self.assertTrue(saved["id"].startswith("cls-"))
+        self.assertEqual(saved["key"], "1-10-buggy-17-5t")
+        self.assertEqual([item["id"] for item in self.store.classes()],
+                         [saved["id"]])
+        with self.assertRaisesRegex(ValueError, "sudah ada"):
+            self.store.save_class({"name": "1/10 Buggy 17.5T"})
+        event = _event("3q3f", entries=2, classes=[
+            {"id": saved["id"], "name": saved["name"]}])
+        self.store.save_event(event)
+        with self.assertRaisesRegex(ValueError, "dipakai Event"):
+            self.store.delete_class(saved["id"])
 
 
 if __name__ == "__main__":
