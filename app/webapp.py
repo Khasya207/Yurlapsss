@@ -1120,11 +1120,11 @@ def make_handler(ctx: AppContext):
                     phase = phase_for_stage(event, stage)
                     track = _event_track(ctx.club, event)
                     peserta = _event_peserta(ctx.club, event, stage)
-                    cfg = _event_race_cfg(event, stage, phase)
+                    race_cfg = _event_race_cfg(event, stage, phase)
                     start_stage(event, stage_id)
                     event["status"] = "running"
                     ctx.race.set_track(track["id"])
-                    ctx.race.set_cfg(cfg)
+                    ctx.race.set_cfg(race_cfg)
                     ctx.race.set_peserta(peserta)
                     snap = ctx.race.mulai()
                     ctx.club.save_event(event)
