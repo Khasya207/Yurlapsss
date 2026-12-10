@@ -1893,9 +1893,12 @@ def make_handler(ctx: AppContext):
                         return self._err(400, "Peserta muncul lebih dari sekali")
                     seen_entries.add(entry_id)
                     status = str(row.get("status") or row.get("result_status") or "FIN").upper()
-                    if status == "NC":
+                    # DSQ is no longer part of the Event contract.  Keep DNS
+                    # distinct from DNQ so the operator can see who never
+                    # started; both score as DNQ/DNS penalties.
+                    if status in ("NC", "DSQ"):
                         status = "DNQ"
-                    if status not in ("FIN", "DNF", "DNS", "DNQ", "DSQ"):
+                    if status not in ("FIN", "DNF", "DNQ", "DNS"):
                         return self._err(400, f"Status hasil {status} tidak dikenal")
                     try:
                         position = int(row.get("position") or row.get("pos") or index + 1)

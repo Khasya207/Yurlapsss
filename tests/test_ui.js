@@ -437,7 +437,21 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  const ranks=['result','best','top3','top5','consecutive3','consecutive5'];
  const select=html.match(/<select id="setRank">([\s\S]*?)<\/select>/)[1];
  assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),ranks);
- assert.ok((quick.match(/evHelp\(/g)||[]).length>=25,'setiap pengaturan Event punya tombol bantuan');
+ assert.ok((quick.match(/evHelp\(/g)||[]).length>=15,'bantuan hanya untuk pengaturan yang membingungkan');
+ for(const hint of ['IFMAR','Hanya ronde kedua','Posisi terakhir','Drop worst','Seeding scope'])
+  assert.ok(quick.includes(hint),`bantuan ${hint} tersedia`);
+ assert.doesNotMatch(quick,/Pengaturan lanjutan/);
+ assert.doesNotMatch(quick,/publishCurrentEvent/);
+ assert.doesNotMatch(html,/eventLiveBar/);
+ assert.match(html,/id="eventLocked"/);
+ assert.doesNotMatch(html,/Publikasikan/);
+ assert.match(quick,/Jumlah ronde/);
+ assert.match(quick,/Jumlah leg/);
+ assert.match(quick,/Pembagian grup/);
+ assert.match(quick,/function attachPresetToPhase/);
+ assert.match(quick,/attachPresetToPhase\(saved, presetEditContext\.phase\)/,
+  'preset baru dari fase Event menempel ke fase itu');
+ assert.match(quick,/function applyPresetToEvent/);
  for(const route of ['/api/event/activate','/api/event/start','/api/event/stop',
    '/api/event/result','/api/event/reset','/api/event/conflict',
    '/api/event/checkin/arm','/api/event/checkin/stop','/api/event/registration'])

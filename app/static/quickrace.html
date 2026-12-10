@@ -508,19 +508,11 @@
           <div class="lead" id="qrLead">Pilih track, pilih peserta, lalu Start.</div></div>
       </div>
 
-      <section class="event-live-bar" id="eventLiveBar" hidden aria-label="Sesi Event aktif">
-        <div class="event-live-main">
-          <span class="event-live-flag">EVENT</span>
-          <div class="event-live-copy">
-            <b id="eventLiveName">Event</b>
-            <span id="eventLiveStage">Sesi</span>
-          </div>
-        </div>
-        <div class="event-live-actions">
-          <button class="btn sm" id="eventLiveOpen" type="button">Buka Event</button>
-          <button class="btn sm primary" id="eventLiveSave" type="button">Simpan hasil sesi</button>
-          <button class="btn sm danger" id="eventLiveCancel" type="button">Batalkan sesi</button>
-        </div>
+      <section class="event-locked" id="eventLocked" hidden aria-label="Event sedang berjalan">
+        <span class="event-locked-flag">EVENT</span>
+        <b id="eventLockedName">Event</b>
+        <span id="eventLockedStage">Sesi</span>
+        <span class="note">Quick Race terkunci. Timing hanya tersedia di menu Event.</span>
       </section>
 
       <section class="session-console" aria-label="Status sesi">
@@ -666,7 +658,6 @@
           </div>
           <div class="right event-head-actions">
             <span class="event-status" id="eventStatus">Draft</span>
-            <button class="btn primary" id="eventPublish" type="button">Publikasikan</button>
             <button class="btn" id="eventGenerate" type="button">Buat jadwal</button>
             <button class="btn danger" id="eventDelete" type="button">Hapus Event</button>
           </div>

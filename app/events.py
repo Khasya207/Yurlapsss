@@ -39,15 +39,29 @@ ADVANCE_MODES = ("all", "rank", "top_n", "top_n_plus_fastest", "manual")
 STAGE_STATUSES = ("planned", "ready", "active", "live", "review", "saved",
                   "locked", "published")
 DEFAULT_POINTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
-IFMAR_Q_POINTS = list(range(0, 200))
-IFMAR_FINAL_POINTS = list(range(1, 101))
+
+
+def ifmar_points(winner: int = 0) -> list:
+    """IFMAR position table: winner 0 or 1, then one point per position.
+
+    With ``winner=0`` the table is 0, 2, 3, 4, ... because IFMAR skips one
+    point between first and second.  With ``winner=1`` it is 1, 2, 3, ...
+    """
+    table = [int(winner)]
+    table.extend(range(2, 201))
+    return table
+
+
+IFMAR_Q_POINTS = ifmar_points(0)
+IFMAR_FINAL_POINTS = ifmar_points(0)
 
 # IFMAR Electric Track: qualifying ties use the counted round scores first,
 # then the laps/time of the best scoring round. Final ties use the best finish
 # and the laps/time from that finish.
 DEFAULT_TIEBREAK = {
     "qualifying": ["points", "second_points", "third_points",
-                   "best_round_time", "second_round_time"],
+                   "best_round_time", "second_round_time", "best_lap",
+                   "second_best_lap", "third_best_lap", "seed"],
     "heat": ["points", "wins", "best_finish", "best_lap", "second_best_lap"],
     "final": ["best_finish", "best_finish_time", "second_finish_time",
               "wins", "seed"],
@@ -129,10 +143,7 @@ def _default_phase(kind: str, index: int) -> dict:
     if kind not in PHASE_KINDS:
         raise EventError("Jenis fase harus kualifikasi atau final")
     is_final = kind == "final"
-    is_qualifying = kind == "qualifying"
     sessions = 3 if kind in ("qualifying", "final") else 2
-    table = (_copy(IFMAR_FINAL_POINTS) if is_final
-             else _copy(IFMAR_Q_POINTS) if is_qualifying else _copy(DEFAULT_POINTS))
     return {
         "id": kind,
         "name": {"qualifying": "Kualifikasi", "heat": "Heat", "final": "Final"}[kind],
@@ -152,18 +163,9 @@ def _default_phase(kind: str, index: int) -> dict:
         "preset_id": None,
         "preset_name": "",
         "points": {
-            "mode": "position",
-            "table": table,
-            "tq_bonus": 0,
-            "count": is_final,
-            "final_order": "overall",
-            "direction": "low" if kind in ("qualifying", "final") else "high",
-            "dns": 500 if is_qualifying else None,
-            "dnq": 500 if is_qualifying else None,
-            "dnf": None,
-            "dsq": 500 if is_qualifying else None,
-            "dns_mode": "penalty" if is_qualifying else "last",
-            "dnq_mode": "penalty" if is_qualifying else "last",
+            "winner": 0,
+            "dnq_mode": "last",
+            "dnq_points": None,
         },
         "groups": {
             "mode": "auto",
@@ -171,9 +173,9 @@ def _default_phase(kind: str, index: int) -> dict:
             "max": 10 if is_final else 8,
             "count": None,
             "distribution": "block" if is_final else "snake",
-            "reseed": "all" if is_qualifying else "none",
+            "reseed": "all" if kind == "qualifying" else "none",
             "reseed_scope": "round",
-            "reseed_format": "snake" if is_qualifying else "rank",
+            "reseed_format": "snake" if kind == "qualifying" else "rank",
         },
         "seed": {
             "mode": "registration" if not is_final else "standings",
@@ -203,8 +205,6 @@ def _default_2h_final() -> dict:
     """Legacy heat format, kept so old Events still open read-only."""
     heat = _default_phase("heat", 0)
     heat["sessions"] = 2
-    heat["points"].update({"mode": "position", "table": _copy(DEFAULT_POINTS),
-                           "count": False, "direction": "high"})
     heat["advance"] = {"mode": "top_n_plus_fastest", "top_n": 4, "fastest": 4}
     final = _default_phase("final", 1)
     final["groups"]["count"] = 2
@@ -234,14 +234,6 @@ def _default_ifmar() -> dict:
         "rank": "result",
         "start_mode": "staggered",
     })
-    qualifying["points"].update({
-        "mode": "position",
-        "table": _copy(IFMAR_Q_POINTS),
-        "count": False,
-        "direction": "low",
-        "dns": 500, "dnq": 500, "dsq": 500,
-        "dns_mode": "penalty", "dnq_mode": "penalty",
-    })
     qualifying["seed"] = {
         "mode": "registration",
         "best_of": None,
@@ -263,17 +255,8 @@ def _default_ifmar() -> dict:
         "rank": "result",
         "start_mode": "grid",
     })
-    final["points"].update({
-        "mode": "position",
-        "table": _copy(IFMAR_FINAL_POINTS),
-        "count": True,
-        "final_order": "overall",
-        "direction": "low",
-        "dns": None, "dnq": None, "dnf": None, "dsq": None,
-        "dns_mode": "last", "dnq_mode": "last",
-    })
     final["groups"].update({"mode": "auto", "min": 2, "max": 10,
-                            "count": None, "distribution": "rank",
+                            "count": None, "distribution": "block",
                             "reseed": "none", "reseed_scope": "group",
                             "reseed_format": "rank"})
     final["seed"] = {
@@ -358,54 +341,26 @@ def _normalize_phase(raw: dict, index: int) -> dict:
     points_raw = raw.get("points") or {}
     if not isinstance(points_raw, dict):
         raise EventError("Pengaturan poin fase harus objek")
-    points_mode = str(points_raw.get("mode", base["points"]["mode"])).lower()
-    if points_mode not in POINTS_MODES:
-        raise EventError("Mode poin harus none, position, atau tq")
-    direction = str(points_raw.get("direction", "high")).lower()
-    if direction not in POINTS_DIRECTIONS:
-        raise EventError("Arah poin harus high atau low")
-    final_order = str(points_raw.get("final_order", "overall")).lower()
-    if final_order not in ("overall", "group"):
-        raise EventError("Urutan final harus overall atau group")
-    table = _points_table(points_raw.get("table", base["points"]["table"]))
-    if points_mode == "position" and not table and direction != "low":
-        raise EventError("Tabel poin wajib diisi untuk mode poin posisi")
-    count = _bool(points_raw.get("count", base["points"]["count"]), "Hitung poin")
-    if points_mode == "none":
-        count = False
-    tq_bonus = _int(points_raw.get("tq_bonus", 0), "Bonus TQ", 0, 100)
-
-    def penalty(name):
-        value = points_raw.get(name)
-        if value in (None, ""):
-            return None
+    winner_raw = points_raw.get("winner", base["points"].get("winner", 0))
+    winner = _int(winner_raw, "Poin juara", 0, 1)
+    dnq_mode = str(points_raw.get("dnq_mode",
+                                  base["points"].get("dnq_mode", "last"))
+                   or "last").lower()
+    if dnq_mode not in PENALTY_MODES:
+        raise EventError("Mode DNQ harus last atau penalty")
+    dnq_points = points_raw.get("dnq_points", base["points"].get("dnq_points"))
+    if dnq_points in (None, ""):
+        dnq_points = None
+    else:
         try:
-            number = float(value)
+            number = float(dnq_points)
         except (TypeError, ValueError, OverflowError):
-            raise EventError(f"Poin {name.upper()} harus angka")
+            raise EventError("Poin DNQ harus angka")
         if not math.isfinite(number) or number < 0:
-            raise EventError(f"Poin {name.upper()} tidak boleh negatif")
-        return int(number) if number == int(number) else round(number, 3)
-
-    def penalty_mode(name, default):
-        mode = str(points_raw.get(name, default) or default).lower()
-        if mode not in PENALTY_MODES:
-            raise EventError(f"Mode {name.upper()} harus penalty atau last")
-        return mode
-
-    dns_penalty = penalty("dns")
-    dnq_penalty = penalty("dnq")
-    if dnq_penalty is None:
-        dnq_penalty = dns_penalty
-    phase["points"] = {
-        "mode": points_mode, "table": table,
-        "tq_bonus": tq_bonus, "count": count,
-        "final_order": final_order, "direction": direction,
-        "dns": dns_penalty, "dnq": dnq_penalty,
-        "dnf": penalty("dnf"), "dsq": penalty("dsq"),
-        "dns_mode": penalty_mode("dns_mode", base["points"].get("dns_mode", "penalty")),
-        "dnq_mode": penalty_mode("dnq_mode", base["points"].get("dnq_mode", "penalty")),
-    }
+            raise EventError("Poin DNQ tidak boleh negatif")
+        dnq_points = int(number) if number == int(number) else round(number, 3)
+    phase["points"] = {"winner": winner, "dnq_mode": dnq_mode,
+                       "dnq_points": dnq_points}
 
     groups_raw = raw.get("groups") or {}
     if not isinstance(groups_raw, dict):
@@ -429,11 +384,20 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         distribution = "block"
     if distribution not in GROUP_DISTRIBUTIONS:
         raise EventError("Distribusi grup tidak dikenal")
+    if kind == "final":
+        # The final is always a rank block taken from qualification.  There is
+        # no random draw and no re-seed between legs.
+        distribution = "block"
     reseed = str(groups_raw.get("reseed", base["groups"].get("reseed", "none"))).lower()
     if reseed not in RESEED_MODES:
         raise EventError("Re-seed harus none, second, atau all")
     reseed_scope = str(groups_raw.get("reseed_scope",
                                       base["groups"].get("reseed_scope", "round"))).lower()
+    if kind == "final":
+        # Final legs never re-seed.  Keep the stored scope/format consistent
+        # so read-only fields and old clients see one canonical shape.
+        reseed = "none"
+        reseed_scope = "group"
     if reseed_scope not in RESEED_SCOPES:
         raise EventError("Cakupan re-seed harus round atau group")
     reseed_format = str(groups_raw.get("reseed_format",
@@ -441,6 +405,8 @@ def _normalize_phase(raw: dict, index: int) -> dict:
                                                           "snake"))).lower()
     allowed_formats = (GROUP_SEED_FORMATS if reseed_scope == "group"
                        else ROUND_SEED_FORMATS)
+    if kind == "final":
+        reseed_format = "rank"
     if reseed_format == "rank" and reseed_scope == "round":
         reseed_format = "block"
     if reseed_format not in allowed_formats:
@@ -456,6 +422,10 @@ def _normalize_phase(raw: dict, index: int) -> dict:
     seed_mode = str(seed_raw.get("mode", base["seed"]["mode"])).lower()
     if seed_mode not in SEED_MODES:
         raise EventError("Mode seeding tidak dikenal")
+    if kind == "final":
+        # Final grids always come from the completed qualification, never
+        # from registration, a manual draw, or a re-seed.
+        seed_mode = "standings"
     best_of_raw = seed_raw.get("best_of", base["seed"]["best_of"])
     best_of = None
     if best_of_raw not in (None, ""):
@@ -484,14 +454,9 @@ def _normalize_phase(raw: dict, index: int) -> dict:
                  "Drop terburuk", 0, max_drop)
     if phase["sessions"] > 0 and worst >= phase["sessions"]:
         raise EventError("Drop worst tidak boleh sama atau lebih besar dari jumlah sesi")
-    phase["drop"] = {
-        "worst": worst,
-        # Drop flags are legacy. New UI exposes only the count; every result
-        # (including DNS/DNF/DNQ) can be the discarded worst round.
-        "dns": _bool(drop_raw.get("dns", True), "Drop DNS"),
-        "dnf": _bool(drop_raw.get("dnf", True), "Drop DNF"),
-        "dsq": _bool(drop_raw.get("dsq", True), "Drop DSQ"),
-    }
+    # Every result can be the discarded worst round; the legacy per-status
+    # drop flags are no longer exposed.
+    phase["drop"] = {"worst": worst}
     if target == "laps" and phase["value"] < RANK_MIN_LAPS.get(rank, 1):
         raise EventError(
             f"Target {phase['value']} lap tidak cukup untuk ranking yang dipilih "
@@ -500,6 +465,10 @@ def _normalize_phase(raw: dict, index: int) -> dict:
     advance_raw = raw.get("advance")
     if kind == "final":
         phase["advance"] = None
+    elif kind == "qualifying":
+        # Every qualification entrant goes to the final.  Top N / fastest
+        # loser cuts are no longer part of the Event contract.
+        phase["advance"] = {"mode": "rank"}
     elif advance_raw in (None, ""):
         phase["advance"] = _copy(base["advance"])
     else:
@@ -827,6 +796,32 @@ def _balanced_sizes(total: int, groups: int) -> list:
     return [base + 1 if index < extra else base for index in range(groups)]
 
 
+def _block_sizes(total: int, groups: int, min_size: int,
+                 max_size: int) -> list:
+    """Fill group A to max first, then B, while reserving the minimum.
+
+    This is the Event rule for final grids and sequential (block) seeding:
+    A is filled to ``max`` and the remainder flows to B/C.  A later group
+    never falls below ``min``; when the tail would be too small, space is
+    reserved from the earlier groups instead of leaving a short group.
+    """
+    if total < groups * min_size:
+        raise EventValidationError(
+            f"Grup hanya berisi {total // groups if groups else 0} driver, "
+            f"minimum {min_size}. Ubah min/max atau jumlah grup.")
+    sizes = []
+    remaining = total
+    for index in range(groups):
+        left = groups - index - 1
+        if left == 0:
+            size = remaining
+        else:
+            size = min(max_size, remaining - left * min_size)
+        sizes.append(size)
+        remaining -= size
+    return sizes
+
+
 def split_groups(entry_ids, min_size: int, max_size: int, *,
                  group_count: Optional[int] = None,
                  distribution: str = "snake") -> list:
@@ -857,7 +852,9 @@ def split_groups(entry_ids, min_size: int, max_size: int, *,
         raise EventValidationError(
             f"{len(entries)} driver tidak muat dalam {group_count} grup "
             f"dengan maksimum {max_size} driver")
-    sizes = _balanced_sizes(len(entries), group_count)
+    sizes = (_block_sizes(len(entries), group_count, min_size, max_size)
+             if distribution == "block"
+             else _balanced_sizes(len(entries), group_count))
     too_small = [size for size in sizes if size < min_size]
     if too_small:
         raise EventValidationError(
@@ -1013,7 +1010,11 @@ def build_stages(event: dict) -> list:
                 ordered,
                 groups_cfg["min"], groups_cfg["max"],
                 group_count=group_count,
-                distribution=groups_cfg["distribution"],
+                # Q1 has no ranking yet.  The initial seeding order is split
+                # sequentially; snake/block/random apply to the re-seeds.
+                distribution=("block" if first_phase["kind"] in
+                              ("qualifying", "final")
+                              else groups_cfg["distribution"]),
             )
         except EventError as exc:
             name = str(klass.get("name") or class_id)
@@ -1193,9 +1194,8 @@ def _advance_selection(phase_stages: list, results_by_stage: dict,
     order = [str(row["entry_id"]) for row in summaries]
     selected = list(order)
     if mode == "rank":
-        capacity = _phase_capacity(next_phase)
-        if capacity is not None:
-            selected = order[:capacity]
+        # Every entrant advances; a final never cuts the field of a club race.
+        selected = list(order)
     elif mode == "top_n":
         selected = order[:int(advance.get("top_n") or 1)]
     elif mode == "top_n_plus_fastest":
@@ -1278,7 +1278,8 @@ def advance_phase(event: dict, results_by_stage: dict, phase_id: str,
             groups = split_groups(
                 selected, groups_cfg["min"], groups_cfg["max"],
                 group_count=int(group_count),
-                distribution=groups_cfg["distribution"])
+                distribution=("block" if next_phase["kind"] == "final"
+                              else groups_cfg["distribution"]))
         except EventError as exc:
             raise EventValidationError(f"{klass.get('name') or class_id_value}: {exc}")
         class_groups[class_id_value] = groups
@@ -1764,7 +1765,7 @@ def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
             for row in source:
                 status = str(row.get("status") or row.get("result_status")
                              or "FIN").upper()
-                if status == "NC":
+                if status in ("NC", "DSQ"):
                     status = "DNQ"
                 entry = entries.get(str(row.get("entry_id") or "")) or {}
                 rows.append({
@@ -1879,21 +1880,19 @@ def _group_index(label: str) -> int:
 
 
 def _direction(phase: dict) -> str:
-    return str((phase.get("points") or {}).get("direction") or "high").lower()
+    """Every Phase uses IFMAR low point: the smallest total wins."""
+    return "low"
 
 
 def _position_points(phase: dict, position: int) -> float:
-    points_cfg = phase.get("points") or {}
-    table = points_cfg.get("table") or []
+    """IFMAR position points: winner 0 (or 1), then one point per position."""
     if position <= 0:
-        return 0
-    if table:
-        if position <= len(table):
-            return float(table[position - 1])
-        return float(table[-1])
-    if _direction(phase) == "low":
-        return float(max(0, position - 1))
-    return 0.0
+        return 0.0
+    points_cfg = phase.get("points") or {}
+    winner = int(points_cfg.get("winner", 0) or 0)
+    if position == 1:
+        return float(winner)
+    return float(position)
 
 
 def _phase_rank(phase: dict) -> str:
@@ -1907,16 +1906,20 @@ def _minimum_laps(phase: dict) -> int:
 
 
 def _row_status(row: dict, phase: dict) -> str:
-    """Infer FIN/DNF/DNQ/DNS/DSQ for an Event result row.
+    """Infer FIN/DNF/DNQ/DNS for an Event result row.
 
-    DNQ is a started driver with fewer real laps than the selected ranking
-    requires. A DNF that still completed enough laps stays classified.
+    DNS means the driver never started.  DNQ means the driver started but did
+    not complete enough laps for the selected ranking.  DSQ was removed from
+    the Event contract; legacy rows are folded into DNQ so old Events still
+    open and score consistently.
     """
     raw = str(row.get("status") or row.get("result_status") or "").upper()
-    if raw == "NC":
-        raw = ""
-    if raw in ("DNS", "DSQ", "DNQ"):
-        return raw
+    if raw in ("NC", "DSQ"):
+        raw = "DNQ"
+    if raw == "DNS":
+        return "DNS"
+    if raw == "DNQ":
+        return "DNQ"
     laps = int(row.get("laps") or row.get("n_lap") or 0)
     started = bool(laps) or row.get("best_ms") not in (None, "") \
         or row.get("total_ms") not in (None, "")
@@ -1940,9 +1943,9 @@ def _row_total(row: dict):
 
 def _round_metric(row: dict, phase: dict) -> tuple:
     status = _row_status(row, phase)
-    # DNS/DSQ/DNQ always sit behind a classified driver.
-    group = 0 if status in ("FIN", "DNF") else (1 if status == "DNQ" else
-                                                (2 if status == "DNS" else 3))
+    # A DNQ always sits behind a classified driver, then laps and time decide
+    # the order between two DNQ rows so the table is never arbitrary.
+    group = 0 if status in ("FIN", "DNF") else 1
     laps = _row_laps(row)
     total = _row_total(row)
     best = _as_ms(row.get("best_ms"))
@@ -1978,69 +1981,56 @@ def _round_metric(row: dict, phase: dict) -> tuple:
 def _penalty_for(phase: dict, status: str, *, field_size: int,
                  position: Optional[int] = None,
                  last_position: Optional[int] = None) -> Optional[float]:
+    """DNQ/DNS points: last position for everyone, or a fixed club penalty."""
     status = str(status or "").upper()
-    if status not in ("DNS", "DNQ", "DSQ"):
+    if status not in ("DNQ", "DNS"):
         return None
     points_cfg = phase.get("points") or {}
-    mode_key = "dns_mode" if status == "DNS" else (
-        "dnq_mode" if status == "DNQ" else "dsq_mode")
-    mode = str(points_cfg.get(mode_key) or "penalty")
-    configured = points_cfg.get(status.lower())
-    if mode == "last":
-        size = max(1, int(field_size or len(points_cfg.get("table") or []) or 1))
-        return _position_points(phase, last_position if last_position is not None
-                                else size)
-    if configured is not None:
-        return float(configured)
-    if _direction(phase) == "low":
-        size = max(1, int(field_size or len(points_cfg.get("table") or []) or 1))
-        return _position_points(phase, last_position if last_position is not None
-                                else size)
-    return 0.0
+    if str(points_cfg.get("dnq_mode") or "last") == "penalty":
+        configured = points_cfg.get("dnq_points")
+        if configured is not None:
+            return float(configured)
+    size = max(1, int(field_size or 1))
+    return _position_points(phase, last_position if last_position is not None
+                            else size)
 
 
 def _plain_stage_points(stage: dict, rows: list, phase: dict, *,
                         group_sizes: Optional[dict] = None) -> list:
-    points_cfg = phase["points"]
-    mode = points_cfg.get("mode", "none")
-    bonus = int(points_cfg.get("tq_bonus") or 0)
     rows = [dict(row) for row in rows]
     group_sizes = group_sizes or {}
     offset = 0
-    if phase["kind"] == "final" and points_cfg.get("final_order", "overall") == "overall":
+    if phase["kind"] == "final":
         for label in sorted(group_sizes, key=_group_index):
             if _group_index(label) >= _group_index(stage.get("group", "A")):
                 break
             offset += int(group_sizes[label])
     field_size = int(sum(int(size or 0) for size in group_sizes.values())
                      or (offset + len(rows)))
-    direction = _direction(phase)
     for index, row in enumerate(rows):
         status = _row_status(row, phase)
         pos = int(row.get("position") or row.get("pos") or index + 1)
         scored_pos = offset + pos if status in ("FIN", "DNF") else offset + index + 1
         penalty = _penalty_for(phase, status, field_size=field_size,
-                               last_position=offset + len(rows))
+                               last_position=field_size)
         if penalty is not None:
             row["points"] = penalty
-        elif mode == "position" and status in ("FIN", "DNF"):
+        elif status in ("FIN", "DNF"):
             row["points"] = _position_points(phase, scored_pos)
         else:
-            row["points"] = 0.0
+            row["points"] = _position_points(phase, field_size)
         row["status"] = status
         row["scored_position"] = scored_pos
-    if bonus:
-        fastest = min((row for row in rows if row.get("best_ms") is not None),
-                      key=lambda row: row["best_ms"], default=None)
-        if fastest is not None:
-            fastest["points"] = (fastest.get("points") or 0) + bonus
-            fastest["tq_bonus"] = bonus
     return rows
 
 
 def _combined_round_points(round_stages: list, results_by_stage: dict,
                            phase: dict) -> dict:
-    """Score one round across every group as a single classification."""
+    """Score one round across every group as a single classification.
+
+    Every driver that could not finish (DNQ) receives the same last-place
+    points, so failing a round never beats finishing it.
+    """
     combined = []
     for stage in round_stages:
         rows = [dict(row) for row in (results_by_stage.get(str(stage.get("id"))) or [])]
@@ -2055,19 +2045,16 @@ def _combined_round_points(round_stages: list, results_by_stage: dict,
                                     str(pair[1].get("entry_id") or "")))
     output = {str(stage.get("id")): [] for stage in round_stages}
     field_size = len(combined)
-    mode = (phase.get("points") or {}).get("mode", "none")
     for index, (stage, row) in enumerate(combined, 1):
         scored = dict(row)
         status = _row_status(scored, phase)
-        penalty = _penalty_for(phase, status, field_size=field_size)
         scored["status"] = status
         scored["scored_position"] = index
-        if penalty is not None:
-            scored["points"] = penalty
-        elif mode == "position" and status in ("FIN", "DNF"):
+        if status in ("FIN", "DNF"):
             scored["points"] = _position_points(phase, index)
         else:
-            scored["points"] = 0.0
+            scored["points"] = _penalty_for(phase, status, field_size=field_size,
+                                            last_position=field_size)
         output[str(stage.get("id"))].append(scored)
     return output
 
@@ -2113,13 +2100,7 @@ def stage_points(stage: dict, rows: list, phase: dict, *,
 
 
 def _droppable(row: dict, drop: dict) -> bool:
-    status = str(row.get("status") or "").upper()
-    if status == "DNS":
-        return bool(drop.get("dns", True))
-    if status == "DNF":
-        return bool(drop.get("dnf", True))
-    if status == "DSQ":
-        return bool(drop.get("dsq", True))
+    """Any round may be the discarded worst one, including a DNQ."""
     return True
 
 
@@ -2155,11 +2136,13 @@ def _summary_from_results(results: list, drop: dict,
     dropped = 0
     drop_limit = min(int(drop.get("worst") or 0), max(0, len(results) - 1))
     low = direction == "low"
-    worst_first = sorted(
-        results,
-        key=lambda row: (float(row.get("points") or 0), -int(row.get("position")
-                         or row.get("scored_position") or 0)),
-        reverse=low)
+    # Discard the highest point total first (low point).  When two rounds
+    # have the same points, discard the slower one so the faster result stays
+    # available for the IFMAR time tie-breaks.  Two stable passes keep this
+    # readable for both point directions.
+    worst_first = sorted(results, key=_round_time_key, reverse=True)
+    worst_first.sort(key=lambda row: float(row.get("points") or 0),
+                     reverse=low)
     for item in worst_first:
         if dropped >= drop_limit:
             break
@@ -2174,7 +2157,7 @@ def _summary_from_results(results: list, drop: dict,
     wins = sum(1 for item in counted
                if str(item.get("status") or "").upper() == "FIN"
                and int(item.get("position") or item.get("scored_position") or 0) == 1)
-    best_laps = sorted(_as_ms(item.get("best_ms")) for item in results
+    best_laps = sorted(_as_ms(item.get("best_ms")) for item in counted
                        if _as_ms(item.get("best_ms")) is not None)
     summary = {
         "points": points,
@@ -2273,9 +2256,13 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict) -> list:
         present = {str(row.get("entry_id") or "") for row in rows}
         for entry_id in stage.get("entry_ids") or []:
             if str(entry_id) not in present:
+                field_size = len({str(value) for item in phase_stages
+                                  for value in (item.get("entry_ids") or [])})
                 rows.append({"entry_id": str(entry_id), "position": 10**9,
-                             "status": "DNS", "points": _penalty_for(
-                                 phase, "DNS", field_size=len(stage.get("entry_ids") or [])),
+                             "status": "DNS",
+                             "points": _penalty_for(phase, "DNS",
+                                                    field_size=field_size,
+                                                    last_position=field_size),
                              "scored_position": 10**9, "laps": 0})
         for row in rows:
             entry_id = str(row.get("entry_id") or "")
@@ -2308,15 +2295,8 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict) -> list:
         seed_index = entries.index(entry_id) + 1 if entry_id in entries else 10**9
         summary["seed"] = seed_index
         summaries.append(summary)
-    if (phase.get("points") or {}).get("mode", "none") != "none":
-        summaries.sort(key=lambda item: _summary_key(item, phase))
-    else:
-        summaries.sort(key=lambda item: (
-            item["best_lap"] is None, item["best_lap"] or 10**18,
-            item["second_best_lap"] or 10**18,
-            item["third_best_lap"] or 10**18,
-            str(item.get("entry_id") or ""),
-        ))
+    # Event phases always use IFMAR position points to order the summary.
+    summaries.sort(key=lambda item: _summary_key(item, phase))
     for index, summary in enumerate(summaries, 1):
         summary["position"] = index
     return summaries
@@ -2358,13 +2338,17 @@ def _event_phase_sort(rows: list, phase: dict) -> None:
 
 def event_standings(event: dict, results_by_stage: dict,
                     class_id: Optional[str] = None) -> list:
-    """Return Event standings, grouped per class when no filter is given.
+    """Return the Event classification, grouped per class.
 
-    When a final exists it owns the overall classification. Qualification is
-    only used while no final result has been saved yet.
+    The final is the only phase that feeds the Event classification. While no
+    final result exists the table stays empty; the provisional qualification
+    order is exposed separately by ``qualifying_standings``.
     """
     format_data = normalize_format(event.get("format"))
     stages = event.get("stages") or []
+    final = next((phase for phase in format_data["phases"]
+                  if phase["kind"] == "final"), None)
+    has_final = final is not None
     classes = [klass for klass in (event.get("classes") or [])
                if class_id is None or str(klass.get("id")) == str(class_id)]
     output = []
@@ -2380,9 +2364,12 @@ def event_standings(event: dict, results_by_stage: dict,
                    and results_by_stage.get(str(stage.get("id")))
                    for stage in class_stages)
         ]
-        scored = [phase for phase in phases_with_results
-                  if phase["points"].get("count")]
-        phase = (scored or phases_with_results or format_data["phases"])[-1]
+        if has_final:
+            phase = final if final in phases_with_results else None
+        else:
+            phase = (phases_with_results or format_data["phases"])[-1]
+        if phase is None:
+            continue
         rows = aggregate_phase(class_stages, results_by_stage, phase)
         for row in rows:
             row["class_id"] = class_id_value

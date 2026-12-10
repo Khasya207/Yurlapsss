@@ -23,6 +23,7 @@ from app.events import (
     qualifying_standings,
     reset_stage,
     score_round,
+    seed_round,
     split_groups,
     stage_points,
     start_stage,
@@ -111,7 +112,8 @@ class EventFormatTests(unittest.TestCase):
         self.assertEqual([stage["name"] for stage in stages[:4]],
                          ["Q1A", "Q1B", "Q2A", "Q2B"])
         self.assertEqual(stages[0]["status"], "ready")
-        self.assertEqual(len(stages[0]["entry_ids"]), 5)
+        self.assertEqual([len(stage["entry_ids"]) for stage in stages[:2]],
+                         [8, 2])
         final = next(stage for stage in stages if stage["kind"] == "final")
         self.assertEqual(final["status"], "planned")
         self.assertEqual(final["entry_ids"], [])
@@ -194,7 +196,7 @@ class EventScoringTests(unittest.TestCase):
                                 group_sizes={"A": 2, "B": 2})
         scored_b = stage_points(stage_b, rows_b, phase,
                                 group_sizes={"A": 2, "B": 2})
-        self.assertEqual([row["points"] for row in scored_a], [1, 2])
+        self.assertEqual([row["points"] for row in scored_a], [0, 2])
         self.assertEqual([row["points"] for row in scored_b], [3, 4])
 
     def test_best_two_qualifying_laps(self):
@@ -217,11 +219,9 @@ class EventScoringTests(unittest.TestCase):
         self.assertEqual(rows[0]["best_lap"], 9500)
         self.assertEqual(rows[0]["second_best_lap"], 10000)
 
-    def test_drop_worst_and_dns(self):
+    def test_drop_worst_uses_ifmar_points(self):
         phase = normalize_format("3q3f")["phases"][1]
-        phase["points"]["table"] = [10, 8, 6, 4]
-        phase["points"]["direction"] = "high"
-        phase["drop"] = {"worst": 1, "dns": True, "dnf": True, "dsq": False}
+        phase["drop"] = {"worst": 1}
         stages = [
             {"id": "f1", "phase_id": "final", "kind": "final",
              "round": 1, "group": "A", "sequence": 1,
@@ -239,9 +239,13 @@ class EventScoringTests(unittest.TestCase):
             "f3": [_result("a", 3), _result("b", 1), _result("c", 2)],
         }
         rows = {row["entry_id"]: row for row in aggregate_phase(stages, results, phase)}
-        self.assertEqual(rows["a"]["points"], 18)  # 10 + 8, drop 6
-        self.assertEqual(rows["b"]["points"], 20)  # 10 + 10, drop 8
-        self.assertEqual(rows["b"]["dropped"], 1)
+        # a: 0 + 2 + 3 -> drop 3 -> 2
+        self.assertEqual(rows["a"]["points"], 2)
+        # b: 2 + 0 + 0 -> drop 2 -> 0
+        self.assertEqual(rows["b"]["points"], 0)
+        # c: 3 + 3 + 2 -> drop 3 -> 5
+        self.assertEqual(rows["c"]["points"], 5)
+        self.assertEqual(rows["a"]["dropped"], 1)
 
     def test_event_standings_uses_scoring_phase_only(self):
         event = _event("3q3f", entries=2)
@@ -259,37 +263,20 @@ class EventScoringTests(unittest.TestCase):
         self.assertEqual(rows[0]["entry_id"], "e2")
         self.assertEqual(rows[1]["entry_id"], "e1")
 
-    def test_tq_bonus_is_added_once(self):
-        phase = normalize_format("3q3f")["phases"][0]
-        phase["points"] = {"mode": "none", "table": [], "tq_bonus": 1,
-                           "count": False, "final_order": "overall"}
-        stage = {"group": "A", "entry_ids": ["a", "b"], "round": 1}
-        rows = stage_points(stage, [_result("a", 2, best_ms=9000),
-                                    _result("b", 1, best_ms=9500)], phase)
-        points = {row["entry_id"]: row["points"] for row in rows}
-        self.assertEqual(points["a"], 1)
-        self.assertEqual(points["b"], 0)
-
-
 class EventStandingsModeTests(unittest.TestCase):
-    def test_qualifying_orders_by_points_when_counted(self):
+    def test_qualifying_orders_by_ifmar_points(self):
         phase = normalize_format("3q3f")["phases"][0]
-        phase["points"] = {"mode": "position", "table": [10, 8], "tq_bonus": 0,
-                           "count": True, "final_order": "overall",
-                           "direction": "low"}
         stages = [{"id": "q1", "phase_id": "qualifying", "kind": "qualifying",
                    "round": 1, "group": "A", "sequence": 1,
                    "entry_ids": ["a", "b"]}]
-        results = {"q1": [_result("a", 2, best_ms=9000),
+        results = {"q1": [_result("a", 2, best_ms=11000),
                           _result("b", 1, best_ms=10000)]}
         rows = aggregate_phase(stages, results, phase)
         self.assertEqual([row["entry_id"] for row in rows], ["b", "a"])
-        self.assertEqual([row["points"] for row in rows], [8, 10])
+        self.assertEqual([row["points"] for row in rows], [0, 2])
 
-    def test_dns_first_place_does_not_count_as_win_or_finish(self):
+    def test_dnq_does_not_count_as_win_or_finish(self):
         phase = normalize_format("3q3f")["phases"][0]
-        phase["points"] = {"mode": "position", "table": [10, 8], "tq_bonus": 0,
-                           "count": True, "final_order": "overall"}
         stages = [{"id": "q1", "phase_id": "qualifying", "kind": "qualifying",
                    "round": 1, "group": "A", "sequence": 1,
                    "entry_ids": ["a", "b"]}]
@@ -299,6 +286,7 @@ class EventStandingsModeTests(unittest.TestCase):
         by = {row["entry_id"]: row for row in rows}
         self.assertEqual(by["a"]["wins"], 0)
         self.assertIsNone(by["a"]["best_finish"])
+        self.assertEqual(by["a"]["points"], 2)  # last position, same as DNQ
         self.assertEqual(by["b"]["wins"], 0)
         self.assertEqual(by["b"]["best_finish"], 2)
 
@@ -318,11 +306,105 @@ class EventStandingsModeTests(unittest.TestCase):
         event["format"]["phases"] = [event["format"]["phases"][0]]
         event["stages"] = build_stages(event)
         h1 = event["stages"][0]
-        results = {h1["id"]: [_result("e1", 2, best_ms=9000),
+        results = {h1["id"]: [_result("e1", 2, best_ms=11000),
                               _result("e2", 1, best_ms=10000)]}
         rows = event_standings(event, results)
-        self.assertEqual([row["entry_id"] for row in rows], ["e1", "e2"])
-        self.assertEqual(rows[0]["points"], 100)
+        self.assertEqual([row["entry_id"] for row in rows], ["e2", "e1"])
+
+
+class IfmarContractTests(unittest.TestCase):
+    def test_winner_one_uses_plain_position_points(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["points"]["winner"] = 1
+        stage = {"group": "A", "entry_ids": ["a", "b", "c"], "round": 1}
+        rows = [_result("a", 1), _result("b", 2), _result("c", 3)]
+        scored = stage_points(stage, rows, phase, group_sizes={"A": 3})
+        self.assertEqual([row["points"] for row in scored], [1, 2, 3])
+
+    def test_dnq_and_dns_fixed_penalty(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["points"].update({"winner": 0, "dnq_mode": "penalty",
+                                "dnq_points": 50})
+        stage = {"group": "A", "entry_ids": ["a", "b", "c"], "round": 1}
+        rows = [_result("a", 1),
+                _result("b", 2, status="DNS", best_ms=None),
+                _result("c", 3, status="DNQ", best_ms=9000)]
+        scored = {row["entry_id"]: row
+                  for row in stage_points(stage, rows, phase,
+                                          group_sizes={"A": 3})}
+        self.assertEqual(scored["a"]["points"], 0)
+        self.assertEqual(scored["b"]["points"], 50)
+        self.assertEqual(scored["c"]["points"], 50)
+        self.assertEqual(scored["b"]["status"], "DNS")
+        self.assertEqual(scored["c"]["status"], "DNQ")
+
+    def test_dns_round_can_be_the_dropped_worst(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["drop"] = {"worst": 1}
+        stages = [
+            {"id": f"q{round_no}", "phase_id": "qualifying",
+             "kind": "qualifying", "round": round_no, "group": "A",
+             "sequence": round_no, "entry_ids": ["a", "b"]}
+            for round_no in (1, 2, 3)
+        ]
+        results = {
+            "q1": [_result("a", 1), _result("b", 2)],
+            "q2": [_result("a", 1, status="DNS", best_ms=None),
+                   _result("b", 2)],
+            "q3": [_result("a", 1), _result("b", 2)],
+        }
+        by_entry = {row["entry_id"]: row
+                    for row in aggregate_phase(stages, results, phase)}
+        self.assertEqual(by_entry["a"]["points"], 0)
+        self.assertEqual(by_entry["a"]["dropped"], 1)
+        dropped = [row for row in by_entry["a"]["rounds"]
+                   if row.get("dropped")]
+        self.assertEqual(dropped[0]["status"], "DNS")
+
+    def test_q1_is_a_sequential_block_from_the_seed_order(self):
+        event = _event("ifmar", entries=12, min_size=4)
+        event["stages"] = build_stages(event)
+        q1 = sorted((stage for stage in event["stages"]
+                     if stage["kind"] == "qualifying"
+                     and stage["round"] == 1),
+                    key=lambda stage: stage["group"])
+        self.assertEqual([len(stage["entry_ids"]) for stage in q1], [8, 4])
+        self.assertEqual(q1[0]["entry_ids"],
+                         ["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8"])
+        self.assertEqual(q1[1]["entry_ids"], ["e9", "e10", "e11", "e12"])
+
+    def test_final_forces_block_without_reseed_or_random_seed(self):
+        raw = normalize_format("ifmar")
+        final = raw["phases"][1]
+        final["groups"].update({"distribution": "random", "reseed": "all",
+                                "reseed_format": "snake"})
+        final["seed"]["mode"] = "random"
+        q = raw["phases"][0]
+        q["advance"] = {"mode": "top_n", "top_n": 2}
+        fmt = normalize_format(raw)
+        self.assertEqual(fmt["phases"][1]["groups"]["distribution"], "block")
+        self.assertEqual(fmt["phases"][1]["groups"]["reseed"], "none")
+        self.assertEqual(fmt["phases"][1]["seed"]["mode"], "standings")
+        self.assertEqual(fmt["phases"][0]["advance"], {"mode": "rank"})
+
+    def test_qualifying_tiebreak_uses_full_ifmar_order(self):
+        fmt = normalize_format("ifmar")
+        self.assertEqual(fmt["phases"][0]["seed"]["tiebreak"], [
+            "points", "second_points", "third_points", "best_round_time",
+            "second_round_time", "best_lap", "second_best_lap",
+            "third_best_lap", "seed"])
+        self.assertEqual(fmt["phases"][1]["seed"]["tiebreak"], [
+            "best_finish", "best_finish_time", "second_finish_time",
+            "wins", "seed"])
+
+    def test_event_standings_stay_empty_until_a_final_result_exists(self):
+        event = _event("ifmar", entries=4, min_size=2)
+        event["stages"] = build_stages(event)
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1)
+        results = {q1["id"]: [_result(entry, index)
+                              for index, entry in enumerate(q1["entry_ids"], 1)]}
+        self.assertEqual(event_standings(event, results), [])
 
 
 class EventAdvancementTests(unittest.TestCase):
@@ -365,6 +447,42 @@ class EventAdvancementTests(unittest.TestCase):
         self.assertEqual(q2a["entry_ids"][0], "e1")
         self.assertEqual(q2b["entry_ids"][0], "e2")
         self.assertEqual(q2a["status"], "ready")
+
+    def test_second_reseed_only_rebuilds_q2_and_q3_copies_it(self):
+        event = _event("ifmar", entries=12, min_size=4)
+        event["format"]["phases"][0]["groups"]["reseed"] = "second"
+        event["stages"] = build_stages(event)
+        results = {}
+
+        def save_round(round_no):
+            stages = sorted((stage for stage in event["stages"]
+                             if stage["kind"] == "qualifying"
+                             and stage["round"] == round_no),
+                            key=lambda stage: stage["group"])
+            for stage in stages:
+                stage["status"] = "saved"
+                stage["result_id"] = f"result-{stage['id']}"
+                results[stage["id"]] = [
+                    _result(entry_id, index,
+                            best_ms=10000 + int(entry_id.lstrip("e")) * 100)
+                    for index, entry_id in enumerate(stage["entry_ids"], 1)]
+            return stages
+
+        q1 = save_round(1)
+        seed_round(event, results, "qualifying", 2)
+        q2 = sorted((stage for stage in event["stages"]
+                     if stage["kind"] == "qualifying" and stage["round"] == 2),
+                    key=lambda stage: stage["group"])
+        self.assertEqual([len(stage["entry_ids"]) for stage in q2], [6, 6])
+        q2_layout = [list(stage["entry_ids"]) for stage in q2]
+        self.assertNotEqual(q2_layout, [list(stage["entry_ids"]) for stage in q1])
+        save_round(2)
+
+        seed_round(event, results, "qualifying", 3)
+        q3 = sorted((stage for stage in event["stages"]
+                     if stage["kind"] == "qualifying" and stage["round"] == 3),
+                    key=lambda stage: stage["group"])
+        self.assertEqual([list(stage["entry_ids"]) for stage in q3], q2_layout)
 
     def test_auto_seed_fills_next_round_after_all_groups_saved(self):
         from app.events import auto_seed_stages
@@ -413,13 +531,13 @@ class EventAdvancementTests(unittest.TestCase):
         finals = [stage for stage in event["stages"]
                   if stage["kind"] == "final" and stage["round"] == 1]
         finals.sort(key=lambda stage: stage["group"])
-        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [6, 6])
+        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [8, 4])
         self.assertEqual([stage["status"] for stage in finals],
                          ["ready", "ready"])
         self.assertEqual(finals[0]["entry_ids"],
-                         ["e1", "e2", "e3", "e4", "e5", "e6"])
+                         ["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8"])
         self.assertEqual(finals[1]["entry_ids"],
-                         ["e7", "e8", "e9", "e10", "e11", "e12"])
+                         ["e9", "e10", "e11", "e12"])
 
     def test_final_can_seed_for_one_class_while_another_qualifies(self):
         from app.events import seed_stage
@@ -470,7 +588,7 @@ class EventAdvancementTests(unittest.TestCase):
         finals = [stage for stage in event["stages"]
                   if stage["kind"] == "final" and stage["round"] == 1]
         self.assertEqual(len(finals), 2)
-        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [6, 6])
+        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [8, 4])
         self.assertEqual(len({entry for stage in finals
                               for entry in stage["entry_ids"]}), 12)
 
@@ -486,7 +604,7 @@ class EventAdvancementTests(unittest.TestCase):
         seeded = next(stage for stage in event["stages"]
                       if stage["id"] == stage_id)
         self.assertEqual(seeded["status"], "ready")
-        self.assertEqual(len(seeded["entry_ids"]), 6)
+        self.assertEqual(len(seeded["entry_ids"]), 8)
 
     def test_manual_first_phase_seeding_leaves_groups_empty(self):
         fmt = default_format("3q3f")
@@ -637,7 +755,7 @@ class IfmarScoringTests(unittest.TestCase):
         scored = score_round(stages, results, phase)
         points = {row["entry_id"]: row["points"]
                   for rows in scored.values() for row in rows}
-        self.assertEqual(points, {"a": 1, "b": 2, "c": 0, "d": 3})
+        self.assertEqual(points, {"a": 2, "b": 3, "c": 0, "d": 4})
 
     def test_low_point_drop_worst_round(self):
         phase = normalize_format("ifmar")["phases"][0]
@@ -659,22 +777,23 @@ class IfmarScoringTests(unittest.TestCase):
                    _result("c", 2, best_ms=91000)],
         }
         rows = {row["entry_id"]: row for row in aggregate_phase(stages, results, phase)}
-        # a = 0+0+2 drop 2 -> 0; b = 1+1+0 drop 1 -> 1; c = 2+2+1 drop 2 -> 3.
+        # a = 0+0+3 drop 3 -> 0; b = 2+2+0 drop 2 -> 2; c = 3+3+2 drop 3 -> 5.
         self.assertEqual(rows["a"]["points"], 0)
-        self.assertEqual(rows["b"]["points"], 1)
-        self.assertEqual(rows["c"]["points"], 3)
+        self.assertEqual(rows["b"]["points"], 2)
+        self.assertEqual(rows["c"]["points"], 5)
         self.assertEqual(rows["a"]["dropped"], 1)
 
-    def test_final_dns_takes_last_place_inside_its_group(self):
+    def test_final_dnq_and_dns_share_last_place_points(self):
         phase = normalize_format("ifmar")["phases"][1]
         stage_a = {"group": "A", "entry_ids": ["a1", "a2"], "round": 1}
         stage_b = {"group": "B", "entry_ids": ["b1", "b2"], "round": 1}
         sizes = {"A": 2, "B": 2}
         rows_a = [_result("a1", 1), _result("a2", 2, status="DNS", best_ms=None)]
-        rows_b = [_result("b1", 1), _result("b2", 2, status="DNS", best_ms=None)]
+        rows_b = [_result("b1", 1), _result("b2", 2, status="DNQ", best_ms=9000)]
         scored_a = stage_points(stage_a, rows_a, phase, group_sizes=sizes)
         scored_b = stage_points(stage_b, rows_b, phase, group_sizes=sizes)
-        self.assertEqual([row["points"] for row in scored_a], [1, 2])
+        # Both DNQ and DNS get the same last-place points for the whole field.
+        self.assertEqual([row["points"] for row in scored_a], [0, 4])
         self.assertEqual([row["points"] for row in scored_b], [3, 4])
 
     def test_provisional_qualifying_ignores_unfinished_round(self):
