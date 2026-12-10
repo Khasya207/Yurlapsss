@@ -203,7 +203,7 @@ test('timing tower uses the active rank, medals, stats, and tags NC plus estimat
   start_mode:'grid',rank:'top5',cd:5},klasemen:[row]});
  for(let i=0;i<12;i++)await settle();
  assert.deepEqual(h.failures,[]);
- assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 5 lap tercepat');
+ assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 5 lap terbaik');
  const tower=h.nodes.get('boardBody').innerHTML;
  assert.match(tower,/rank-badge gold/);
  assert.match(tower,/Rata5/);
@@ -242,7 +242,7 @@ test('timing tower switches the stat pair for 3-lap ranks and shows dual gaps',a
   start_mode:'grid',rank:'top3',cd:5},klasemen:[one,two]});
  for(let i=0;i<12;i++)await settle();
  const tower=h.nodes.get('boardBody').innerHTML;
- assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 3 lap tercepat');
+ assert.equal(h.nodes.get('boardMode').textContent,'Peringkat: Rata-rata 3 lap terbaik');
  assert.match(tower,/Rata3/);
  assert.match(tower,/3 berurut/);
  assert.doesNotMatch(tower,/Rata5/);
@@ -328,10 +328,10 @@ test('finishing with an unresolved warning does not auto-open the save dialog',a
 });
 test('preset form exposes six ranks and forces all laps for staggered lap races',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const rank of ['result','best','top3','top5','consecutive','consecutive5'])
+ for(const rank of ['result','best','top3','top5','consecutive3','consecutive5'])
   assert.match(html,new RegExp(`value="${rank}"`));
  const p=pure(['presetConfig'],{RANK_META:{result:{},best:{},top3:{},top5:{},
-  consecutive:{},consecutive5:{}}});
+  consecutive3:{},consecutive5:{}}});
  const cfg=p.presetConfig({target:'laps',start_mode:'staggered',
   lap_finish_mode:'current_lap',rank:'top5'});
  assert.equal(cfg.lap_finish_mode,'all_laps');
@@ -416,4 +416,35 @@ test('driver install is disabled while a race is running',async()=>{
  for(let i=0;i<12;i++)await settle();
  assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
  assert.equal(h.nodes.get('btnDriverInstall').disabled,true);
+});
+
+test('Event redesign exposes class catalog, five tabs, sensor check-in, and modern timing without legacy heat UI',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const order=['practice','quickrace','event','history','member','guest','track','class','decoder','sound']
+  .map(v=>html.indexOf(`data-view="${v}"`));
+ assert.ok(order.every(i=>i>=0),'semua menu utama ada');
+ assert.deepEqual([...order].sort((a,b)=>a-b),order,'Class berada tepat setelah Track');
+ for(const id of ['view-class','btnClassAdd','modalClass','classForm','classList',
+   'eventTab-setup','eventTab-peserta','eventTab-sesi','eventTab-timing','eventTab-klasemen',
+   'modalGenerate','genClasses','modalEntry','entryForm','entryMode','entryCar'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ for(const tab of ['setup','peserta','sesi','timing','klasemen'])
+  assert.match(html,new RegExp(`data-etab="${tab}"`));
+ assert.doesNotMatch(html,/data-etab="(babak|driver|stages|standings)"/);
+ assert.doesNotMatch(html,/>Babak</i);
+ assert.doesNotMatch(html,/>Race Day</i);
+ assert.doesNotMatch(html,/Atur peserta/i);
+ const ranks=['result','best','top3','top5','consecutive3','consecutive5'];
+ const select=html.match(/<select id="setRank">([\s\S]*?)<\/select>/)[1];
+ assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),ranks);
+ assert.ok((quick.match(/evHelp\(/g)||[]).length>=25,'setiap pengaturan Event punya tombol bantuan');
+ for(const route of ['/api/event/activate','/api/event/start','/api/event/stop',
+   '/api/event/result','/api/event/reset','/api/event/conflict',
+   '/api/event/checkin/arm','/api/event/checkin/stop','/api/event/registration'])
+  assert.ok(quick.includes(route),`rute ${route} dipakai UI`);
+ assert.ok(quick.includes('stopActiveEventTiming'));
+ assert.match(quick,/Aktifkan/);assert.match(quick,/Nonaktifkan/);
+ assert.doesNotMatch(quick,/eventStageEdit|data-stage-edit|startEventPractice|eventPractice/);
+ assert.doesNotMatch(quick,/\/api\/race\/lock/);
+ assert.doesNotMatch(quick,/Babak Event|babak selesai|batalkan babak/i);
 });

@@ -12,7 +12,7 @@ Merged laps remain real because they still end at a decoder crossing.
 import math
 import statistics
 
-from .race_config import RANK_MIN_LAPS
+from .race_config import RANK_ALIASES, RANK_MIN_LAPS
 
 SYNTHETIC_SOURCES = {"estimated", "synthetic"}
 
@@ -77,7 +77,7 @@ def _best_consecutive(values, real_flags, size):
 
 def _inferred_status(driver, laps, live=False):
     status = str(driver.get('result_status') or '').upper()
-    if status in ('FIN', 'DNF', 'DNS', 'LIVE'):
+    if status in ('FIN', 'DNF', 'DNS', 'DSQ', 'DNQ', 'LIVE'):
         return status
     started = driver.get('first_decoder_ts') is not None or bool(laps)
     if not started:
@@ -91,8 +91,7 @@ def _inferred_status(driver, laps, live=False):
 
 def result_rows(drivers, cfg, live=False):
     rank = cfg.get('rank', 'result')
-    if rank in ('lapsTime', 'position'):
-        rank = 'position' if rank == 'position' else 'result'
+    rank = RANK_ALIASES.get(rank, rank)
     if rank not in RANK_MIN_LAPS:
         rank = 'result'
     minimum_laps = RANK_MIN_LAPS.get(rank, 1)
@@ -114,7 +113,13 @@ def result_rows(drivers, cfg, live=False):
         race_ms = _race_time_ms(d)
         total_ms = race_ms if race_ms is not None else (sum(laps) if laps else None)
         status = _inferred_status(d, laps, live=live)
-        classified = status != 'DNS' and len(real) >= minimum_laps
+        started = status not in ('DNS', '') or bool(laps)
+        eligible = len(real) >= minimum_laps
+        # DNQ: the driver started but does not have enough real laps for the
+        # chosen ranking. DNF with enough laps stays classified (and scores).
+        if status in ('FIN', 'DNF') and not eligible:
+            status = 'DNQ'
+        classified = status in ('FIN', 'DNF', 'LIVE') and eligible
         d.update(no=d.get('no', i+1), n_lap=len(laps), real_laps=len(real),
                  synthetic_laps=len(laps) - len(real), lap_meta=meta,
                  total_ms=total_ms, race_time_ms=race_ms,
@@ -129,7 +134,10 @@ def result_rows(drivers, cfg, live=False):
                  top_speed_kmh=max(speeds) if speeds else None,
                  average_speed_kmh=round(statistics.mean(speeds), 2) if speeds else None,
                  kmh=None, result_status=status, classified=classified,
-                 classification='NC' if not classified else status,
+                 classification=('DNQ' if status == 'DNQ' else
+                                 (status if status in ('DNF', 'DSQ', 'LIVE') else
+                                  ('FIN' if classified else 'NC'))),
+                 started=started, minimum_laps=minimum_laps,
                  rank_mode=rank)
         if not classified:
             score = [0 if status != 'DNS' else 1, -len(laps),
@@ -141,7 +149,7 @@ def result_rows(drivers, cfg, live=False):
             score = [-len(laps), crossing if crossing is not None else float('inf')]
         else:
             field = {'best': 'best_ms', 'top3': 'top3_ms', 'top5': 'top5_ms',
-                     'consecutive': 'consecutive_ms',
+                     'consecutive3': 'consecutive_ms',
                      'consecutive5': 'consecutive5_ms'}.get(rank)
             score = [d[field] if d[field] is not None else float('inf')] if field else [
                 -len(laps), total_ms if total_ms is not None else float('inf')]
@@ -166,6 +174,7 @@ def gap(driver, ahead, cfg=None):
     if driver['n_lap'] != ahead['n_lap']:
         return {'laps': ahead['n_lap'] - driver['n_lap']}
     rank = (cfg or {}).get('rank')
+    rank = RANK_ALIASES.get(rank, rank)
     if rank == 'position':
         at = driver.get('last_race_crossing_ts', driver.get('last_decoder_ts'))
         before = ahead.get('last_race_crossing_ts', ahead.get('last_decoder_ts'))

@@ -33,6 +33,13 @@ def _entry_identity(entry: dict) -> tuple:
             str(entry.get("transponder") or ""))
 
 
+def _entry_class_key(entry: dict) -> tuple:
+    """Identity inside one class.  A transponder may race several classes."""
+    return (str(entry.get("class_id") or ""),
+            str(entry.get("account_id") or ""),
+            str(entry.get("transponder") or ""))
+
+
 def _resolve_member(store, entry: dict) -> str:
     """Map a website registration to a local member the timing engine can use."""
     account_id = str(entry.get("account_id") or "")
@@ -99,19 +106,40 @@ def _remote_entry(entry: dict, class_ids: set) -> dict | None:
 def merge_remote_event(store, local_document: dict, remote_document: dict) -> tuple:
     """Merge registrations/withdrawals into an editable local Event.
 
-    Local approval/check-in state wins.  New remote entries are linked to an
-    existing member by account/transponder, otherwise a website member is
-    created so the offline timing engine can start the stage.
+    Local approval/check-in state wins.  A remote registration that matches an
+    existing local entry (same class + account/transponder) updates that entry
+    instead of creating a duplicate.  When a transponder is already used by a
+    different, unknown guest the registration is parked in ``entry_conflicts``
+    so the participant table stays clean and the operator can resolve it.
     """
     if not _editable(local_document) or not isinstance(remote_document, dict):
         return local_document, False
     document = json.loads(json.dumps(local_document))
     entries = document.setdefault("entries", [])
+    conflicts = document.setdefault("entry_conflicts", [])
+    if not isinstance(conflicts, list):
+        conflicts = []
+        document["entry_conflicts"] = conflicts
     class_ids = {str(item.get("id")) for item in (document.get("classes") or [])}
+    class_names = {str(item.get("id")): str(item.get("name") or "")
+                   for item in (document.get("classes") or [])}
     by_id = {str(item.get("id")): item for item in entries}
-    identities = {_entry_identity(item) for item in entries
-                  if str(item.get("status") or "") not in ("withdrawn", "rejected")}
     changed = False
+
+    def active(entry):
+        return str(entry.get("status") or "") not in ("withdrawn", "rejected")
+
+    def conflict_for(entry_id):
+        return next((item for item in conflicts
+                     if str(item.get("id")) == entry_id), None)
+
+    def drop_conflict(entry_id):
+        nonlocal changed
+        current = conflict_for(entry_id)
+        if current is not None:
+            conflicts.remove(current)
+            changed = True
+
     for raw in remote_document.get("entries") or []:
         if not isinstance(raw, dict):
             continue
@@ -130,13 +158,88 @@ def merge_remote_event(store, local_document: dict, remote_document: dict) -> tu
         mapped = _remote_entry(raw, class_ids)
         if mapped is None:
             continue
-        identity = _entry_identity(mapped)
-        if identity in identities:
+        class_id = str(mapped.get("class_id") or "")
+        account_id = str(mapped.get("account_id") or "")
+        transponder = str(mapped.get("transponder") or "")
+
+        # Same person already added locally (or approved from an earlier
+        # registration): update that row, never append a second one.
+        match = None
+        if account_id:
+            match = next((item for item in entries
+                          if active(item)
+                          and str(item.get("class_id") or "") == class_id
+                          and str(item.get("account_id") or "") == account_id),
+                         None)
+        if match is None and transponder:
+            same_transponder = [item for item in entries
+                                if active(item)
+                                and str(item.get("class_id") or "") == class_id
+                                and str(item.get("transponder") or "") == transponder]
+            match = next((item for item in same_transponder
+                          if account_id
+                          and str(item.get("account_id") or "") == account_id),
+                         None)
+            if match is None and same_transponder:
+                known = store.member_for_transponder(transponder)
+                known_id = str((known or {}).get("id") or "")
+                guest = next((item for item in same_transponder
+                              if not str(item.get("account_id") or "")), None)
+                if guest is not None and account_id and known_id == account_id:
+                    # The local guest is an alias of the account that just
+                    # registered; promote the same row.
+                    match = guest
+                else:
+                    other = same_transponder[0]
+                    conflict = {
+                        "id": entry_id,
+                        "class_id": class_id,
+                        "class_name": class_names.get(class_id, ""),
+                        "name": mapped.get("name") or "",
+                        "nick": mapped.get("nick") or "",
+                        "account_id": account_id or None,
+                        "transponder": transponder,
+                        "existing_entry_id": str(other.get("id") or ""),
+                        "existing_name": str(other.get("nick")
+                                             or other.get("name") or ""),
+                        "reason": (
+                            "Transponder " + (transponder or "-") +
+                            " sudah dipakai " +
+                            str(other.get("nick") or other.get("name") or
+                                "peserta lain") +
+                            " di kelas ini, tetapi akun pendaftar berbeda. "
+                            "Selesaikan manual di tab Peserta."),
+                    }
+                    if conflict_for(entry_id) != conflict:
+                        conflicts[:] = [item for item in conflicts
+                                        if str(item.get("id")) != entry_id]
+                        conflicts.append(conflict)
+                        changed = True
+                    continue
+        if match is not None:
+            for key in ("class_id", "account_id", "name", "nick", "tts_name",
+                        "transponder", "car_id", "car_class", "car_brand",
+                        "car_model"):
+                value = mapped.get(key)
+                if value not in (None, ""):
+                    if match.get(key) != value:
+                        match[key] = value
+                        changed = True
+            if not match.get("member_id"):
+                member_id = _resolve_member(store, match)
+                if member_id:
+                    match["member_id"] = member_id
+                    changed = True
+            drop_conflict(entry_id)
+            continue
+
+        key = _entry_class_key(mapped)
+        if key in {_entry_class_key(item) for item in entries if active(item)}:
             continue
         mapped["member_id"] = _resolve_member(store, mapped)
         entries.append(mapped)
         by_id[entry_id] = mapped
-        identities.add(identity)
+        drop_conflict(entry_id)
         changed = True
     return document, changed
 

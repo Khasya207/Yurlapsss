@@ -102,6 +102,13 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 200, generated)
         return generated["event"]
 
+    def activate(self, event_id, stage_id):
+        status, activated = self.post("/api/event/activate",
+                                      {"event_id": event_id,
+                                       "stage_id": stage_id})
+        self.assertEqual(status, 200, activated)
+        return activated
+
     def test_save_list_and_detail(self):
         status, saved = self.post("/api/event/save", {"event": self.event()})
         self.assertEqual(status, 200, saved)
@@ -122,14 +129,15 @@ class EventApiTests(unittest.TestCase):
 
     def test_generate_start_and_save_never_enter_quick_race(self):
         event = self.save_and_generate()
-        self.assertEqual(len(event["stages"]), 12)  # 3 Q + 9 final placeholders
+        self.assertEqual(len(event["stages"]), 6)  # 3 Q + 3 final legs, 1 group
         self.assertEqual(event["stages"][0]["status"], "ready")
         self.assertEqual(event["stages"][0]["entry_ids"], ["entry-a", "entry-b"])
 
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         status, started = self.post("/api/event/start",
                                     {"event_id": "event-1",
-                                     "stage_id": stage_id})
+                                     "stage_id": stage_id, "force": True})
         self.assertEqual(status, 200, started)
         self.assertEqual(started["race"]["status"], "countdown")
         self.assertEqual(started["event"]["stages"][0]["status"], "live")
@@ -176,9 +184,10 @@ class EventApiTests(unittest.TestCase):
     def test_cancel_live_stage_discards_session_without_result(self):
         event = self.save_and_generate()
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         status, started = self.post("/api/event/start",
                                     {"event_id": "event-1",
-                                     "stage_id": stage_id})
+                                     "stage_id": stage_id, "force": True})
         self.assertEqual(status, 200, started)
         self.assertEqual(self.ctx.race.status, "countdown")
         status, cancelled = self.post("/api/event/cancel",
@@ -199,9 +208,10 @@ class EventApiTests(unittest.TestCase):
         fmt["phases"] = [fmt["phases"][0]]
         event = self.save_and_generate(self.event(format_data=fmt))
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         status, started = self.post("/api/event/start",
                                     {"event_id": "event-1",
-                                     "stage_id": stage_id})
+                                     "stage_id": stage_id, "force": True})
         self.assertEqual(status, 200, started)
         status, result = self.post("/api/event/result", {
             "event_id": "event-1", "stage_id": stage_id,
@@ -221,9 +231,10 @@ class EventApiTests(unittest.TestCase):
         fmt["phases"] = [fmt["phases"][0]]
         event = self.save_and_generate(self.event(format_data=fmt))
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         status, started = self.post("/api/event/start",
                                     {"event_id": "event-1",
-                                     "stage_id": stage_id})
+                                     "stage_id": stage_id, "force": True})
         self.assertEqual(status, 200, started)
         status, result = self.post("/api/event/result", {
             "event_id": "event-1", "stage_id": stage_id,
@@ -368,30 +379,39 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIsNone(stopped["checkin"])
 
-    def test_practice_start_and_stop_without_result(self):
+    def test_activate_and_deactivate_stage_without_race(self):
         event = self.save_and_generate()
         stage_id = event["stages"][0]["id"]
-        status, started = self.post("/api/event/practice/start",
+        status, refused = self.post("/api/event/start",
                                     {"event_id": event["id"],
                                      "stage_id": stage_id})
-        self.assertEqual(status, 200, started)
-        self.assertEqual(started["active_event"]["mode"], "practice")
-        status, stopped = self.post("/api/event/practice/stop",
+        self.assertEqual(status, 409, refused)
+        self.assertIn("Aktifkan sesi", refused["error"])
+
+        self.activate(event["id"], stage_id)
+        stage = next(item for item in self.store.event(event["id"])["stages"]
+                     if item["id"] == stage_id)
+        self.assertEqual(stage["status"], "active")
+        self.assertEqual(self.ctx.active_event, None)
+        self.assertEqual(self.store.event_stage_results("event-1"), [])
+
+        status, stopped = self.post("/api/event/deactivate",
                                     {"event_id": event["id"],
                                      "stage_id": stage_id})
         self.assertEqual(status, 200, stopped)
         stage = next(item for item in stopped["event"]["stages"]
                      if item["id"] == stage_id)
-        self.assertEqual(stage["status"], "practice_done")
+        self.assertEqual(stage["status"], "ready")
         self.assertIsNone(stage["result_id"])
-        self.assertEqual(stopped["results"], [])
-        self.assertIsNone(self.ctx.active_event)
+        self.assertIsNone(self.ctx.event_stage)
+        self.assertEqual(self.store.races(), [])
 
     def test_provisional_qualifying_in_event_detail(self):
         event = self.save_and_generate()
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         status, started = self.post("/api/event/start", {
-            "event_id": event["id"], "stage_id": stage_id})
+            "event_id": event["id"], "stage_id": stage_id, "force": True})
         self.assertEqual(status, 200, started)
         status, saved = self.post("/api/event/result", {
             "event_id": event["id"], "stage_id": stage_id,
@@ -435,22 +455,24 @@ class EventApiTests(unittest.TestCase):
     def test_withdrawn_entry_blocks_stage_start(self):
         generated = self.save_and_generate()
         stage = generated["stages"][0]
+        self.activate("event-1", stage["id"])
         document = self.store.event("event-1")
         document["entries"][1]["status"] = "withdrawn"
         self.store.save_event(document)
         status, response = self.post("/api/event/start", {
-            "event_id": "event-1", "stage_id": stage["id"],
+            "event_id": "event-1", "stage_id": stage["id"], "force": True,
         })
         self.assertEqual(status, 409, response)
         self.assertIn("sudah mundur", response["error"])
         self.assertEqual(self.store.event("event-1")["stages"][0]["status"],
-                         "ready")
+                         "active")
 
     def test_setup_is_locked_while_stage_is_live(self):
         generated = self.save_and_generate()
         stage = generated["stages"][0]
+        self.activate("event-1", stage["id"])
         status, started = self.post("/api/event/start", {
-            "event_id": "event-1", "stage_id": stage["id"],
+            "event_id": "event-1", "stage_id": stage["id"], "force": True,
         })
         self.assertEqual(status, 200, started)
         status, refused = self.post("/api/event/save", {"event": generated})
@@ -460,8 +482,9 @@ class EventApiTests(unittest.TestCase):
     def test_published_event_cannot_be_deleted(self):
         generated = self.save_and_generate()
         stage = generated["stages"][0]
+        self.activate("event-1", stage["id"])
         self.post("/api/event/start", {"event_id": "event-1",
-                                       "stage_id": stage["id"]})
+                                       "stage_id": stage["id"], "force": True})
         self.post("/api/event/result", {
             "event_id": "event-1", "stage_id": stage["id"],
             "rows": [{"entry_id": "entry-a", "position": 1, "status": "FIN",
@@ -486,8 +509,9 @@ class EventApiTests(unittest.TestCase):
     def test_reset_clears_saved_stage_and_laps(self):
         event = self.save_and_generate()
         stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
         self.post("/api/event/start", {"event_id": "event-1",
-                                       "stage_id": stage_id})
+                                       "stage_id": stage_id, "force": True})
         status, result = self.post("/api/event/result", {
             "event_id": "event-1", "stage_id": stage_id,
             "rows": [{"entry_id": "entry-a", "position": 1,

@@ -107,12 +107,12 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(rows[alpha['uid']]['result_status'],'FIN')
         self.assertEqual(rows[beta['uid']]['result_status'],'FIN')
 
-    def test_manual_stop_labels_started_but_unfinished_drivers_dnf(self):
+    def test_manual_stop_labels_started_but_insufficient_laps_dnq(self):
         self.go();self.passing(11000,11);self.passing(12000,22)
         self.race.selesai()
         rows={row['transponder']:row for row in self.race.klasemen()}
-        self.assertEqual(rows[11]['result_status'],'DNF')
-        self.assertEqual(rows[22]['result_status'],'DNF')
+        self.assertEqual(rows[11]['result_status'],'DNQ')
+        self.assertEqual(rows[22]['result_status'],'DNQ')
 
     def test_live_laps_are_not_fin_before_a_finish_crossing(self):
         # A completed lap only proves the driver started. FIN is reserved for
@@ -558,7 +558,7 @@ class OfflineRaceTests(unittest.TestCase):
         self.assertEqual(rows[0]['consecutive5_ms'],10000)
         self.assertTrue(rows[0]['classified'])
         self.assertFalse(rows[1]['classified'])
-        self.assertEqual(rows[1]['classification'],'NC')
+        self.assertEqual(rows[1]['classification'],'DNQ')
         self.assertEqual(rows[1]['consecutive_ms'],None)
         self.assertEqual(rows[3]['name'],'Dns')
         self.assertEqual(rows[3]['classification'],'NC')

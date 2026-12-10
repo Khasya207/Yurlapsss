@@ -16,7 +16,6 @@ from app.events import (
     default_format,
     event_standings,
     find_stage,
-    finish_practice,
     format_summary,
     normalize_format,
     publish_event,
@@ -26,7 +25,6 @@ from app.events import (
     score_round,
     split_groups,
     stage_points,
-    start_practice,
     start_stage,
 )
 
@@ -76,8 +74,8 @@ class EventFormatTests(unittest.TestCase):
         fmt = normalize_format("3q3f")
         self.assertEqual([phase["kind"] for phase in fmt["phases"]],
                          ["qualifying", "final"])
-        self.assertIn("3 kualifikasi", format_summary(fmt))
-        self.assertIn("3 final", format_summary(fmt))
+        self.assertIn("3 ronde kualifikasi", format_summary(fmt))
+        self.assertIn("3 leg final", format_summary(fmt))
         fmt2 = normalize_format("2h-final")
         self.assertEqual(fmt2["phases"][0]["advance"]["mode"],
                          "top_n_plus_fastest")
@@ -100,16 +98,16 @@ class EventFormatTests(unittest.TestCase):
 
     def test_final_groups_must_fit_and_meet_minimum(self):
         groups = split_groups([str(i) for i in range(12)], 4, 8, group_count=3,
-                              distribution="rank")
+                              distribution="block")
         self.assertEqual([len(group) for group in groups], [4, 4, 4])
         with self.assertRaisesRegex(EventValidationError, "minimum 4"):
             split_groups([str(i) for i in range(12)], 4, 8, group_count=4,
-                         distribution="rank")
+                         distribution="block")
 
     def test_build_stages_for_three_qualifiers_and_three_finals(self):
         event = _event("3q3f", entries=10)
         stages = build_stages(event)
-        self.assertEqual(len(stages), 15)  # 6 Q + 9 final placeholders
+        self.assertEqual(len(stages), 9)  # 6 Q + 3 final legs, one final group
         self.assertEqual([stage["name"] for stage in stages[:4]],
                          ["Q1A", "Q1B", "Q2A", "Q2B"])
         self.assertEqual(stages[0]["status"], "ready")
@@ -137,7 +135,7 @@ class EventLockTests(unittest.TestCase):
         q2a["status"] = "saved"
         allowed, reason = can_reset_stage(event, q1a["id"])
         self.assertFalse(allowed)
-        self.assertIn("Putaran berikutnya", reason)
+        self.assertIn("berikutnya", reason)
 
     def test_starting_q2_locks_completed_q1(self):
         event = self._stages()
@@ -146,6 +144,8 @@ class EventLockTests(unittest.TestCase):
         q2a = next(stage for stage in event["stages"] if stage["name"] == "Q2A")
         q1a["status"] = "saved"
         q1b["status"] = "saved"
+        q2a["entry_ids"] = ["e1", "e2", "e3", "e4", "e5"]
+        q2a["status"] = "ready"
         start_stage(event, q2a["id"])
         self.assertEqual(q1a["status"], "locked")
         self.assertEqual(q1b["status"], "locked")
@@ -171,6 +171,17 @@ class EventLockTests(unittest.TestCase):
         self.assertEqual(q1b["status"], "ready")
         self.assertIsNone(q1b["result_id"])
 
+    def test_reset_clears_seeded_later_round(self):
+        event = self._stages()
+        q1a = next(stage for stage in event["stages"] if stage["name"] == "Q1A")
+        q2a = next(stage for stage in event["stages"] if stage["name"] == "Q2A")
+        q1a.update({"status": "saved", "result_id": "r1", "saved_at": 1})
+        q2a.update({"status": "ready", "entry_ids": ["e1", "e2"],
+                    "grid": ["e1", "e2"]})
+        reset_stage(event, q1a["id"])
+        self.assertEqual(q2a["status"], "planned")
+        self.assertEqual(q2a["entry_ids"], [])
+
 
 class EventScoringTests(unittest.TestCase):
     def test_final_ab_uses_overall_offset(self):
@@ -183,8 +194,8 @@ class EventScoringTests(unittest.TestCase):
                                 group_sizes={"A": 2, "B": 2})
         scored_b = stage_points(stage_b, rows_b, phase,
                                 group_sizes={"A": 2, "B": 2})
-        self.assertEqual([row["points"] for row in scored_a], [100, 90])
-        self.assertEqual([row["points"] for row in scored_b], [80, 70])
+        self.assertEqual([row["points"] for row in scored_a], [1, 2])
+        self.assertEqual([row["points"] for row in scored_b], [3, 4])
 
     def test_best_two_qualifying_laps(self):
         phase = normalize_format("3q3f")["phases"][0]
@@ -209,6 +220,7 @@ class EventScoringTests(unittest.TestCase):
     def test_drop_worst_and_dns(self):
         phase = normalize_format("3q3f")["phases"][1]
         phase["points"]["table"] = [10, 8, 6, 4]
+        phase["points"]["direction"] = "high"
         phase["drop"] = {"worst": 1, "dns": True, "dnf": True, "dsq": False}
         stages = [
             {"id": "f1", "phase_id": "final", "kind": "final",
@@ -263,7 +275,8 @@ class EventStandingsModeTests(unittest.TestCase):
     def test_qualifying_orders_by_points_when_counted(self):
         phase = normalize_format("3q3f")["phases"][0]
         phase["points"] = {"mode": "position", "table": [10, 8], "tq_bonus": 0,
-                           "count": True, "final_order": "overall"}
+                           "count": True, "final_order": "overall",
+                           "direction": "low"}
         stages = [{"id": "q1", "phase_id": "qualifying", "kind": "qualifying",
                    "round": 1, "group": "A", "sequence": 1,
                    "entry_ids": ["a", "b"]}]
@@ -271,7 +284,7 @@ class EventStandingsModeTests(unittest.TestCase):
                           _result("b", 1, best_ms=10000)]}
         rows = aggregate_phase(stages, results, phase)
         self.assertEqual([row["entry_id"] for row in rows], ["b", "a"])
-        self.assertEqual([row["points"] for row in rows], [10, 8])
+        self.assertEqual([row["points"] for row in rows], [8, 10])
 
     def test_dns_first_place_does_not_count_as_win_or_finish(self):
         phase = normalize_format("3q3f")["phases"][0]
@@ -308,7 +321,7 @@ class EventStandingsModeTests(unittest.TestCase):
         results = {h1["id"]: [_result("e1", 2, best_ms=9000),
                               _result("e2", 1, best_ms=10000)]}
         rows = event_standings(event, results)
-        self.assertEqual([row["entry_id"] for row in rows], ["e2", "e1"])
+        self.assertEqual([row["entry_id"] for row in rows], ["e1", "e2"])
         self.assertEqual(rows[0]["points"], 100)
 
 
@@ -353,6 +366,43 @@ class EventAdvancementTests(unittest.TestCase):
         self.assertEqual(q2b["entry_ids"][0], "e2")
         self.assertEqual(q2a["status"], "ready")
 
+    def test_auto_seed_fills_next_round_after_all_groups_saved(self):
+        from app.events import auto_seed_stages
+        event = _event("3q3f", entries=12, min_size=4)
+        event["stages"] = build_stages(event)
+        q1 = [stage for stage in event["stages"]
+              if stage["kind"] == "qualifying" and stage["round"] == 1]
+        q2 = [stage for stage in event["stages"]
+              if stage["kind"] == "qualifying" and stage["round"] == 2]
+        results = {}
+        first = q1[0]
+        first["status"] = "saved"
+        results[first["id"]] = [_result(entry_id, index)
+                                for index, entry_id in enumerate(first["entry_ids"], 1)]
+        auto_seed_stages(event, results)
+        self.assertTrue(all(not stage["entry_ids"] for stage in q2))
+        second = q1[1]
+        second["status"] = "saved"
+        results[second["id"]] = [_result(entry_id, index)
+                                 for index, entry_id in enumerate(second["entry_ids"], 1)]
+        auto_seed_stages(event, results)
+        self.assertTrue(all(stage["entry_ids"] for stage in q2))
+        self.assertTrue(all(stage["status"] == "ready" for stage in q2))
+
+    def test_auto_seed_fills_final_after_qualifying(self):
+        from app.events import auto_seed_stages
+        event = _event("3q3f", entries=12, min_size=4)
+        event["format"]["phases"][0]["groups"]["reseed"] = "none"
+        event["stages"] = build_stages(event)
+        results = {}
+        self._saved_phase(event, "qualifying", results)
+        auto_seed_stages(event, results)
+        finals = [stage for stage in event["stages"]
+                  if stage["kind"] == "final" and stage["round"] == 1]
+        self.assertTrue(finals)
+        self.assertTrue(all(stage["entry_ids"] for stage in finals))
+        self.assertTrue(all(stage["status"] == "ready" for stage in finals))
+
     def test_qualifying_advancement_fills_final_groups(self):
         from app.events import advance_phase
         event = _event("3q3f", entries=12, min_size=4)
@@ -363,16 +413,47 @@ class EventAdvancementTests(unittest.TestCase):
         finals = [stage for stage in event["stages"]
                   if stage["kind"] == "final" and stage["round"] == 1]
         finals.sort(key=lambda stage: stage["group"])
-        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [4, 4, 4])
+        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [6, 6])
         self.assertEqual([stage["status"] for stage in finals],
-                         ["ready", "ready", "ready"])
-        self.assertEqual(finals[0]["entry_ids"], ["e1", "e2", "e3", "e4"])
-        self.assertEqual(finals[1]["entry_ids"], ["e5", "e6", "e7", "e8"])
-        self.assertEqual(finals[2]["entry_ids"], ["e9", "e10", "e11", "e12"])
+                         ["ready", "ready"])
+        self.assertEqual(finals[0]["entry_ids"],
+                         ["e1", "e2", "e3", "e4", "e5", "e6"])
+        self.assertEqual(finals[1]["entry_ids"],
+                         ["e7", "e8", "e9", "e10", "e11", "e12"])
+
+    def test_final_can_seed_for_one_class_while_another_qualifies(self):
+        from app.events import seed_stage
+        event = _event("3q3f", entries=4, min_size=4)
+        event["classes"].append({"id": "c2", "name": "1/8"})
+        for index in range(4):
+            event["entries"].append({
+                "id": f"f{index + 1}", "class_id": "c2",
+                "status": "checked_in", "name": f"F{index + 1}"})
+        event["stages"] = build_stages(event)
+        results = {}
+        for stage in event["stages"]:
+            if stage["kind"] != "qualifying" or stage["class_id"] != "c1":
+                continue
+            stage["status"] = "saved"
+            results[stage["id"]] = [
+                _result(entry_id, position)
+                for position, entry_id in enumerate(stage["entry_ids"], 1)]
+        final_c1 = next(stage for stage in event["stages"]
+                        if stage["kind"] == "final" and stage["class_id"] == "c1")
+        final_c1_id = final_c1["id"]
+        seed_stage(event, results, final_c1_id)
+        seeded = next(stage for stage in event["stages"]
+                      if str(stage["id"]) == str(final_c1_id))
+        final_c2 = next(stage for stage in event["stages"]
+                        if stage["kind"] == "final" and stage["class_id"] == "c2")
+        self.assertEqual(seeded["entry_ids"], ["e1", "e2", "e3", "e4"])
+        self.assertEqual(seeded["status"], "ready")
+        self.assertEqual(final_c2["entry_ids"], [])
 
     def test_final_too_small_blocks_advancement(self):
         from app.events import advance_phase
         event = _event("3q3f", entries=10, min_size=4)
+        event["format"]["phases"][1]["groups"]["count"] = 3
         event["stages"] = build_stages(event)
         results = {}
         self._saved_phase(event, "qualifying", results)
@@ -405,7 +486,7 @@ class EventAdvancementTests(unittest.TestCase):
         seeded = next(stage for stage in event["stages"]
                       if stage["id"] == stage_id)
         self.assertEqual(seeded["status"], "ready")
-        self.assertEqual(len(seeded["entry_ids"]), 4)
+        self.assertEqual(len(seeded["entry_ids"]), 6)
 
     def test_manual_first_phase_seeding_leaves_groups_empty(self):
         fmt = default_format("3q3f")
@@ -619,27 +700,7 @@ class IfmarScoringTests(unittest.TestCase):
         self.assertEqual(rows[0]["class_name"], "1/10 Buggy")
 
 
-class EventPracticeTests(unittest.TestCase):
-    def test_practice_detection_checks_in_without_a_result(self):
-        event = _event("3q3f", entries=2)
-        event["stages"] = build_stages(event)
-        stage = find_stage(event, event["stages"][0]["id"])
-        start_practice(event, stage["id"])
-        self.assertEqual(stage["status"], "practice")
-        finish_practice(event, stage["id"], ["e1"])
-        self.assertEqual(stage["status"], "practice_done")
-        by_id = {entry["id"]: entry for entry in event["entries"]}
-        self.assertEqual(by_id["e1"]["status"], "checked_in")
-        self.assertEqual(by_id["e1"]["checkin_source"], "practice")
-        self.assertEqual(by_id["e2"]["status"], "checked_in")
-
-    def test_practice_can_be_disabled_per_phase(self):
-        event = _event("3q3f", entries=2)
-        event["format"]["phases"][0]["practice"] = 0
-        event["stages"] = build_stages(event)
-        with self.assertRaises(EventValidationError):
-            start_practice(event, event["stages"][0]["id"])
-
+class EventEntryEditTests(unittest.TestCase):
     def test_final_entries_need_override_before_start(self):
         event = _event("3q3f", entries=2)
         event["stages"] = build_stages(event)

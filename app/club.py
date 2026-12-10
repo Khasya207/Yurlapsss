@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -87,6 +87,16 @@ CREATE TABLE IF NOT EXISTS member (
 CREATE TABLE IF NOT EXISTS observed_transponder (
     transponder TEXT PRIMARY KEY,
     observed_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS track_record (
+    track_id    TEXT NOT NULL,
+    class_id    TEXT NOT NULL DEFAULT '',
+    class_name  TEXT NOT NULL DEFAULT '',
+    best_ms     INTEGER NOT NULL,
+    holder      TEXT,
+    updated_at  REAL NOT NULL,
+    PRIMARY KEY (track_id, class_id)
 );
 
 CREATE TABLE IF NOT EXISTS rc_class (
@@ -373,25 +383,42 @@ class ClubStore:
         self._conn.commit()
 
     # -- track -----------------------------------------------------------
+    def _track_records(self, track_id: str) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM track_record WHERE track_id=? "
+            "ORDER BY best_ms ASC, class_name COLLATE NOCASE", (track_id,)).fetchall()
+        return [dict(row) for row in rows]
+
     @locked
     def tracks(self) -> list[dict]:
         """Daftar track + jumlah sesi per track.
 
         ``n_race`` dihitung di sini (bukan di UI) supaya angka "0 sesi di track
-        ini" tidak pernah salah walaupun daftar riwayat belum dimuat.
+        ini" tidak pernah salah walaupun daftar riwayat belum dimuat.  Records
+        are grouped by class; the legacy ``best_ms``/``holder`` columns keep the
+        overall best for older clients.
         """
         rows = self._conn.execute(
             "SELECT t.*, (SELECT COUNT(*) FROM race r WHERE r.track_id = t.id)"
             " AS n_race FROM track t WHERE t.deleted=0"
             " ORDER BY t.active DESC, t.synced ASC, t.name COLLATE NOCASE").fetchall()
-        return [dict(r) for r in rows]
+        output = []
+        for row in rows:
+            item = dict(row)
+            item["records"] = self._track_records(str(item.get("id") or ""))
+            output.append(item)
+        return output
 
     @locked
     def track(self, track_id: str) -> Optional[dict]:
         r = self._conn.execute(
             "SELECT t.*, (SELECT COUNT(*) FROM race r WHERE r.track_id = t.id)"
             " AS n_race FROM track t WHERE t.deleted=0 AND t.id = ?", (track_id,)).fetchone()
-        return dict(r) if r else None
+        if not r:
+            return None
+        item = dict(r)
+        item["records"] = self._track_records(track_id)
+        return item
 
     @locked
     def save_track(self, data: dict) -> dict:
@@ -475,16 +502,109 @@ class ClubStore:
         return cur.rowcount
 
     @locked
-    def perbarui_rekor(self, track_id: str, best_ms: Optional[int], holder: str) -> None:
+    def perbarui_rekor(self, track_id: str, best_ms: Optional[int], holder: str,
+                       class_id: str = "", class_name: str = "") -> None:
+        """Update the overall and per-class track record.
+
+        Official records group by track + class.  ``class_id`` empty is the
+        legacy "Tanpa kelas" bucket, shown for old races that predate classes.
+        """
         if best_ms is None:
             return
         t = self.track(track_id)
         if not t:
             return
+        now = time.time()
+        cid = str(class_id or "")
+        current = self._conn.execute(
+            "SELECT * FROM track_record WHERE track_id=? AND class_id=?",
+            (track_id, cid)).fetchone()
+        if not current or best_ms < int(current["best_ms"] or 0):
+            name = str(class_name or "")
+            if not name and cid:
+                row = self._conn.execute(
+                    "SELECT name FROM rc_class WHERE id=?", (cid,)).fetchone()
+                name = str(row[0] or "") if row else ""
+            self._conn.execute(
+                "INSERT INTO track_record(track_id,class_id,class_name,best_ms,holder,updated_at)"
+                " VALUES (?,?,?,?,?,?) ON CONFLICT(track_id,class_id) DO UPDATE SET"
+                " class_name=excluded.class_name, best_ms=excluded.best_ms,"
+                " holder=excluded.holder, updated_at=excluded.updated_at",
+                (track_id, cid, name, int(best_ms), holder, now))
         if not t.get("best_ms") or best_ms < t["best_ms"]:
             self._conn.execute("UPDATE track SET best_ms = ?, holder = ?, synced=0, mutation_id=? WHERE id = ?",
                                (best_ms, holder, str(uuid.uuid4()), track_id))
-            self._conn.commit()
+        self._conn.commit()
+
+    @locked
+    def recompute_track_records(self, track_id: str) -> None:
+        """Rebuild records from saved Quick Races + published Events."""
+        track = self._conn.execute(
+            "SELECT * FROM track WHERE id=?", (track_id,)).fetchone()
+        if not track:
+            return
+        best = {}
+
+        def offer(class_id, class_name, best_ms, holder):
+            if best_ms in (None, ""):
+                return
+            try:
+                value = int(round(float(best_ms)))
+            except (TypeError, ValueError, OverflowError):
+                return
+            if value <= 0:
+                return
+            cid = str(class_id or "")
+            current = best.get(cid)
+            if current is None or value < current["best_ms"]:
+                best[cid] = {"class_id": cid,
+                             "class_name": str(class_name or ""),
+                             "best_ms": value,
+                             "holder": str(holder or "")}
+
+        for row in self._conn.execute(
+                "SELECT result_json FROM race WHERE track_id=?", (track_id,)):
+            try:
+                saved = json.loads(row["result_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(saved, dict) or saved.get("timing_interrupted"):
+                continue
+            cfg = saved.get("cfg") if isinstance(saved.get("cfg"), dict) else {}
+            for driver in saved.get("drivers") or []:
+                offer(cfg.get("class_id"), cfg.get("class_name"),
+                      driver.get("best_ms"),
+                      driver.get("nick") or driver.get("name"))
+        for row in self._conn.execute(
+                "SELECT document_json FROM event_meet"):
+            try:
+                document = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(document, dict) or not document.get("published_at"):
+                continue
+            event_track = document.get("track") if isinstance(document.get("track"), dict) else {}
+            if str(event_track.get("local_id") or "") != str(track_id):
+                continue
+            for lap in document.get("published_best_laps") or []:
+                offer(lap.get("class_id"), lap.get("class_name"),
+                      lap.get("best_ms"),
+                      lap.get("nick") or lap.get("name"))
+        now = time.time()
+        self._conn.execute("DELETE FROM track_record WHERE track_id=?", (track_id,))
+        for item in best.values():
+            self._conn.execute(
+                "INSERT INTO track_record(track_id,class_id,class_name,best_ms,holder,updated_at)"
+                " VALUES (?,?,?,?,?,?)",
+                (track_id, item["class_id"], item["class_name"],
+                 item["best_ms"], item["holder"], now))
+        overall = min(best.values(), key=lambda item: item["best_ms"], default=None)
+        self._conn.execute(
+            "UPDATE track SET best_ms=?, holder=?, synced=0, mutation_id=? WHERE id=?",
+            (overall["best_ms"] if overall else None,
+             overall["holder"] if overall else None,
+             str(uuid.uuid4()), track_id))
+        self._conn.commit()
 
     # -- event -----------------------------------------------------------
     @locked
@@ -1316,18 +1436,8 @@ class ClubStore:
                 self._conn.execute("INSERT OR IGNORE INTO race_deletion(id,club_id,remote_id,deleted_at) VALUES (?,?,?,?)",
                                    (rid, row["club_id"], row["remote_id"], time.time()))
             self._conn.execute("DELETE FROM race WHERE id=?", (rid,))
-        # Recompute the display record from remaining valid race snapshots.
-        candidates = []
-        for item in self._conn.execute("SELECT result_json FROM race WHERE track_id=?", (row["track_id"],)):
-            saved = json.loads(item[0] or "{}")
-            if not saved.get("timing_interrupted"):
-                candidates.extend(d for d in saved.get("drivers", []) if d.get("best_ms"))
-        winner = min(candidates, key=lambda d: d["best_ms"], default=None)
-        self._conn.execute("UPDATE track SET best_ms=?,holder=?,synced=0,mutation_id=? WHERE id=?",
-                           (winner["best_ms"] if winner else None,
-                            (winner.get("nick") or winner.get("name")) if winner else None,
-                            str(uuid.uuid4()), row["track_id"]))
-        self._conn.commit()
+        # Recompute overall + per-class records from remaining saved results.
+        self.recompute_track_records(str(row["track_id"] or ""))
         return True
 
     @locked

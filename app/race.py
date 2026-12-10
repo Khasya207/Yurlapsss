@@ -28,9 +28,11 @@ def kmh(loop_width_m, passing_us):
     return round(value, 2) if math.isfinite(value) else None
 
 
-URUTAN = {"position": "Posisi lintasan", "result": "Jumlah lap + total waktu",
-          "lapsTime": "Jumlah lap + total waktu", "best": "Best lap",
-          "top3": "Rata-rata 3 lap tercepat", "top5": "Rata-rata 5 lap tercepat",
+URUTAN = {"result": "Hasil (lap + total waktu)",
+          "lapsTime": "Hasil (lap + total waktu)",
+          "best": "Lap tercepat",
+          "top3": "Rata-rata 3 lap terbaik", "top5": "Rata-rata 5 lap terbaik",
+          "consecutive3": "3 lap berurutan tercepat",
           "consecutive": "3 lap berurutan tercepat",
           "consecutive5": "5 lap berurutan tercepat"}
 
@@ -920,16 +922,20 @@ class RaceEngine:
                 if self.status == "done":
                     # Show the same labels the archive will store: an unstarted
                     # driver is DNS, a started driver without a finish crossing
-                    # (manual Stop) is DNF. NC is a classification, not a
-                    # replacement for the participation label.
+                    # (manual Stop) is DNF. DNQ marks a started driver with fewer
+                    # real laps than the chosen ranking requires.
                     row["result_status"] = ("DNS" if row.get("first_decoder_ts") is None
                                             else "FIN" if row.get("finish_decoder_ts") is not None
                                             else "DNF")
                     from .race_config import RANK_MIN_LAPS
                     needed = RANK_MIN_LAPS.get(row.get("rank_mode"), 1)
-                    row["classified"] = (row["result_status"] != "DNS"
+                    if (row["result_status"] in ("FIN", "DNF")
+                            and row.get("real_laps", 0) < needed):
+                        row["result_status"] = "DNQ"
+                    row["classified"] = (row["result_status"] in ("FIN", "DNF")
                                          and row.get("real_laps", 0) >= needed)
-                    row["classification"] = ("NC" if not row["classified"]
+                    row["classification"] = ("DNQ" if row["result_status"] == "DNQ"
+                                             else "NC" if not row["classified"]
                                              else row["result_status"])
             return rows
 
@@ -961,7 +967,11 @@ class RaceEngine:
             self.store.simpan_race(race)
             winner = min((d for d in rows if d["best_ms"] is not None), key=lambda d:d["best_ms"], default=None)
             if winner and not self.timing_interrupted:
-                self.store.perbarui_rekor(self.track_id, winner["best_ms"], winner["nick"] or winner["name"])
+                self.store.perbarui_rekor(
+                    self.track_id, winner["best_ms"],
+                    winner["nick"] or winner["name"],
+                    class_id=str(self.cfg.get("class_id") or ""),
+                    class_name=str(self.cfg.get("class_name") or ""))
             self.saved_id = rid
             return dict(id=rid, nama=name, jumlah_lap=sum(d["n_lap"] for d in rows), pembalap=len(rows))
 

@@ -50,8 +50,10 @@ def _preset_for_local(row):
     row = dict(row)
     if row.get("rank") in ("position", "lapsTime"):
         row["rank"] = "result"
+    if row.get("rank") == "consecutive":
+        row["rank"] = "consecutive3"
     if row.get("rank") not in ("result", "best", "top3", "top5",
-                               "consecutive", "consecutive5"):
+                               "consecutive3", "consecutive5"):
         row["rank"] = "result"
     if row.get("target") not in ("time", "laps"):
         row["target"] = "time"

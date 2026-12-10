@@ -1,18 +1,24 @@
 """Validated preset configuration shared by storage and the race engine."""
 
-RANKS = {"result", "best", "top3", "top5", "consecutive", "consecutive5"}
+RANKS = {"result", "best", "top3", "top5", "consecutive3", "consecutive5"}
+
+# Legacy values still found in old presets/archives. ``position`` is mapped to
+# ``result`` because track position is no longer offered as a ranking choice.
+RANK_ALIASES = {"lapsTime": "result", "position": "result",
+                "consecutive": "consecutive3"}
 
 # Minimum number of real (decoder or merged) laps before a pace ranking is
 # meaningful. Estimated laps never satisfy this requirement.
-RANK_MIN_LAPS = {"position": 1, "result": 1, "best": 1, "top3": 3, "top5": 5,
-                 "consecutive": 3, "consecutive5": 5}
+RANK_MIN_LAPS = {"result": 1, "best": 1, "top3": 3, "top5": 5,
+                 "consecutive3": 3, "consecutive5": 5}
 
 LAP_FINISH_MODES = ("current_lap", "all_laps")
 DEFAULTS = {"name": "Quick Race", "target": "time", "value": 180,
             "rank": "result", "start_mode": "grid", "cd": 5, "sound": 1,
             "random_go": False, "target_time_ms": 180000,
             "lap_finish_mode": "current_lap", "stagger_mode": "manual",
-            "stagger_gap_ms": 10000, "preset_id": None}
+            "stagger_gap_ms": 10000, "preset_id": None,
+            "class_id": "", "class_name": ""}
 
 # Fields kept only by older databases/cloud rows. They are accepted while
 # reading an old preset but are not part of the current race contract.
@@ -67,12 +73,13 @@ def normalize(data, base=None):
     if len(result["name"]) > 100:
         raise ValueError("Nama preset maksimal 100 karakter")
     result["preset_id"] = str(result["preset_id"]) if result.get("preset_id") else None
+    result["class_id"] = str(result.get("class_id") or "").strip()[:80]
+    result["class_name"] = str(result.get("class_name") or "").strip()[:80]
     if result["target"] not in ("time", "laps"):
         raise ValueError("Target harus lap atau waktu")
     if result["start_mode"] not in ("grid", "staggered"):
         raise ValueError("Start harus grid atau staggered")
-    if result["rank"] in ("lapsTime", "position"):
-        result["rank"] = "result"
+    result["rank"] = RANK_ALIASES.get(result["rank"], result["rank"])
     if result["rank"] not in RANKS:
         raise ValueError("Penilaian tidak dikenal")
     result["value"] = _integer(result["value"], "Target", 1, 86400)
