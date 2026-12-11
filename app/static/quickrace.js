@@ -104,6 +104,7 @@ const DATA = {
   club:null, ringkasan:{}, track:[], member:[], preset:[], classes:[],
   activeEvent:null, events:[], eventFormats:{}, eventCurrent:null,
   eventResults:[], eventStandings:[], eventQualifying:[], eventDirty:false,
+  eventStageLaps:{}, eventStageLapsPending:{},
   eventTab:'setup', eventClassFilter:null, eventBusy:false,
   eventStageFilter:'all', eventTimingStage:null, eventStageSelected:null,
   classCatalogOpen:false, classDraft:null, classEditingId:null,
@@ -370,9 +371,9 @@ function towerRowHtml(p,i,movement){
   const meta=rankMeta(mode);
   const pair=rankPair(mode);
   const pos=Number(p.pos)||i+1;
-  const done=!!(sesi&&sesi.status==='done');
+  const done=!!p._stored||!!(sesi&&sesi.status==='done');
   const lap=p.n_lap??(p.laps||[]).length;
-  const target=sesi&&sesi.cfg&&sesi.cfg.target==='laps'?Number(sesi.cfg.value):null;
+  const target=!p._stored&&sesi&&sesi.cfg&&sesi.cfg.target==='laps'?Number(sesi.cfg.value):null;
   const est=p.synthetic_laps?`<span class="est-tag" title="${p.synthetic_laps} lap estimasi tidak dihitung untuk pace">+${p.synthetic_laps} est</span>`:'';
   const medal=pos<=3?` rank-badge ${['gold','silver','bronze'][pos-1]}`:'';
   const move=movement>0
@@ -704,7 +705,7 @@ async function refreshRace(){
     renderChips();renderWarnings();renderBoard();renderDetail();renderLog();renderTombol();renderRaceStatus();
     tickEventTimingClock();
     if(!$('modalLap').hidden)renderLapModal();
-    if(before!=='done'&&sesi.status==='done'&&!DATA.activeEvent)selesaiTampil();
+    if(before!=='done'&&sesi.status==='done')selesaiTampil();
   }catch(e){$('qrLead').textContent=e.message;}finally{racePollBusy=false;}
 }
 
@@ -2422,7 +2423,7 @@ function renderEventDetail(){
 function renderEventList(){
   const events = DATA.events || [];
   const activeId = DATA.activeEvent?.event_id || '';
-  const counts = {draft:0, registration:0, running:0, completed:0};
+  const counts = {draft:0, registration:0, scheduled:0, running:0, completed:0};
   events.forEach(item => {
     const status = item.published_at ? 'completed' : item.status;
     if(counts[status] != null) counts[status] += 1;
@@ -2432,6 +2433,7 @@ function renderEventList(){
     summary.innerHTML =
       `<span class="chip"><b>${events.length}</b> Event</span>`
       + `<span class="chip"><b>${counts.registration}</b> pendaftaran</span>`
+      + `<span class="chip"><b>${counts.scheduled}</b> terjadwal</span>`
       + `<span class="chip"><b>${counts.running}</b> berjalan</span>`
       + `<span class="chip"><b>${counts.completed}</b> selesai</span>`
       + (DATA.activeEvent ? `<span class="chip warn"><b>Live</b> ${esc(DATA.activeEvent.event_name || 'Event')}</span>` : '');
@@ -2539,6 +2541,8 @@ async function openEvent(eventId){
   DATA.eventResults = data.results || [];
   DATA.eventStandings = data.standings || [];
   DATA.eventQualifying = data.qualifying || [];
+  DATA.eventStageLaps = {};
+  DATA.eventStageLapsPending = {};
   DATA.activeEvent = data.active_event || DATA.activeEvent || null;
   DATA.eventStageSelected = data.event_stage?.stage_id || null;
   DATA.eventDirty = false;
@@ -2566,6 +2570,8 @@ async function reloadCurrentEvent(keepTab){
   DATA.eventStageSelected = data.event_stage?.stage_id || null;
   DATA.eventDirty = false;
   DATA.eventTab = tab;
+  DATA.eventStageLaps = {};
+  DATA.eventStageLapsPending = {};
   if(DATA.eventTimingStage && !(DATA.eventCurrent.stages || []).some(stage =>
       String(stage.id) === String(DATA.eventTimingStage)))
     DATA.eventTimingStage = null;
@@ -2581,6 +2587,8 @@ function closeEventDetail(force){
   DATA.eventResults = [];
   DATA.eventStandings = [];
   DATA.eventQualifying = [];
+  DATA.eventStageLaps = {};
+  DATA.eventStageLapsPending = {};
   DATA.eventTimingStage = null;
   DATA.eventStageSelected = null;
   DATA.eventCheckin = null;
@@ -2619,7 +2627,7 @@ async function newEvent(){
       entry_conflicts:[],
       format:cloneEvent(template),
       stages:[],
-      settings:{online_registration:false, allow_final_override:false, require_checkin:false},
+      settings:{online_registration:false},
       standings:[],
       published_standings:[],
       published_stages:[],
@@ -3067,7 +3075,7 @@ function renderEventPeserta(){
               <button class="btn xs danger" type="button" data-ev-entry-action="reject" data-ev-entry-id="${esc(entry.id)}">Tolak</button>` : ''}
             ${String(entry.status) === 'checked_in'
               ? `<button class="btn xs" type="button" data-ev-entry-action="checkout" data-ev-entry-id="${esc(entry.id)}">Batal hadir</button>`
-              : String(entry.status) !== 'rejected'
+              : !pending && String(entry.status) !== 'rejected'
                 ? `<button class="btn xs" type="button" data-ev-entry-action="checkin" data-ev-entry-id="${esc(entry.id)}">Hadir</button>` : ''}
             <button class="btn xs" type="button" data-ev-entry-edit="${esc(entry.id)}" ${lock ? 'disabled' : ''}>Edit</button>
             <button class="btn xs danger" type="button" data-ev-entry-delete="${esc(entry.id)}" ${lock ? 'disabled' : ''}>×</button>
@@ -3190,7 +3198,9 @@ async function eventCheckinAll(){
     const data = await api('/api/event/checkin', {event_id:event.id, all:true});
     DATA.eventCurrent = data.event;
     renderEventDetail();
-    toast('Semua peserta aktif ditandai hadir');
+    toast(data.skipped
+      ? 'Peserta hadir ditandai · ' + data.skipped + ' pending/mundur dilewati'
+      : 'Semua peserta aktif ditandai hadir');
   } catch(e) {
     gagal(e);
   } finally {
@@ -3439,6 +3449,7 @@ function renderEventSesi(){
         const status = String(stage.status || 'planned');
         const canActivate = status === 'ready';
         const canDeactivate = status === 'active';
+        const canView = ['review','saved','locked','published'].includes(status);
         const kindLabel = stage.kind === 'qualifying' ? 'Kualifikasi'
           : stage.kind === 'final' ? 'Final' : 'Heat';
         return `<article class="ev-stage-card ${esc(status)}">
@@ -3450,6 +3461,7 @@ function renderEventSesi(){
           <div class="ev-stage-meta">${esc(klass.name || 'Kelas')}
             · ${esc(kindLabel)} · ${entries.length} peserta</div>
           <div class="ev-stage-actions">
+            ${canView ? `<button class="btn sm" type="button" data-ev-view-stage="${esc(stage.id)}">${status === 'review' ? 'Buka timing' : 'Lihat hasil'}</button>` : ''}
             ${canActivate ? `<button class="btn sm primary" type="button" data-ev-activate="${esc(stage.id)}">Aktifkan</button>` : ''}
             ${canDeactivate ? `<button class="btn sm" type="button" data-ev-deactivate="${esc(stage.id)}">Nonaktifkan</button>` : ''}
           </div>
@@ -3600,6 +3612,8 @@ async function generateEventStages(selectedClasses){
     DATA.eventResults = [];
     DATA.eventStandings = [];
     DATA.eventQualifying = [];
+    DATA.eventStageLaps = {};
+    DATA.eventStageLapsPending = {};
     DATA.eventDirty = false;
     DATA.eventTab = 'sesi';
     DATA.eventStageFilter = 'all';
@@ -3636,7 +3650,9 @@ async function generateCheckinAll(){
     DATA.eventCurrent = data.event;
     await muatEventList();
     renderGenerateModal();
-    toast('Semua peserta kelas terpilih ditandai hadir');
+    toast(data.skipped
+      ? 'Check-in selesai · ' + data.skipped + ' pendaftar pending dilewati'
+      : 'Semua peserta kelas terpilih ditandai hadir');
   } catch(e) {
     gagal(e);
   }
@@ -3718,6 +3734,17 @@ function eventTimingCanReset(stage){
     && Number(item.sequence) > Number(stage.sequence)
     && ['active','live','review','saved','locked','published'].includes(item.status));
 }
+function eventNextReadyStage(stage){
+  const event = DATA.eventCurrent;
+  if(!event || !stage) return null;
+  const stages = (event.stages || []).slice().sort((a, b) =>
+    Number(a.sequence) - Number(b.sequence));
+  const sameClass = stages.filter(item =>
+    String(item.class_id) === String(stage.class_id)
+    && Number(item.sequence) > Number(stage.sequence));
+  return sameClass.find(item => item.status === 'ready')
+    || stages.find(item => item.status === 'ready') || null;
+}
 /* Event timing reuses the Quick Race console, tower, and passing log markup so
    both pages look and feel identical. Only the controls differ: no track,
    class, or preset pickers, and no manual participant selection, because the
@@ -3734,10 +3761,42 @@ function eventTimingClock(){
     return fmtClock(Math.max(0, target - (sesi.elapsed_ms || 0)));
   return fmtClock(sesi.elapsed_ms || 0);
 }
+function eventTimingResult(stage){
+  if(!stage) return null;
+  return (DATA.eventResults || []).find(result =>
+    String(result.stage_id) === String(stage.id)) || null;
+}
 function eventTimingRows(stage){
   const live = DATA.activeEvent?.event_id === DATA.eventCurrent?.id
     && String(DATA.activeEvent.stage_id) === String(stage?.id);
   if(live && sesi?.klasemen?.length) return sesi.klasemen;
+  const stored = eventTimingResult(stage);
+  if(stored && !live
+      && ['review','saved','locked','published'].includes(String(stage.status))){
+    const rows = stored.rows || [];
+    if(rows.length){
+      let leader = null;
+      let previous = null;
+      return rows.map((row, index) => {
+        const entry = eventEntry(DATA.eventCurrent, row.entry_id) || {};
+        const total = row.total_ms == null ? null : Number(row.total_ms);
+        if(index === 0) leader = total;
+        const gapLeader = total != null && leader != null ? total - leader : null;
+        const gapPrevious = total != null && previous != null ? total - previous : null;
+        previous = total;
+        return {
+          uid:String(row.entry_id), pos:Number(row.position) || index + 1,
+          no:index + 1, nick:entry.nick || entry.name || String(row.entry_id),
+          name:entry.name || '', transponder:entry.transponder || '',
+          n_lap:Number(row.laps) || 0, total_ms:total,
+          best_ms:row.best_ms == null ? null : Number(row.best_ms),
+          terakhir_ms:null, result_status:row.status || 'FIN',
+          points:row.points, dropped:!!row.dropped,
+          gap_leader:gapLeader, gap_previous:gapPrevious, _stored:true
+        };
+      });
+    }
+  }
   return eventTimingEntries(stage).map((entry, index) => ({
     uid:String(entry.id), pos:index + 1, no:index + 1,
     nick:entry.nick || entry.name || 'Peserta', name:entry.name || '',
@@ -3766,8 +3825,26 @@ function eventTimingTower(stage){
     return `<article class="tower-row row">${towerRowHtml(p, i, 0)}</article>`;
   }).join('')}</div>`;
 }
-function eventTimingLog(){
-  const log = (DATA.activeEvent && sesi?.log) ? sesi.log : [];
+function eventTimingLog(stage){
+  const event = DATA.eventCurrent;
+  const live = DATA.activeEvent?.event_id === event?.id
+    && (!stage || String(DATA.activeEvent.stage_id) === String(stage.id));
+  let log = [];
+  if(live && sesi?.log){
+    log = sesi.log;
+  } else if(stage){
+    log = (DATA.eventStageLaps[stage.id] || []).map(lap => {
+      const entry = eventEntry(event, lap.entry_id) || {};
+      const valid = lap.valid === undefined ? true : !!lap.valid;
+      return {
+        nama:entry.nick || entry.name || lap.entry_id,
+        transponder:entry.transponder || '',
+        alasan:'Lap ' + (lap.lap_no || '?') + ' · ' + fmtLap(lap.lap_ms)
+          + (valid ? '' : ' (tidak valid)'),
+        skip:!valid, rssi:null, hit_count:null, dur_us:null, decoder_timecode:null
+      };
+    });
+  }
   if(!log.length)
     return '<div class="note">Belum ada passing. Tekan Start, lalu driver melewati garis.</div>';
   return '<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th>'
@@ -3801,11 +3878,13 @@ function renderEventTiming(force){
   const phase = eventPhaseById(event, stage.phase_id);
   const missing = eventTimingEntries(stage).filter(entry => !entry.race_checkin_at);
   const running = active && ['countdown', 'live', 'paused'].includes(runStatus);
-  const review = String(stage.status) === 'review';
-  const saved = String(stage.status) === 'saved';
+  const done = active && runStatus === 'done';
+  const review = String(stage.status) === 'review' || done;
+  const saved = ['saved', 'locked', 'published'].includes(String(stage.status));
   const canStart = String(stage.status) === 'active' && !active;
-  const canReset = ['review', 'saved'].includes(String(stage.status))
-    && eventTimingCanReset(stage);
+  const canReset = (review || saved)
+    && (eventTimingCanReset(stage) || done);
+  const stored = eventTimingResult(stage);
   const statusText = active
     ? ({idle:'SIAP',countdown:'COUNTDOWN',live:'LIVE',paused:'TIMING DIJEDA',done:'SELESAI'}[runStatus] || runStatus)
     : eventStageLabel(stage.status);
@@ -3816,6 +3895,7 @@ function renderEventTiming(force){
     sesi?.session_id || '',
     (sesi?.klasemen || []).map(row => [row.uid, row.pos, row.n_lap, row.best_ms,
       row.total_ms, row.result_status || ''].join(':')).join('|'),
+    stored ? 'stored' : '', (DATA.eventStageLaps[stage.id] || []).length,
     eventTimingEntries(stage).map(entry => entry.race_checkin_at || '').join(',')
   ].join('/');
   if(signature === DATA.eventTimingRenderKey && !force) return;
@@ -3841,14 +3921,16 @@ function renderEventTiming(force){
     </div>
     ${canStart && missing.length ? `<div class="warn-strip" role="status"><span class="warn-ico">!</span>
       <span>${missing.length} peserta belum check-in race: ${esc(missing.slice(0, 4).map(entry => entry.nick || entry.name || '').join(', '))}${missing.length > 4 ? ', ...' : ''}. Start tetap bisa dijalankan setelah konfirmasi.</span></div>` : ''}
-    ${saved ? '<p class="note">Hasil sesi sudah tersimpan.</p>' : ''}
+    ${done ? '<div class="warn-strip" role="status"><span class="warn-ico">!</span><span>Race selesai otomatis. Periksa klasemen, lalu tekan Simpan hasil.</span></div>' : ''}
+    ${saved ? `<p class="note">Hasil sesi sudah tersimpan${String(stage.status) === 'locked' ? ' dan terkunci' : String(stage.status) === 'published' ? ' dan dipublikasikan' : ''}.</p>` : ''}
+    ${!saved && !done && review ? '<p class="note">Hasil sesi sudah dihentikan. Simpan hasil atau reset sesi.</p>' : ''}
     <section class="board-card" aria-label="Klasemen sesi">
       <div class="board-head"><div class="board-title"><h2>Klasemen</h2></div></div>
       ${eventTimingTower(stage)}
     </section>
     <section class="log-card" aria-label="Passing log">
-      <div class="log-head"><h2>Passing log</h2><span id="evLogN">${(DATA.activeEvent && sesi?.log ? sesi.log.length : 0)} lintasan</span></div>
-      <div class="plog table-scroll" id="evLog">${eventTimingLog()}</div>
+      <div class="log-head"><h2>Passing log</h2><span id="evLogN">${active && sesi?.log ? sesi.log.length : (DATA.eventStageLaps[stage.id] || []).length} lintasan</span></div>
+      <div class="plog table-scroll" id="evLog">${eventTimingLog(stage)}</div>
     </section>`;
 }
 
@@ -3863,7 +3945,7 @@ function tickEventTimingClock(){
   const log = $('evLog');
   if(log && active && log.dataset.sig !== String((sesi?.log || []).length)){
     log.dataset.sig = String((sesi?.log || []).length);
-    log.innerHTML = eventTimingLog();
+    log.innerHTML = eventTimingLog(stage);
     const logCount = $('evLogN');
     if(logCount) logCount.textContent = (sesi?.log || []).length + ' lintasan';
   }
@@ -3980,8 +4062,17 @@ async function saveEventTiming(){
     DATA.activeEvent = null;
     sesi = await segarkanSesi();
     await reloadCurrentEvent(true);
+    const after = (DATA.eventCurrent?.stages || []).find(item =>
+      String(item.id) === String(stage.id));
+    const next = eventNextReadyStage(after);
+    if(next){
+      DATA.eventTimingStage = next.id;
+      DATA.eventTimingRenderKey = '';
+    }
     renderAll();
-    toast('Hasil sesi disimpan');
+    toast(next
+      ? 'Hasil disimpan · lanjut ke ' + (next.name || 'sesi berikutnya')
+      : 'Hasil sesi disimpan');
   } catch(e) {
     gagal(e);
   } finally {
@@ -4028,13 +4119,34 @@ async function refreshEventTiming(force){
   };
   if(DATA.eventTab === 'timing'){
     const stage = eventTimingStage();
+    const activeStage = DATA.activeEvent?.event_id === event.id
+      ? String(DATA.activeEvent.stage_id) : '';
     const prestart = stage && stage.status === 'active' && sesi?.status === 'idle';
-    if(prestart && !DATA.eventDirty && Date.now() - (DATA.eventTimingPollAt || 0) > 2200){
+    const raceDone = stage && activeStage === String(stage.id) && sesi?.status === 'done';
+    if((prestart || raceDone) && !DATA.eventDirty
+        && Date.now() - (DATA.eventTimingPollAt || 0) > 1000){
       DATA.eventTimingPollAt = Date.now();
       try {
         await pollEvent();
         renderEventTiming(true);
       } catch(e) { /* polling best effort */ }
+    }
+    const fresh = eventTimingStage();
+    if(fresh && ['saved','locked','published'].includes(String(fresh.status))
+        && eventTimingResult(fresh)
+        && DATA.eventStageLaps[fresh.id] === undefined
+        && !DATA.eventStageLapsPending[fresh.id]){
+      DATA.eventStageLapsPending[fresh.id] = true;
+      try {
+        const laps = await api('/api/event/stage-laps?event_id='
+          + encodeURIComponent(event.id) + '&stage_id=' + encodeURIComponent(fresh.id));
+        DATA.eventStageLaps[fresh.id] = laps.laps || [];
+      } catch(e) {
+        DATA.eventStageLaps[fresh.id] = [];
+      } finally {
+        DATA.eventStageLapsPending[fresh.id] = false;
+        DATA.eventTimingRenderKey = '';
+      }
     }
     renderEventTiming(!!force);
     await refreshEventCheckin();
@@ -4495,6 +4607,12 @@ function handleEventClick(e){
   }
   if(button.dataset.evActivate != null){
     eventActivateStage(button.dataset.evActivate);
+    return;
+  }
+  if(button.dataset.evViewStage != null){
+    DATA.eventTimingStage = button.dataset.evViewStage;
+    DATA.eventTimingRenderKey = '';
+    switchEventTab('timing');
     return;
   }
   if(button.dataset.evDeactivate != null){

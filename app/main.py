@@ -242,6 +242,7 @@ class YurLaps:
                 self.ctx.tick()
                 if self.ctx._race is not None:
                     self.ctx.race.cek_waktu()
+                    self.ctx.sync_active_event_stage()
             except Exception as exc:  # pragma: no cover
                 self.engine.log("error", f"tick: {exc}")
             self._stop.wait(1.0)

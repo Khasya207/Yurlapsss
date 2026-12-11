@@ -406,6 +406,64 @@ class IfmarContractTests(unittest.TestCase):
                               for index, entry in enumerate(q1["entry_ids"], 1)]}
         self.assertEqual(event_standings(event, results), [])
 
+    def test_partial_final_does_not_invent_dns_for_unrun_legs(self):
+        final_phase = normalize_format("3q3f")["phases"][1]
+        event = _event("3q3f", entries=4, min_size=2)
+        event["format"]["phases"] = [final_phase]
+        event["stages"] = []
+        for round_no in (1, 2, 3):
+            for group, entry_ids in (("A", ["e1", "e2"]),
+                                     ("B", ["e3", "e4"])):
+                event["stages"].append({
+                    "id": f"f{round_no}{group.lower()}",
+                    "phase_id": final_phase["id"],
+                    "class_id": "c1",
+                    "kind": "final",
+                    "round": round_no,
+                    "group": group,
+                    "sequence": (round_no - 1) * 2 + (0 if group == "A" else 1),
+                    "status": "saved" if round_no == 1 else "planned",
+                    "entry_ids": entry_ids,
+                })
+        results = {
+            "f1a": [_result("e1", 1), _result("e2", 2)],
+            "f1b": [_result("e3", 1), _result("e4", 2)],
+        }
+        rows = event_standings(event, results)
+        by = {row["entry_id"]: row for row in rows}
+        self.assertEqual(len(by["e1"]["results"]), 1)
+        self.assertEqual(by["e1"]["points"], 0)
+        self.assertFalse(any(
+            item["status"] == "DNS"
+            for row in rows for item in row["results"]))
+
+    def test_final_tiebreaks_use_overall_group_order(self):
+        final_phase = normalize_format("3q3f")["phases"][1]
+        event = _event("3q3f", entries=4, min_size=2)
+        event["format"]["phases"] = [final_phase]
+        event["stages"] = [
+            {"id": "fa", "phase_id": final_phase["id"], "class_id": "c1",
+             "kind": "final", "round": 1, "group": "A", "sequence": 1,
+             "status": "saved", "entry_ids": ["e1", "e2"]},
+            {"id": "fb", "phase_id": final_phase["id"], "class_id": "c1",
+             "kind": "final", "round": 1, "group": "B", "sequence": 2,
+             "status": "saved", "entry_ids": ["e3", "e4"]},
+        ]
+        results = {
+            "fa": [_result("e1", 1), _result("e2", 2)],
+            "fb": [_result("e3", 1), _result("e4", 2)],
+        }
+        rows = event_standings(event, results)
+        by = {row["entry_id"]: row for row in rows}
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["e1", "e2", "e3", "e4"])
+        self.assertEqual([row["points"] for row in rows], [0, 2, 3, 4])
+        self.assertEqual(by["e1"]["best_finish"], 1)
+        self.assertEqual(by["e3"]["best_finish"], 3)
+        self.assertEqual(by["e1"]["wins"], 1)
+        self.assertEqual(by["e3"]["wins"], 0)
+        self.assertEqual(by["e3"]["seed"], 3)
+
 
 class EventAdvancementTests(unittest.TestCase):
     def _saved_phase(self, event, kind, results, *, start_ms=10000):
@@ -520,6 +578,47 @@ class EventAdvancementTests(unittest.TestCase):
         self.assertTrue(finals)
         self.assertTrue(all(stage["entry_ids"] for stage in finals))
         self.assertTrue(all(stage["status"] == "ready" for stage in finals))
+
+    def test_final_later_legs_promote_after_previous_leg_saved(self):
+        from app.events import auto_seed_stages
+        event = _event("3q3f", entries=4, min_size=2)
+        event["stages"] = build_stages(event)
+        results = {}
+        self._saved_phase(event, "qualifying", results)
+        auto_seed_stages(event, results)
+        leg_one = [stage for stage in event["stages"]
+                   if stage["kind"] == "final" and int(stage["round"]) == 1]
+        self.assertTrue(leg_one)
+        self.assertTrue(all(stage["status"] == "ready" for stage in leg_one))
+        for stage in leg_one:
+            stage["status"] = "saved"
+            stage["result_id"] = f"result-{stage['id']}"
+            results[stage["id"]] = [
+                _result(entry_id, index)
+                for index, entry_id in enumerate(stage["entry_ids"], 1)
+            ]
+        auto_seed_stages(event, results)
+        leg_two = [stage for stage in event["stages"]
+                   if stage["kind"] == "final" and int(stage["round"]) == 2]
+        self.assertTrue(leg_two)
+        self.assertTrue(all(stage["entry_ids"] for stage in leg_two))
+        self.assertTrue(all(stage["status"] == "ready" for stage in leg_two))
+
+    def test_refresh_event_status_completes_and_reopens(self):
+        from app.events import refresh_event_status
+        event = _event("3q3f", entries=4, min_size=2)
+        event["stages"] = build_stages(event)
+        refresh_event_status(event)
+        self.assertEqual(event["status"], "scheduled")
+        for stage in event["stages"]:
+            stage["status"] = "saved"
+            stage["result_id"] = f"result-{stage['id']}"
+        refresh_event_status(event)
+        self.assertEqual(event["status"], "completed")
+        event["stages"][0]["status"] = "ready"
+        event["stages"][0]["result_id"] = None
+        refresh_event_status(event)
+        self.assertEqual(event["status"], "running")
 
     def test_qualifying_advancement_fills_final_groups(self):
         from app.events import advance_phase
@@ -820,7 +919,7 @@ class IfmarScoringTests(unittest.TestCase):
 
 
 class EventEntryEditTests(unittest.TestCase):
-    def test_final_entries_need_override_before_start(self):
+    def test_final_entries_are_always_read_only(self):
         event = _event("3q3f", entries=2)
         event["stages"] = build_stages(event)
         final = next(stage for stage in event["stages"]
@@ -829,10 +928,8 @@ class EventEntryEditTests(unittest.TestCase):
         final["entry_ids"] = ["e1", "e2"]
         allowed, reason = can_edit_stage_entries(event, final)
         self.assertFalse(allowed)
-        self.assertIn("Override", reason)
-        event["settings"] = {"allow_final_override": True}
-        self.assertFalse(can_edit_stage_entries(event, final)[0])
-        self.assertTrue(can_edit_stage_entries(event, final, override=True)[0])
+        self.assertIn("kualifikasi", reason)
+        self.assertFalse(can_edit_stage_entries(event, final, override=True)[0])
         final["status"] = "saved"
         self.assertFalse(can_edit_stage_entries(event, final, override=True)[0])
 

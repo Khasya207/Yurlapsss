@@ -527,6 +527,103 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(self.store.event_stage_results("event-1"), [])
         self.assertEqual(self.store.event_laps("event-1"), [])
 
+    def test_save_keeps_server_owned_stage_state(self):
+        event = self.save_and_generate()
+        tampered = json.loads(json.dumps(event))
+        tampered["status"] = "completed"
+        tampered["published_at"] = 123
+        tampered["stages"][0]["status"] = "saved"
+        tampered["stages"][0]["name"] = "Hacked"
+        status, saved = self.post("/api/event/save", {"event": tampered})
+        self.assertEqual(status, 200, saved)
+        fresh = self.store.event("event-1")
+        self.assertEqual(fresh["status"], "scheduled")
+        self.assertIsNone(fresh["published_at"])
+        self.assertEqual(fresh["stages"][0]["status"], "ready")
+        self.assertNotEqual(fresh["stages"][0]["name"], "Hacked")
+
+    def test_phase_settings_lock_after_a_stage_is_saved(self):
+        event = self.save_and_generate()
+        document = self.store.event("event-1")
+        document["stages"][0]["status"] = "saved"
+        document["stages"][0]["result_id"] = "result-locked"
+        self.store.save_event(document)
+        changed = json.loads(json.dumps(event))
+        changed["format"]["phases"][0]["points"]["winner"] = 1
+        status, refused = self.post("/api/event/save", {"event": changed})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("terkunci", refused["error"])
+
+    def test_entry_cannot_be_added_after_schedule(self):
+        self.save_and_generate()
+        status, refused = self.post("/api/event/entry", {
+            "event_id": "event-1",
+            "entry": {"id": "entry-c", "class_id": "c1", "name": "Gamma",
+                      "transponder": "33"},
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn("Buat ulang jadwal", refused["error"])
+
+    def test_review_stage_can_save_after_auto_finish(self):
+        event = self.save_and_generate()
+        document = self.store.event("event-1")
+        stage_id = document["stages"][0]["id"]
+        document["stages"][0]["status"] = "review"
+        self.store.save_event(document)
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage_id,
+            "rows": [
+                {"entry_id": "entry-a", "position": 1, "status": "FIN",
+                 "best_ms": 10000, "total_ms": 50000, "laps": 5},
+                {"entry_id": "entry-b", "position": 2, "status": "FIN",
+                 "best_ms": 10500, "total_ms": 52000, "laps": 5},
+            ],
+        })
+        self.assertEqual(status, 200, result)
+        saved_stage = next(item for item in result["event"]["stages"]
+                           if item["id"] == stage_id)
+        self.assertEqual(saved_stage["status"], "saved")
+        self.assertEqual(result["event"]["status"], "running")
+
+    def test_save_regroups_an_unstarted_final(self):
+        fmt = default_format("3q3f")
+        fmt["phases"][0]["groups"].update({"min": 4, "max": 8})
+        fmt["phases"][1]["groups"].update({"min": 2, "max": 10})
+        payload = self.event(format_data=fmt)
+        payload["entries"] = [
+            {"id": f"entry-{index}", "class_id": "c1", "name": f"Driver {index}",
+             "transponder": str(200 + index), "status": "checked_in"}
+            for index in range(12)
+        ]
+        status, saved = self.post("/api/event/save", {"event": payload})
+        self.assertEqual(status, 200, saved)
+        status, generated = self.post("/api/event/generate-stage",
+                                      {"event_id": "event-1"})
+        self.assertEqual(status, 200, generated)
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["kind"] != "qualifying":
+                continue
+            stage["status"] = "saved"
+            stage["result_id"] = f"result-{stage['id']}"
+            rows = [
+                {"entry_id": entry_id, "position": index, "status": "FIN",
+                 "best_ms": 10000 + index * 100, "total_ms": 50000, "laps": 5}
+                for index, entry_id in enumerate(stage["entry_ids"], 1)
+            ]
+            self.store.save_event_stage_result(
+                "event-1", stage["id"], "c1", rows)
+        self.store.save_event(document)
+        fmt["phases"][1]["groups"]["max"] = 6
+        document["format"] = fmt
+        status, regrouped = self.post("/api/event/save", {"event": document})
+        self.assertEqual(status, 200, regrouped)
+        finals = [stage for stage in regrouped["event"]["stages"]
+                  if stage["kind"] == "final" and stage["round"] == 1]
+        self.assertEqual(sorted(len(stage["entry_ids"]) for stage in finals),
+                         [6, 6])
+        self.assertTrue(all(stage["status"] == "ready" for stage in finals))
+
     def test_published_event_is_read_only(self):
         status, saved = self.post("/api/event/save", {"event": self.event()})
         self.assertEqual(status, 200, saved)

@@ -449,6 +449,10 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  assert.match(quick,/Jumlah leg/);
  assert.match(quick,/Pembagian grup/);
  assert.match(quick,/function attachPresetToPhase/);
+ assert.match(quick,/runStatus === 'done'/);
+ assert.match(quick,/data-ev-view-stage/);
+ assert.match(quick,/eventNextReadyStage/);
+ assert.match(quick,/stage-laps/);
  assert.match(quick,/attachPresetToPhase\(saved, presetEditContext\.phase\)/,
   'preset baru dari fase Event menempel ke fase itu');
  assert.match(quick,/function applyPresetToEvent/);

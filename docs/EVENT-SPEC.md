@@ -77,9 +77,7 @@ Event
   "format": {},
   "stages": [],
   "settings": {
-    "online_registration": false,
-    "allow_final_override": false,
-    "require_checkin": false
+    "online_registration": false
   },
   "standings": [],
   "published_standings": [],
@@ -344,8 +342,12 @@ Final dipaksa kanonik:
 - Start menampilkan nama peserta yang belum check-in race dan mendukung
   `force` setelah konfirmasi.
 - Stop mengubah sesi menjadi `review`; hasil belum tersimpan.
+- Race yang selesai otomatis karena target waktu/lap juga menjadi `review`;
+  `Simpan hasil` tetap aktif tanpa menekan Stop.
 - Simpan hasil menyimpan `event_stage_result`, menghitung ulang klasemen, dan
   auto-seed ronde/fase berikutnya.
+- Sesi `saved`/`locked`/`published` dapat dibuka lagi dari tab Sesi
+  (`Lihat hasil`) beserta klasemen dan log lap yang tersimpan.
 - Reset hanya tersedia untuk sesi `review`/`saved`, tidak saat ada race lain
   live, dan ditolak setelah ronde berikutnya dimulai.
 - Reset paksa mengosongkan hasil sesi dan sesi lanjutan satu kelas yang belum
