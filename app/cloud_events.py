@@ -11,8 +11,7 @@ import uuid
 
 from .member_sync import _read_all
 
-EDITABLE_STATUSES = ("draft", "registration", "registration_closed",
-                     "scheduled")
+EDITABLE_STATUSES = ("draft", "registration", "registration_closed")
 
 
 def remote_event_id(club_id: str, local_id: str) -> str:

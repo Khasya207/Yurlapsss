@@ -268,6 +268,15 @@
     color:#fff;font-size:12px;padding:9px 16px;border-radius:9px;box-shadow:0 8px 24px rgba(13,43,69,.3);
     opacity:0;transition:opacity .22s,transform .22s}
   .toast.on{opacity:1;transform:translateX(-50%) translateY(-4px)}
+  .error-banner{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:120;
+    width:min(680px,calc(100vw - 32px));display:flex;align-items:flex-start;gap:12px;
+    background:#fff4f2;border:1px solid #e7a39b;border-left:5px solid #b33a2b;border-radius:10px;
+    box-shadow:0 10px 30px rgba(80,20,12,.2);padding:12px 14px;color:#7d241a;
+    font-size:12.5px;line-height:1.45}
+  .error-banner[hidden]{display:none!important}
+  .error-banner span{flex:1;white-space:pre-wrap}
+  .error-banner button{border:0;background:transparent;color:#7d241a;font-size:20px;
+    line-height:1;padding:0 2px;cursor:pointer}
 
   /* ---------- member / decoder / track ---------- */
   .member{display:flex;align-items:center;gap:11px;padding:10px 0;border-bottom:1px solid var(--line2)}
@@ -658,6 +667,7 @@
           </div>
           <div class="right event-head-actions">
             <span class="event-status" id="eventStatus">Draft</span>
+            <button class="btn" id="eventRegulations" type="button" aria-haspopup="dialog">Regulasi</button>
             <button class="btn" id="eventGenerate" type="button">Buat jadwal</button>
             <button class="btn danger" id="eventDelete" type="button">Hapus Event</button>
           </div>
@@ -1255,6 +1265,19 @@
   </div>
 </div>
 
+<!-- ==================== MODAL: REGULASI EVENT ==================== -->
+<div class="modal" id="modalRegulations" hidden>
+  <div class="dlg ev-reg-dlg" role="dialog" aria-modal="true" aria-labelledby="regTitle">
+    <h2 id="regTitle">Regulasi Event</h2>
+    <div class="sub">Regulasi dibuat dari format dan peserta Event saat ini. Cetak atau simpan sebagai PDF untuk dibagikan.</div>
+    <div id="regBody" class="ev-reg-body"></div>
+    <div class="foot">
+      <button class="btn" type="button" id="regClose">Tutup</button>
+      <button class="btn primary" type="button" id="regPrint">Cetak / PDF</button>
+    </div>
+  </div>
+</div>
+
 <!-- ==================== MODAL: PESERTA EVENT ==================== -->
 <div class="modal" id="modalEntry" hidden>
   <form class="dlg" id="entryForm">
@@ -1304,7 +1327,11 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="error-banner" id="errorBanner" role="alert" hidden>
+  <span id="errorBannerText"></span>
+  <button type="button" id="errorBannerClose" aria-label="Tutup pesan kesalahan">×</button>
+</div>
 <div class="help-tip" id="helpTip" role="tooltip" hidden></div>
 
 <!-- ==================== ACCOUNT / FINISH ==================== -->

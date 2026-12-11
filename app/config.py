@@ -13,7 +13,7 @@ from pathlib import Path
 
 APP_NAME = "YurLaps"
 LEGACY_APP_NAME = "StintLab"   # folder data lama (0.2.x) → dimigrasikan otomatis
-APP_VERSION = "0.6.2"
+APP_VERSION = "1.0.0"
 
 
 def default_data_dir() -> Path:

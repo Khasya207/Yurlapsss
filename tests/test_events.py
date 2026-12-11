@@ -10,10 +10,14 @@ from app.events import (
     EventError,
     EventValidationError,
     aggregate_phase,
+    auto_seed_stages,
     build_stages,
+    bump_tier_layout,
+    bump_up_enabled,
     can_edit_stage_entries,
     can_reset_stage,
     default_format,
+    event_regulations,
     event_standings,
     find_stage,
     format_summary,
@@ -81,6 +85,18 @@ class EventFormatTests(unittest.TestCase):
         self.assertEqual(fmt2["phases"][0]["advance"]["mode"],
                          "top_n_plus_fastest")
         self.assertEqual(fmt2["phases"][1]["groups"]["count"], 2)
+
+    def test_regulation_sheet_matches_format_and_capacity(self):
+        event = _event("bump-up", entries=12, min_size=2)
+        event["stages"] = build_stages(event)
+        sheet = event_regulations(event)
+        self.assertEqual(sheet["title"], "Regulasi Test Event")
+        text = "\n".join(line for section in sheet["sections"]
+                         for line in section["lines"])
+        self.assertIn("2 final (A 10, B 4)", text)
+        self.assertIn("2 bump per final", text)
+        self.assertIn("Hanya status FIN dan DNF yang dapat naik", text)
+        self.assertIn("Klasemen akhir: seluruh finalis A", text)
 
     def test_min_cannot_exceed_max(self):
         raw = default_format("3q3f")
@@ -728,10 +744,218 @@ class EventAdvancementTests(unittest.TestCase):
         self.assertEqual(stage["status"], "ready")
 
 
+class EventBumpUpTests(unittest.TestCase):
+    def _bump_event(self, entries=24, count=2):
+        event = _event("bump-up", entries=entries, min_size=2)
+        event["format"]["phases"][1]["bump_up"]["count"] = count
+        event["stages"] = build_stages(event)
+        return event
+
+    def _save(self, stages, results, *, start_ms=10000):
+        for stage in stages:
+            stage["status"] = "saved"
+            stage["result_id"] = "result-" + stage["id"]
+            results[stage["id"]] = [
+                _result(entry_id, position, best_ms=start_ms + position * 100)
+                for position, entry_id in enumerate(stage["entry_ids"], 1)
+            ]
+
+    def _save_phase(self, event, results, kind):
+        self._save([stage for stage in event["stages"]
+                    if stage["kind"] == kind], results)
+        auto_seed_stages(event, results)
+
+    def _finals(self, event):
+        return sorted((stage for stage in event["stages"]
+                       if stage["kind"] == "final"),
+                      key=lambda stage: int(stage["sequence"]))
+
+    def test_bump_up_template_is_explicit(self):
+        fmt = normalize_format("bump-up")
+        final = fmt["phases"][1]
+        self.assertTrue(bump_up_enabled(final))
+        self.assertEqual(final["sessions"], 1)
+        self.assertEqual(final["bump_up"],
+                         {"enabled": True, "count": 2, "grid": "rear"})
+        self.assertIn("bump 2", format_summary(fmt))
+        broken = default_format("bump-up")
+        broken["phases"][1]["bump_up"]["count"] = 10
+        with self.assertRaisesRegex(EventError, "lebih kecil"):
+            normalize_format(broken)
+
+    def test_bump_up_requires_one_leg(self):
+        fmt = default_format("bump-up")
+        fmt["phases"][1]["sessions"] = 3
+        with self.assertRaisesRegex(EventError, "1 leg"):
+            normalize_format(fmt)
+
+    def test_bump_tier_layout_reserves_feeder_slots(self):
+        def layout(total):
+            ids = [f"e{index}" for index in range(1, total + 1)]
+            return [len(group) for group in
+                    bump_tier_layout(ids, 10, 2, min_size=2)]
+        self.assertEqual(layout(10), [10])
+        self.assertEqual(layout(11), [8, 3])
+        self.assertEqual(layout(18), [8, 10])
+        self.assertEqual(layout(24), [8, 8, 8])
+        self.assertEqual(layout(30), [8, 8, 8, 6])
+        ids = [f"e{index}" for index in range(1, 25)]
+        with self.assertRaisesRegex(EventValidationError, "Kapasitas"):
+            bump_tier_layout(ids, 10, 2, min_size=2, count=2)
+
+    def test_build_stages_orders_finals_bottom_up(self):
+        event = self._bump_event(entries=24)
+        finals = self._finals(event)
+        self.assertEqual([stage["group"] for stage in finals],
+                         ["C", "B", "A"])
+        self.assertEqual([stage["name"] for stage in finals],
+                         ["F1C", "F1B", "F1A"])
+        self.assertEqual([stage["sequence"] for stage in finals], [10, 11, 12])
+        self.assertTrue(all(stage["entry_ids"] == [] for stage in finals))
+        self.assertTrue(all(stage["status"] == "planned" for stage in finals))
+
+    def test_qualification_seeds_every_tier_but_only_bottom_is_ready(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save([stage for stage in event["stages"]
+                    if stage["kind"] == "qualifying"], results)
+        auto_seed_stages(event, results)
+        finals = self._finals(event)
+        self.assertEqual([len(stage["direct_entry_ids"]) for stage in finals],
+                         [8, 8, 8])
+        self.assertEqual([len(stage["entry_ids"]) for stage in finals],
+                         [8, 8, 8])
+        self.assertEqual([stage["status"] for stage in finals],
+                         ["ready", "planned", "planned"])
+        self.assertEqual([stage["bumpers"] for stage in finals],
+                         [[], [], []])
+
+    def test_top_two_bump_to_rear_of_next_final(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, top = self._finals(event)
+        self._save([bottom], results)
+        auto_seed_stages(event, results)
+        self.assertEqual(bottom["status"], "saved")
+        self.assertEqual(middle["status"], "ready")
+        self.assertEqual(top["status"], "planned")
+        self.assertEqual(len(middle["entry_ids"]), 10)
+        self.assertEqual(middle["entry_ids"][:8], middle["direct_entry_ids"])
+        self.assertEqual([item["entry_id"] for item in middle["bumpers"]],
+                         bottom["entry_ids"][:2])
+        self.assertEqual(middle["entry_ids"][-2:], bottom["entry_ids"][:2])
+
+        self._save([middle], results)
+        auto_seed_stages(event, results)
+        self.assertEqual(top["status"], "ready")
+        self.assertEqual(len(top["entry_ids"]), 10)
+        self.assertEqual([item["entry_id"] for item in top["bumpers"]],
+                         middle["entry_ids"][:2])
+
+    def test_bump_ignores_dns_dnq_and_dsq(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, _ = self._finals(event)
+        bottom["status"] = "saved"
+        bottom["result_id"] = "result-bottom"
+        statuses = ("DSQ", "DNS", "DNQ", "FIN", "DNF")
+        results[bottom["id"]] = [
+            _result(entry_id, position,
+                    status=statuses[position - 1]
+                    if position <= len(statuses) else "FIN")
+            for position, entry_id in enumerate(bottom["entry_ids"], 1)
+        ]
+        auto_seed_stages(event, results)
+        bumped = {item["entry_id"] for item in middle["bumpers"]}
+        self.assertEqual(bumped, set(bottom["entry_ids"][3:5]))
+
+    def test_multiple_bumps_keep_each_final_at_max(self):
+        event = self._bump_event(entries=24, count=3)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, top = self._finals(event)
+        self.assertEqual([len(stage["entry_ids"]) for stage in
+                          (bottom, middle, top)], [10, 7, 7])
+        self._save([bottom], results)
+        auto_seed_stages(event, results)
+        self.assertEqual(len(middle["entry_ids"]), 10)
+        self.assertEqual(len(middle["bumpers"]), 3)
+        self._save([middle], results)
+        auto_seed_stages(event, results)
+        self.assertEqual(len(top["entry_ids"]), 10)
+        self.assertEqual(len(top["bumpers"]), 3)
+
+    def test_standings_follow_tier_order_without_duplicates(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        for stage in self._finals(event):
+            self._save([stage], results)
+            auto_seed_stages(event, results)
+        standings = event_standings(event, results)
+        self.assertEqual(len(standings), 24)
+        self.assertEqual(len({row["entry_id"] for row in standings}), 24)
+        groups = [row["group"] for row in standings]
+        self.assertEqual(groups, sorted(groups))
+        self.assertEqual(groups.count("A"), 10)
+        self.assertEqual(groups.count("B"), 8)
+        self.assertEqual(groups.count("C"), 6)
+        self.assertEqual([row["position"] for row in standings],
+                         list(range(1, 25)))
+
+    def test_reset_bottom_final_cascades_to_unstarted_target(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, top = self._finals(event)
+        self._save([bottom], results)
+        auto_seed_stages(event, results)
+        self.assertTrue(middle["bumpers"])
+        reset_stage(event, bottom["id"])
+        self.assertEqual(bottom["status"], "ready")
+        self.assertEqual(middle["status"], "planned")
+        self.assertEqual(middle["bumpers"], [])
+        self.assertEqual(middle["entry_ids"], middle["direct_entry_ids"])
+        self.assertEqual(top["status"], "planned")
+
+    def test_reset_bottom_final_is_blocked_after_next_final_saved(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, _ = self._finals(event)
+        self._save([bottom], results)
+        auto_seed_stages(event, results)
+        self._save([middle], results)
+        auto_seed_stages(event, results)
+        with self.assertRaisesRegex(EventError, "berikutnya"):
+            reset_stage(event, bottom["id"])
+
+    def test_reset_middle_final_clears_unstarted_top_final(self):
+        event = self._bump_event(entries=24)
+        results = {}
+        self._save_phase(event, results, "qualifying")
+        bottom, middle, top = self._finals(event)
+        self._save([bottom], results)
+        auto_seed_stages(event, results)
+        self._save([middle], results)
+        auto_seed_stages(event, results)
+        self.assertEqual(top["status"], "ready")
+        self.assertTrue(top["bumpers"])
+        reset_stage(event, middle["id"])
+        self.assertEqual(middle["status"], "ready")
+        self.assertEqual(top["status"], "planned")
+        self.assertEqual(top["bumpers"], [])
+        self.assertEqual(top["entry_ids"], top["direct_entry_ids"])
+
+
 class EventPublishTests(unittest.TestCase):
     def test_publish_projection_uses_saved_results_and_valid_laps(self):
         fmt = default_format("3q3f")
         fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 1
+        fmt["phases"][0]["drop"] = {"worst": 0}
         event = _event(fmt, entries=2)
         event["entries"][0].update(transponder="11", account_id="acc1")
         event["stages"] = build_stages(event)
@@ -776,7 +1000,7 @@ class EventPublishTests(unittest.TestCase):
     def test_publish_requires_a_saved_result(self):
         event = _event("3q3f", entries=2)
         event["stages"] = build_stages(event)
-        with self.assertRaisesRegex(EventError, "Belum ada hasil"):
+        with self.assertRaisesRegex(EventError, "Semua sesi harus selesai"):
             publish_event(event, {}, [])
 
     def test_published_best_laps_skip_invalid_and_pick_lowest(self):

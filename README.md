@@ -1,4 +1,4 @@
-# YurLaps 0.6.2
+# YurLaps 1.0.0
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1, menjalankan Practice dan
 Quick Race, menyimpan hasil lokal, lalu menyinkronkannya ke website YurLaps.
@@ -13,7 +13,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-0.6.2.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.0.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -28,6 +28,9 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   Grid/Staggered, Pemicu start manual/otomatis, target lap/waktu, finis lap
   berjalan atau semua lap, ranking Result, leaderboard, detail driver, dan
   passing log.
+- **Event**: setup kelas dan peserta, template format lomba, jadwal sesi,
+  timing race day, klasemen, regulasi siap cetak, dan final bertingkat
+  (bump-up). Satu Event berisi beberapa sesi dan tidak masuk Riwayat Quick Race.
 - **History Race**: hasil tersimpan, status sinkronisasi otomatis, PDF, dan hapus.
 - **Member**: cache member club, nama/nick/TTS/foto/mobil/transponder dan driver offline.
 - **Track**: tambah/edit/hapus, track aktif, lebar loop dalam meter, minimum lap
@@ -41,6 +44,44 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
 termasuk dalam ZIP produksi.
+
+## Event dan format lomba
+
+Event adalah satu hari lomba untuk satu club. Alurnya lima tab: **Setup**,
+**Peserta**, **Sesi**, **Timing**, dan **Klasemen**.
+
+1. Buat Event, pilih track dan kelas, lalu tambahkan peserta dari member atau
+   guest.
+2. Di Setup, pilih template format: **3Q + 3 Final**, **IFMAR**, **2 Heat +
+   Final** (arsip), atau **Bump-Up**. Setiap template menampilkan perkiraan
+   jumlah grup, final, dan sesi per kelas dari peserta yang sudah ada.
+3. Periksa dan sesuaikan tiap fase: jumlah ronde/leg, drop, preset, grup,
+   seeding, poin, dan tie-breaker. Tombol **Regulasi** menghasilkan lembar
+   aturan siap cetak/PDF dari setup yang sama.
+4. Tekan **Buat jadwal** setelah peserta check-in dan transponder unik.
+5. Jalankan sesi dari tab Sesi/Timing. Menyimpan hasil otomatis menyiapkan
+   ronde atau final berikutnya.
+6. Klasemen Event dihitung dari hasil final dan diperbarui otomatis.
+
+Format dikunci setelah jadwal dibuat. Menambah peserta sebelum race dimulai
+akan mengosongkan jadwal lama supaya tidak ada sesi yang basi; setelah sesi
+pertama dimulai, peserta baru tidak dapat ditambahkan. Publikasi ke website
+masih disembunyikan sampai kontrak website siap.
+
+### Final bertingkat (bump-up)
+
+Template **Bump-Up** menjalankan 3 ronde kualifikasi lalu final dari tingkat
+terbawah ke A. Default 2 driver teratas dari setiap final naik ke final di
+atasnya dan start di belakang finalis langsung. Hanya status **FIN** dan
+**DNF** yang dapat naik; DNS, DNQ, dan DSQ tidak. Klasemen akhir berurutan:
+seluruh finalis A, lalu non-bumper B, lalu non-bumper C.
+
+Contoh 24 peserta dengan maksimal 8 driver per final dan bump 2: final C 8,
+B 8, A 8. Setelah C selesai, 2 bumper masuk ke B sehingga B berisi 10 driver;
+setelah B selesai, 2 bumper masuk ke A. Kartu sesi menampilkan nama bumper dan
+final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
+masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
+Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
 
 ## Mulai menggunakan
 
@@ -136,6 +177,8 @@ python tests/test_integration.py
 python tests/test_manager.py
 node --check app/static/quickrace.js
 node --check app/static/sounds.js
+node --check app/static/updates.js
+node tests/test_ui.js
 ```
 
 Tes memakai data terisolasi dan simulator khusus test. Hasil tes software tidak

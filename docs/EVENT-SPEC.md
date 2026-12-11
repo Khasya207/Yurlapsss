@@ -1,6 +1,6 @@
 # YurLaps Event Specification
 
-Status: kontrak implementasi app-first (v0.6). Dokumen ini adalah acuan
+Status: kontrak implementasi app-first (v1.0). Dokumen ini adalah acuan
 perilaku aplikasi. Redesign website dan sinkronisasi lintas perangkat
 dikerjakan setelah alur Event di aplikasi stabil.
 
@@ -108,8 +108,77 @@ Event
 ## 3. Format Lomba
 
 Format berisi daftar fase. Fase yang didukung: `qualifying`, `final`, dan
-`heat` (khusus dokumen lama, read-only). Setiap jenis fase hanya boleh muncul
-sekali. Final harus menjadi fase terakhir. Minimal satu fase aktif.
+`heat` (khusus template arsip `2h-final`). Setiap jenis fase hanya boleh
+muncul sekali. Final harus menjadi fase terakhir. Minimal satu fase aktif.
+
+### Template format
+
+UI Setup menampilkan template sebagai pilihan utama, bukan menu tersembunyi:
+
+- `3q3f` — 3 ronde kualifikasi + 3 leg final; pilihan aman untuk lomba club.
+- `ifmar` — 3 kualifikasi + 3 final dengan drop hasil terburuk.
+- `2h-final` — format heat lama + final A/B; disediakan untuk arsip dan
+  kompatibilitas, bukan pilihan yang disarankan untuk Event baru.
+- `bump-up` — 3 kualifikasi + final bertingkat satu leg; 2 driver teratas
+  dari setiap final naik ke final di atasnya.
+
+Template hanya dapat diganti selama Event belum memiliki sesi. Setelah jadwal
+dibuat, pilihan format dikunci agar sesi dan hasil yang sudah ada tidak
+berubah; operator harus menghapus jadwal lebih dulu. Template juga terkunci
+saat Event sudah dipublikasikan atau sedang menjadi Event aktif.
+
+Di bawah template, UI menampilkan **perkiraan lapangan** per kelas yang
+dihitung langsung dari peserta aktif: jumlah grup/ronde, jumlah final
+bertingkat, ukuran grid setelah bumper masuk, dan total sesi. Angka ini
+mengikuti fungsi layout yang sama dengan server.
+
+### Bump-up
+
+Bump-up adalah format final yang terlihat, bukan opsi tersembunyi. Template
+`bump-up` mengaktifkan `bump_up` pada fase final:
+
+```json
+{"enabled": true, "count": 2, "grid": "rear"}
+```
+
+Aturan normalisasi:
+
+- `bump_up` hanya sah pada fase `final`.
+- Bump-up mewajibkan `sessions = 1` dan `drop.worst = 0`; final bertingkat
+  tidak memakai leg ganda atau drop.
+- `1 <= count < groups.max`.
+- Final bertingkat maksimal 26 tingkat (label A–Z).
+- Jumlah final dihitung dari kapasitas:
+  `tiers × max - (tiers - 1) × bump >= peserta`.
+  Dengan max 8 dan bump 2, kapasitasnya 8/14/20/26 untuk 1/2/3/4 final.
+- Setiap final A/B/C menerima `max - bump` finalis langsung. Final terbawah
+  menerima sisanya, sehingga grid final bawah + bumper tepat memenuhi `max`.
+  Contoh 24 peserta, max 8, bump 2 → C 8, B 8, A 8; setelah bump, B dan A
+  masing-masing berisi 10 driver (8 langsung + 2 bumper).
+- Layout harus memenuhi `min` di final terbawah. Bila tidak, jadwal ditolak
+  dengan pesan yang meminta menambah peserta, menaikkan max, atau mengurangi
+  bump.
+
+Urutan lomba dan hasil:
+
+- Final dijalankan dari tingkat terbawah ke A: C → B → A. Final di atas
+  berstatus `planned` dan menunggu hasil final bawahnya.
+- Setelah hasil final disimpan, `count` driver teratas dengan status `FIN`
+  atau `DNF` dipindahkan ke final di atasnya. `DNS`, `DNQ`, dan `DSQ` tidak
+  pernah naik.
+- Bumper selalu start di belakang finalis langsung. Urutan finalis langsung
+  tetap mengikuti klasemen kualifikasi; bumper diurutkan menurut posisi di
+  final asalnya.
+- Metadata sesi menyimpan `direct_entry_ids` dan `bumpers[]`
+  (`entry_id`, `from_stage_id`, `from_group`, `position`). `entry_ids` dan
+  `grid` adalah gabungan finalis langsung + bumper.
+- Klasemen akhir memakai urutan tingkat: seluruh finalis A, lalu non-bumper
+  B, lalu non-bumper C, dan seterusnya. Driver yang naik hanya muncul sekali
+  di posisi tertingginya.
+- Reset final bawah menghapus bumper yang berasal dari final itu pada final
+  di atasnya. Final tujuan yang belum dimulai kembali menjadi `planned` dan
+  harus diisi ulang setelah final bawah dijalankan kembali. Reset ditolak
+  setelah final di atasnya dimulai.
 
 ```json
 {
@@ -248,8 +317,9 @@ Aturan:
   hasil undian bisa diulang.
 - Kualifikasi selalu memajukan **semua** peserta ke final berdasarkan rank.
   Tidak ada Top N dan tidak ada pemotongan peserta.
-- Format `heat` lama tetap boleh memakai `top_n_plus_fastest` sampai
-  dimigrasikan; Event baru selalu `{"mode": "rank"}`.
+- Format `heat` hanya berasal dari template arsip `2h-final` dan tetap boleh
+  memakai `top_n_plus_fastest`; fase `qualifying` selalu
+  `{"mode": "rank"}`.
 
 Final dipaksa kanonik:
 
@@ -257,6 +327,23 @@ Final dipaksa kanonik:
 - `reseed = none`, `reseed_scope = group`, `reseed_format = rank`
 - `seed.mode = standings`
 - `advance = null`
+
+Saat bump-up aktif, `distribution = block` diganti layout final bertingkat di
+atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
+
+### Regulasi Event
+
+- `GET /api/event/regulations?id=<event>` mengembalikan lembar regulasi
+  dalam bahasa manusia yang diturunkan dari format, track, kelas, dan peserta
+  aktif. Tidak ada dokumen regulasi terpisah yang disimpan.
+- Lembar berisi: ringkasan Event, format dan penilaian per fase, peserta dan
+  kapasitas per kelas, aturan bump-up bila aktif, dan catatan race day.
+- UI membuka lembar yang sama dari tombol header **Regulasi** dan tombol
+  **Lihat regulasi lengkap** di Setup.
+- Tombol **Cetak / PDF** memakai `window.print()`; CSS print hanya
+  menampilkan modal regulasi, tanpa tombol atau elemen aplikasi lain.
+- Isi lembar selalu mengikuti format tersimpan. Setelah format diubah,
+  operator harus menyimpan setup sebelum regulasi mencerminkan format baru.
 
 ### Scoring
 
@@ -313,6 +400,11 @@ Final dipaksa kanonik:
 - Tampilkan bentrok transponder.
 - Check-in sensor per kelas ON/OFF dengan countdown.
 - Check-in manual per peserta dan `Check-in semua`.
+- Menambah peserta selama jadwal belum dimulai akan mengosongkan jadwal
+  lama dan menutup pendaftaran online; UI menampilkan pesan bahwa jadwal
+  perlu dibuat ulang. Setelah ada sesi yang dimulai, peserta baru ditolak
+  `409` agar hasil lama tidak berubah. Kelas peserta yang sudah masuk jadwal
+  juga tidak dapat diubah.
 
 ### Sesi
 
@@ -382,6 +474,9 @@ RaceEngine → event_stage_result/event_lap → kartu Event
   terpisah.
 - Rencana sinkronisasi: push hasil per sesi sebagai **provisional**; data
   resmi hanya dikirim saat Event dipublikasikan.
+- Publish backend menolak Event yang belum lengkap: semua sesi harus
+  `saved`/`locked`/`published`, setiap sesi harus memiliki hasil, dan
+  klasemen harus mencakup setiap kelas aktif.
 - `Publikasikan` disembunyikan dari UI sampai kontrak website siap.
 - Endpoint publish dan proyeksi publik tetap ada di backend, tetapi belum
   dipakai alur aplikasi.
@@ -447,3 +542,18 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
 16. Klasemen Event kosong sebelum hasil final; setelah final urutannya posisi
     finis final, bukan poin kualifikasi.
 17. Q1 boleh direset sebelum Q2 mulai; setelah Q2 mulai Q1 terkunci.
+18. Template `bump-up`: 24 peserta, max 8, bump 2 → final C 8, B 8, A 8;
+    setelah kualifikasi hanya C yang `ready`, B dan A `planned`.
+19. Hasil C disimpan: 2 teratas masuk B sebagai bumper di belakang 8 finalis
+    langsung; B menjadi 10 driver dan `ready`. Setelah B disimpan, A menjadi
+    `ready` dengan 10 driver.
+20. Bump hanya mengambil status `FIN` dan `DNF`; `DNS`, `DNQ`, dan `DSQ`
+    dilewati.
+21. Klasemen bump-up berisi setiap driver tepat sekali: A, lalu non-bumper B,
+    lalu non-bumper C.
+22. Reset C menghapus bumper C dari B dan mengembalikan B yang belum dimulai
+    menjadi `planned`; reset C ditolak setelah B dimulai.
+23. `count >= max` atau kapasitas/min final yang tidak cukup ditolak sebelum
+    jadwal dibuat.
+24. Lembar regulasi bump-up memuat jumlah final, ukuran grid, aturan FIN/DNF,
+    dan urutan klasemen A → B non-bumper → C non-bumper.

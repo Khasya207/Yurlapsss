@@ -226,9 +226,95 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual([row["entry_id"] for row in result["standings"]],
                          ["entry-a", "entry-b"])
 
+    def test_regulations_endpoint_returns_event_sheet(self):
+        self.save_and_generate()
+        status, data = self.get("/api/event/regulations?id=event-1")
+        self.assertEqual(status, 200, data)
+        sheet = data["regulations"]
+        self.assertEqual(sheet["title"], "Regulasi Club Race")
+        titles = [section["title"] for section in sheet["sections"]]
+        self.assertIn("Format dan penilaian", titles)
+        self.assertIn("Peserta dan kapasitas", titles)
+        text = "\n".join(line for section in sheet["sections"]
+                         for line in section["lines"])
+        self.assertIn("2 peserta", text)
+
+    def test_bump_up_format_builds_bottom_up_finals(self):
+        fmt = default_format("bump-up")
+        event = self.event(format_data=fmt)
+        for index in range(3, 13):
+            event["entries"].append({
+                "id": f"entry-{index}", "class_id": "c1",
+                "name": f"Driver {index}", "transponder": str(100 + index),
+                "status": "checked_in",
+            })
+        generated = self.save_and_generate(event)
+        finals = sorted((stage for stage in generated["stages"]
+                         if stage["kind"] == "final"),
+                        key=lambda stage: int(stage["sequence"]))
+        self.assertEqual([stage["name"] for stage in finals], ["F1B", "F1A"])
+        self.assertEqual([stage["status"] for stage in finals],
+                         ["planned", "planned"])
+        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [0, 0])
+        self.assertEqual([len(stage["direct_entry_ids"]) for stage in finals],
+                         [0, 0])
+
+    def test_adding_entry_clears_unstarted_schedule(self):
+        generated = self.save_and_generate()
+        self.assertTrue(generated["stages"])
+        event = generated
+        event["entries"].append({
+            "id": "entry-c", "class_id": "c1", "name": "Gamma",
+            "transponder": "33", "status": "checked_in",
+        })
+        status, saved = self.post("/api/event/save", {"event": event})
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["schedule_cleared"])
+        self.assertEqual(saved["event"]["stages"], [])
+        self.assertEqual(saved["event"]["status"], "registration_closed")
+        self.assertFalse(saved["event"]["settings"]["online_registration"])
+
+    def test_cleared_schedule_allows_class_change_in_same_save(self):
+        event = self.event()
+        event["classes"].append({"id": "c2", "name": "1/10 Truck"})
+        event["entries"].append({
+            "id": "entry-c", "class_id": "c2", "name": "Gamma",
+            "transponder": "33", "status": "checked_in",
+        })
+        generated = self.save_and_generate(event)
+        generated["entries"].append({
+            "id": "entry-d", "class_id": "c2", "name": "Delta",
+            "transponder": "44", "status": "checked_in",
+        })
+        generated["entries"][0]["class_id"] = "c2"
+        status, saved = self.post("/api/event/save", {"event": generated})
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["schedule_cleared"])
+        moved = next(item for item in saved["event"]["entries"]
+                     if item["id"] == "entry-a")
+        self.assertEqual(moved["class_id"], "c2")
+        self.assertEqual(saved["event"]["stages"], [])
+
+    def test_adding_entry_after_start_is_rejected(self):
+        generated = self.save_and_generate()
+        event_id = generated["id"]
+        document = self.store.event(event_id)
+        document["stages"][0]["status"] = "saved"
+        self.store.save_event(document)
+        event = self.store.event(event_id)
+        event["entries"].append({
+            "id": "entry-c", "class_id": "c1", "name": "Gamma",
+            "transponder": "33", "status": "checked_in",
+        })
+        status, refused = self.post("/api/event/save", {"event": event})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("sudah berjalan", refused["error"])
+
     def test_publish_builds_public_projection_and_locks_event(self):
         fmt = default_format("3q3f")
         fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 1
+        fmt["phases"][0]["drop"] = {"worst": 0}
         event = self.save_and_generate(self.event(format_data=fmt))
         stage_id = event["stages"][0]["id"]
         self.activate("event-1", stage_id)
@@ -480,7 +566,11 @@ class EventApiTests(unittest.TestCase):
         self.assertIn("sedang berjalan", refused["error"])
 
     def test_published_event_cannot_be_deleted(self):
-        generated = self.save_and_generate()
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 1
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        generated = self.save_and_generate(self.event(format_data=fmt))
         stage = generated["stages"][0]
         self.activate("event-1", stage["id"])
         self.post("/api/event/start", {"event_id": "event-1",

@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 0.6.2
+# Checklist produksi YurLaps 1.0.0
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -27,7 +27,11 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Notifikasi lap | Lap yang jauh lebih panjang/pendek dari median driver ditandai pada strip peringatan yang bertahan; operator memilih “Lap benar” (tersimpan, tidak muncul lagi setiap polling) atau mengoreksi. Tidak ada koreksi otomatis. Modal simpan tidak terbuka otomatis selama warning belum ditinjau | app/race.py, app/static/quickrace.js |
 | Passing simultan | Tidak ada kunci driver. Beberapa driver boleh berada di lintasan dan clock staggered berjalan sendiri-sendiri; setiap crossing dihitung untuk transponder yang melintas. Crossing yang terlalu cepat atau di bawah minimum lap tetap dicatat di log tanpa menggeser acuan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py, app/race_import.py |
-| Event | Menu, route, dan sinkronisasi Event dihapus dari desktop. Tabel `event_meet` dan data lama dipertahankan; data itu tidak boleh memblokir Quick Race | app/webapp.py, app/cloud.py, app/club.py |
+| Event | Satu Event per club berisi Setup, Peserta, Sesi, Timing, dan Klasemen. Setup memilih track/kelas, template format, dan peserta; jadwal dibuat per kelas setelah check-in dan validasi transponder. Menambah peserta sebelum race mengosongkan jadwal lama dan menutup pendaftaran online; perubahan setelah sesi pertama dimulai ditolak `409`. Publikasi disembunyikan sampai kontrak website siap | app/events.py, app/webapp.py, app/static/quickrace.js |
+| Format Event | Template 3Q+3F, IFMAR, 2 heat+final (arsip), dan bump-up; pratinjau lapangan per kelas dihitung dari peserta aktif. Kualifikasi `ronde → drop → preset → seeding → scoring → tie-break`; final `leg → drop → preset → pembagian grup → scoring → tie-break`. Final selalu dihasilkan dari kualifikasi, tanpa override manual. Template terkunci setelah jadwal dibuat; pengaturan fase terkunci setelah fase itu aktif atau memiliki hasil | app/events.py, app/static/quickrace.js |
+| Bump-up | Format final bertingkat yang terlihat: default 2 driver FIN/DNF teratas naik ke final di atasnya dan start di belakang. Final dijalankan C→B→A; hanya final terbawah yang langsung siap, final atas menunggu feeder. Klasemen A → non-bumper B → non-bumper C, setiap driver sekali. Reset final bawah menghapus bumper dan mengembalikan final atas yang belum dimulai ke `planned`. DNS/DNQ/DSQ tidak naik | app/events.py, tests/test_events.py |
+| Regulasi | Tombol header dan Setup membuka lembar regulasi dari format tersimpan: ringkasan, format/penilaian, kapasitas per kelas, aturan bump-up, dan catatan race day. Cetak/PDF hanya menampilkan lembar regulasi | app/events.py, app/webapp.py, app/static/quickrace.js, app/static/yurlaps-ui.css |
+| Publish Event | Backend menolak publish bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. UI publish tetap tersembunyi | app/events.py, app/webapp.py |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
 | Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, noise dBFS, gain, log ID/nama/RSSI/hit/passing time | app/decoder_manager.py, app/main.py |
@@ -47,7 +51,8 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 ## Gerbang tes otomatis
 
 Jalankan `python3 tools/verifikasi_file.py`, `node --check app/static/quickrace.js`,
-`node --check app/static/sounds.js`, kemudian seluruh unittest di `tests/`.
+`node --check app/static/sounds.js`, `node --check app/static/updates.js`,
+`node tests/test_ui.js`, kemudian seluruh unittest di `tests/`.
 `verifikasi_file.py` menolak `publish.url` yang bukan `https://www.yurlaps.com/releases/`
 atau yang masih memakai domain deployment Vercel, agar rilis tidak kehilangan jalur update.
 Script legacy `test_smoke.py`, `test_integration.py`, dan `test_manager.py` juga
@@ -126,13 +131,14 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v0.6.2 memakai
-skema 12. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.0 memakai
+skema 16. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
 data untuk melakukan update.
 
 v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
-sinkronisasi preset tetap memakai kontrak website lama. Tidak ada migration
-Supabase baru yang diwajibkan oleh rilis desktop ini. Migration website yang
+sinkronisasi preset tetap memakai kontrak website lama. v1.0.0 menambahkan
+alur Event, format bump-up, dan lembar regulasi sepenuhnya di aplikasi; belum
+ada migration Supabase baru yang diwajibkan oleh rilis desktop ini. Migration website yang
 sudah ada hanya diterapkan jika release website terkait memang memerlukannya;
 file source bukan bukti SQL sudah diterapkan. Jangan mereset database lama.
 

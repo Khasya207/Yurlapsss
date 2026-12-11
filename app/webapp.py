@@ -1024,6 +1024,20 @@ def make_handler(ctx: AppContext):
                                    "event_stage": getattr(ctx, "event_stage", None),
                                    "active_event": getattr(ctx, "active_event", None)})
 
+            if path == "/api/event/regulations":
+                from .events import event_regulations, normalize_event
+                event_id = (qs.get("id") or [""])[0]
+                if not event_id:
+                    return self._err(400, "id Event wajib diisi")
+                document = ctx.club.event(event_id)
+                if not document:
+                    return self._err(404, "Event tidak ditemukan")
+                try:
+                    sheet = event_regulations(normalize_event(document))
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                return self._json({"ok": True, "regulations": sheet})
+
             if path == "/api/event/stage-laps":
                 event_id = (qs.get("event_id") or qs.get("id") or [""])[0]
                 stage_id = (qs.get("stage_id") or [""])[0]
@@ -1220,6 +1234,7 @@ def make_handler(ctx: AppContext):
                              == str(track["name"]).strip().casefold()), None)
                         if local:
                             track["local_id"] = local["id"]
+                    schedule_cleared = False
                     if existing:
                         old = normalize_event(existing)
                         old_stages = list(old.get("stages") or [])
@@ -1263,9 +1278,24 @@ def make_handler(ctx: AppContext):
                                       for stage in old_stages
                                       for entry_id in (stage.get("entry_ids") or [])}
                         if old_stages and new_ids - set(old_entries):
-                            return self._err(
-                                409, "Jadwal sudah dibuat. Buat ulang jadwal "
-                                     "setelah menambah peserta.")
+                            if started:
+                                return self._err(
+                                    409, "Sesi Event sudah berjalan. Peserta "
+                                         "baru tidak dapat ditambahkan ke Event "
+                                         "yang sedang berlangsung.")
+                            # Before the first start there is no result to
+                            # protect.  Clearing the stale cards is friendlier
+                            # than a dead-end 409; the UI tells the operator to
+                            # regenerate the schedule.
+                            schedule_cleared = True
+                            old_stages = []
+                            staged_ids = set()
+                            event["stages"] = []
+                            event["standings"] = []
+                            event["status"] = (
+                                "registration"
+                                if event["settings"]["online_registration"]
+                                else "registration_closed")
                         for entry in event.get("entries") or []:
                             entry_id = str(entry.get("id") or "")
                             old_entry = old_entries.get(entry_id)
@@ -1292,7 +1322,16 @@ def make_handler(ctx: AppContext):
                                     "published_standings", "published_stages",
                                     "published_best_laps", "published_at",
                                     "entry_conflicts", "registration_closed_at"):
+                            if schedule_cleared and key in (
+                                    "stages", "status", "standings"):
+                                continue
                             event[key] = old.get(key)
+                        if schedule_cleared:
+                            event["stages"] = []
+                            event["registration_closed_at"] = (
+                                None if event["settings"]["online_registration"]
+                                else old.get("registration_closed_at")
+                                or time.time())
                         # Regroup a not-yet-started final from the completed
                         # qualification whenever its group configuration
                         # changed (or its cards still have no entrants).
@@ -1344,7 +1383,8 @@ def make_handler(ctx: AppContext):
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(400, str(exc))
-                return self._json({"ok": True, "event": saved})
+                return self._json({"ok": True, "event": saved,
+                                   "schedule_cleared": schedule_cleared})
 
             if path == "/api/event/delete":
                 event_id = str(data.get("event_id") or data.get("id") or "")
@@ -1420,6 +1460,11 @@ def make_handler(ctx: AppContext):
                     _renumber_stages(event)
                     event["standings"] = []
                     event["status"] = "scheduled"
+                    # Once the schedule exists, late online entries would have
+                    # no stage membership.  Close registration explicitly
+                    # instead of appending invisible drivers later.
+                    event["settings"]["online_registration"] = False
+                    event["registration_closed_at"] = time.time()
                     promote_ready_stages(event)
                     refresh_event_status(event)
                     saved = ctx.club.save_event(event)

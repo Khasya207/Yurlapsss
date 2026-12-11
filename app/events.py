@@ -37,6 +37,7 @@ ROUND_SEED_FORMATS = ("snake", "block", "random")
 GROUP_SEED_FORMATS = ("rank", "reverse", "random")
 SEED_MODES = ("registration", "random", "manual", "best_n", "standings")
 ADVANCE_MODES = ("all", "rank", "top_n", "top_n_plus_fastest", "manual")
+BUMP_GRID_MODES = ("rear",)
 STAGE_STATUSES = ("planned", "ready", "active", "live", "review", "saved",
                   "locked", "published")
 DEFAULT_POINTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
@@ -218,6 +219,62 @@ def _default_2h_final() -> dict:
     }
 
 
+def _default_bump_up() -> dict:
+    """IFMAR qualifying plus one-leg bump-up finals.
+
+    The top ``bump`` drivers of a lower final move to the next final and start
+    at the rear.  The format is a first-class template, not a hidden switch.
+    """
+    qualifying = _default_phase("qualifying", 0)
+    qualifying.update({
+        "id": "qualifying",
+        "name": "Kualifikasi",
+        "sessions": 3,
+        "target": "time",
+        "value": 300,
+        "rank": "result",
+        "start_mode": "staggered",
+    })
+    qualifying["seed"] = {
+        "mode": "registration",
+        "best_of": None,
+        "tiebreak": _copy(DEFAULT_TIEBREAK["qualifying"]),
+    }
+    qualifying["drop"] = {"worst": 1 if qualifying["sessions"] > 1 else 0}
+    qualifying["advance"] = {"mode": "rank"}
+    qualifying["groups"].update({"mode": "auto", "min": 2, "max": 10,
+                                 "count": None, "distribution": "snake",
+                                 "reseed": "all", "reseed_scope": "round",
+                                 "reseed_format": "snake"})
+    final = _default_phase("final", 1)
+    final.update({
+        "id": "final",
+        "name": "Final Bump-Up",
+        "sessions": 1,
+        "target": "time",
+        "value": 480,
+        "rank": "result",
+        "start_mode": "grid",
+    })
+    final["groups"].update({"mode": "auto", "min": 2, "max": 10,
+                            "count": None, "distribution": "block",
+                            "reseed": "none", "reseed_scope": "group",
+                            "reseed_format": "rank"})
+    final["seed"] = {
+        "mode": "standings",
+        "best_of": None,
+        "tiebreak": _copy(DEFAULT_TIEBREAK["final"]),
+    }
+    final["drop"] = {"worst": 0}
+    final["bump_up"] = {"enabled": True, "count": 2, "grid": "rear"}
+    return {
+        "id": "bump-up",
+        "name": "IFMAR Bump-Up — 3Q + Final Bertingkat",
+        "version": 3,
+        "phases": [qualifying, final],
+    }
+
+
 def _default_ifmar() -> dict:
     """IFMAR Electric Track club defaults.
 
@@ -278,6 +335,7 @@ DEFAULT_FORMATS = {
     "3q3f": _default_3q3f,
     "2h-final": _default_2h_final,
     "ifmar": _default_ifmar,
+    "bump-up": _default_bump_up,
 }
 
 
@@ -417,6 +475,40 @@ def _normalize_phase(raw: dict, index: int) -> dict:
                        "reseed": reseed, "reseed_scope": reseed_scope,
                        "reseed_format": reseed_format}
 
+    if kind == "final":
+        bump_raw = raw.get("bump_up") or {}
+        if not isinstance(bump_raw, dict):
+            raise EventError("Pengaturan bump-up harus objek")
+        bump_enabled = _bool(bump_raw.get("enabled", False), "Bump-up")
+        bump_count = _int(bump_raw.get("count", 2), "Jumlah bump", 1, 100)
+        bump_grid = str(bump_raw.get("grid") or "rear").lower()
+        if bump_grid not in BUMP_GRID_MODES:
+            raise EventError("Posisi start bump harus rear")
+        if bump_enabled:
+            if phase["sessions"] != 1:
+                raise EventError(
+                    "Bump-up saat ini hanya mendukung 1 leg per final")
+            if bump_count >= max_size:
+                raise EventError(
+                    "Jumlah bump harus lebih kecil dari max driver per final")
+            # Bump-up is a rank block from qualification, with one final per
+            # tier.  Keep the stored shape canonical for old clients.
+            distribution = "block"
+            reseed = "none"
+            reseed_scope = "group"
+            reseed_format = "rank"
+            phase["groups"].update({
+                "distribution": distribution,
+                "reseed": reseed,
+                "reseed_scope": reseed_scope,
+                "reseed_format": reseed_format,
+            })
+        phase["bump_up"] = {
+            "enabled": bump_enabled,
+            "count": bump_count,
+            "grid": bump_grid,
+        }
+
     seed_raw = raw.get("seed") or {}
     if not isinstance(seed_raw, dict):
         raise EventError("Pengaturan seeding harus objek")
@@ -540,12 +632,187 @@ def format_summary(data: Any) -> str:
             label = f"{phase['sessions']} heat (lama)"
         else:
             label = f"{phase['sessions']} leg final"
-            if phase["groups"]["count"]:
+            if bump_up_enabled(phase):
+                label += f", bump {int((phase.get('bump_up') or {}).get('count') or 0)}"
+            elif phase["groups"]["count"]:
                 label += f" ({phase['groups']['count']} grup)"
         if phase["drop"]["worst"]:
             label += f", drop {phase['drop']['worst']}"
         parts.append(label)
     return " → ".join(parts)
+
+
+def event_regulations(event: dict) -> dict:
+    """Plain-language regulation sheet generated from the Event format.
+
+    The sheet is the operator-facing source of truth for race day: phase
+    order, group limits, scoring, tie-breakers, bump-up and (when entrants
+    already exist) the expected field layout per class.
+    """
+    format_data = normalize_format(event.get("format"))
+    phases = format_data["phases"]
+    entries = _active_entries(event)
+    classes = [klass for klass in (event.get("classes") or [])
+               if str(klass.get("id") or "").strip()]
+    track = event.get("track") or {}
+    location = track.get("location") or {}
+    place = ", ".join(item for item in (
+        location.get("address"), location.get("city"),
+        location.get("province")) if item)
+    sections = []
+
+    overview = [
+        f"Nama Event: {str(event.get('name') or 'Event')}",
+        f"Tanggal: {str(event.get('date') or 'belum ditentukan')}",
+        f"Track: {str(track.get('name') or 'belum dipilih')}"
+        + (f" — {place}" if place else ""),
+        f"Format: {format_data['name']}",
+    ]
+    if classes:
+        overview.append("Kelas: " + ", ".join(
+            str(klass.get("name") or klass.get("id")) for klass in classes))
+    sections.append({"title": "Ringkasan Event", "lines": overview})
+
+    format_lines = []
+    for phase in phases:
+        if phase["kind"] == "qualifying":
+            label = f"{phase['name']}: {phase['sessions']} ronde kualifikasi"
+        elif phase["kind"] == "heat":
+            label = f"{phase['name']}: {phase['sessions']} heat (format lama)"
+        else:
+            label = f"{phase['name']}: {phase['sessions']} leg final"
+        format_lines.append(label + ".")
+        drop = int(phase["drop"]["worst"] or 0)
+        format_lines.append(
+            f"  Drop worst: {drop} hasil." if drop
+            else "  Drop worst: tidak ada; semua hasil dihitung.")
+        groups = phase["groups"]
+        format_lines.append(
+            f"  Grup: {groups['mode']}, {groups['min']}–{groups['max']} driver "
+            f"per grup.")
+        if phase["kind"] == "qualifying":
+            reseed = {"none": "tidak ada", "second": "hanya ronde kedua",
+                      "all": "setiap ronde"}.get(groups["reseed"], groups["reseed"])
+            format_lines.append(
+                f"  Re-seed: {reseed}, "
+                f"{'per ronde' if groups['reseed_scope'] == 'round' else 'di dalam grup'}.")
+            advance_cfg = phase.get("advance") or {}
+            advance = str(advance_cfg.get("mode") or "all")
+            if advance == "top_n":
+                format_lines.append(
+                    f"  Ke final: {int(advance_cfg.get('top_n') or 1)} teratas.")
+            elif advance == "top_n_plus_fastest":
+                format_lines.append(
+                    "  Ke final: top per grup ditambah pembalap tercepat "
+                    "yang belum lolos.")
+            elif advance == "manual":
+                format_lines.append("  Ke final: dipilih manual oleh operator.")
+            else:
+                format_lines.append("  Ke final: semua peserta.")
+        elif bump_up_enabled(phase):
+            bump = int((phase.get("bump_up") or {}).get("count") or 0)
+            format_lines.append(
+                f"  Bump-up: {bump} driver teratas naik ke final di atasnya, "
+                "start di belakang.")
+        else:
+            format_lines.append(
+                "  Grid final: blok peringkat kualifikasi, tanpa re-seed.")
+        points = phase.get("points") or {}
+        winner = str(points.get("winner", 0)) == "1"
+        format_lines.append(
+            "  Poin: " + ("1, 2, 3, ..." if winner else "0, 2, 3, ... (IFMAR)")
+            + ("; DNQ/DNS memakai poin posisi terakhir."
+               if points.get("dnq_mode") != "penalty"
+               else f"; DNQ/DNS memakai {int(points.get('dnq_points') or 0)} poin."))
+        tiebreak = (phase.get("seed") or {}).get("tiebreak") or []
+        if tiebreak:
+            format_lines.append(
+                "  Tie-breaker: " + " → ".join(
+                    TIEBREAK_LABELS.get(str(key), str(key))
+                    for key in tiebreak) + ".")
+    sections.append({"title": "Format dan penilaian", "lines": format_lines})
+
+    capacity_lines = []
+    for klass in classes:
+        class_id = str(klass.get("id"))
+        ids = [str(entry.get("id")) for entry in entries
+               if str(entry.get("class_id") or "") == class_id]
+        name = str(klass.get("name") or class_id)
+        if not ids:
+            capacity_lines.append(f"{name}: belum ada peserta aktif.")
+            continue
+        capacity_lines.append(f"{name}: {len(ids)} peserta.")
+        for phase in phases:
+            if phase["kind"] == "heat":
+                continue
+            groups_cfg = phase["groups"]
+            if phase["kind"] == "final" and bump_up_enabled(phase):
+                bump = int((phase.get("bump_up") or {}).get("count") or 0)
+                try:
+                    layout = bump_tier_layout(
+                        ids, groups_cfg["max"], bump,
+                        min_size=groups_cfg["min"],
+                        count=(groups_cfg.get("count")
+                               if groups_cfg.get("mode") == "manual" else None))
+                except EventError as exc:
+                    capacity_lines.append(
+                        f"  {phase['name']}: belum dapat disusun — {exc}")
+                    continue
+                tiers = []
+                for index, group in enumerate(layout):
+                    label = group_label(index)
+                    grid = len(group) + (bump if index < len(layout) - 1 else 0)
+                    tiers.append(f"{label} {grid}")
+                capacity_lines.append(
+                    f"  {phase['name']}: {len(layout)} final "
+                    f"({', '.join(tiers)}); {bump} bump per final.")
+            elif phase["kind"] == "final":
+                count = _phase_group_count(len(ids), phase)
+                capacity_lines.append(
+                    f"  {phase['name']}: {count} grup × maks "
+                    f"{groups_cfg['max']} driver (blok peringkat).")
+            else:
+                count = _phase_group_count(len(ids), phase)
+                capacity_lines.append(
+                    f"  {phase['name']}: {count} grup per ronde × maks "
+                    f"{groups_cfg['max']} driver.")
+    sections.append({"title": "Peserta dan kapasitas", "lines": capacity_lines})
+
+    bump_phases = [phase for phase in phases if bump_up_enabled(phase)]
+    if bump_phases:
+        bump_rules = []
+        for phase in bump_phases:
+            bump = int((phase.get("bump_up") or {}).get("count") or 0)
+            bump_rules.append(
+                f"{phase['name']}: {bump} driver teratas dari setiap final "
+                "langsung naik ke final di atasnya.")
+        bump_rules.extend([
+            "Final dijalankan dari tingkat terbawah ke A. Final di atas baru "
+            "siap setelah hasil final bawahnya disimpan.",
+            "Hanya status FIN dan DNF yang dapat naik. DNS, DNQ, dan DSQ tidak naik.",
+            "Pembalap bump start di belakang pembalap langsung; urutan pembalap "
+            "langsung tetap mengikuti klasemen kualifikasi.",
+            "Klasemen akhir: seluruh finalis A, lalu non-bumper B, lalu "
+            "non-bumper C, dan seterusnya.",
+            "Hasil final bawah terkunci setelah final di atasnya dimulai.",
+        ])
+        sections.append({"title": "Aturan bump-up", "lines": bump_rules})
+
+    sections.append({
+        "title": "Catatan race day",
+        "lines": [
+            "Peserta harus check-in dan disetujui sebelum sesi dimulai.",
+            "Semua sesi harus selesai dan disimpan sebelum hasil Event "
+            "dipublikasikan.",
+            "Final selalu dihasilkan dari kualifikasi; tidak ada pengisian "
+            "peserta final secara manual.",
+        ],
+    })
+    return {
+        "title": f"Regulasi {str(event.get('name') or 'Event')}",
+        "event_id": str(event.get("id") or ""),
+        "sections": sections,
+    }
 
 
 def _normalize_location(raw: Any) -> dict:
@@ -717,6 +984,12 @@ def schedule_problems(event: dict, class_ids: Optional[list] = None) -> list:
     selected = ({str(value) for value in class_ids} if class_ids
                 else {str(klass.get("id")) for klass in (event.get("classes") or [])})
     problems = []
+    try:
+        format_data = normalize_format(event.get("format"))
+    except EventError:
+        format_data = {"phases": []}
+    final = next((phase for phase in format_data["phases"]
+                  if phase.get("kind") == "final"), None)
     conflicts = [item for item in (event.get("entry_conflicts") or [])
                  if not item.get("class_id")
                  or str(item.get("class_id")) in selected]
@@ -761,6 +1034,18 @@ def schedule_problems(event: dict, class_ids: Optional[list] = None) -> list:
                 seen[transponder] = str(entry.get("nick") or entry.get("name") or "")
         if not entries:
             problems.append(f"{name}: belum ada peserta aktif")
+        if final and bump_up_enabled(final) and entries:
+            groups_cfg = final["groups"]
+            try:
+                bump_tier_layout(
+                    [str(entry.get("id")) for entry in entries],
+                    groups_cfg["max"],
+                    int((final.get("bump_up") or {}).get("count") or 0),
+                    min_size=groups_cfg["min"],
+                    count=(groups_cfg.get("count")
+                           if groups_cfg.get("mode") == "manual" else None))
+            except EventError as exc:
+                problems.append(f"{name}: {exc}")
     return problems
 
 
@@ -959,6 +1244,97 @@ def _resolve_group_count(total: int, groups_cfg: dict) -> int:
     return max(1, math.ceil(total / max(1, int(groups_cfg.get("max") or total))))
 
 
+def bump_up_enabled(phase: dict) -> bool:
+    return (str(phase.get("kind") or "") == "final"
+            and bool((phase.get("bump_up") or {}).get("enabled")))
+
+
+def bump_tier_count(total: int, max_size: int, bump_count: int,
+                    count: Optional[int] = None) -> int:
+    """Return the number of finals needed for a bump-up field."""
+    total = max(0, int(total or 0))
+    max_size = max(1, int(max_size or 1))
+    bump_count = max(0, int(bump_count or 0))
+    if total <= 0:
+        return 0
+    if bump_count >= max_size:
+        raise EventValidationError(
+            "Jumlah bump harus lebih kecil dari max driver per final")
+    if count not in (None, ""):
+        tiers = int(count)
+    elif total <= max_size:
+        tiers = 1
+    else:
+        tiers = 1
+        while (tiers * max_size - (tiers - 1) * bump_count) < total:
+            tiers += 1
+    if tiers < 1 or tiers > len(GROUP_LABELS):
+        raise EventValidationError("Jumlah final maksimal 26")
+    capacity = tiers * max_size - (tiers - 1) * bump_count
+    if capacity < total:
+        raise EventValidationError(
+            f"Kapasitas {tiers} final hanya {capacity} driver; "
+            f"dibutuhkan {total}")
+    return tiers
+
+
+def bump_tier_layout(entry_ids: list, max_size: int, bump_count: int,
+                     min_size: int = 1,
+                     count: Optional[int] = None) -> list:
+    """Split entrants into finals, highest first, reserving bump slots.
+
+    A/B/C receive ``max - bump`` direct entrants; the bottom final receives
+    the remainder.  The layout is deterministic and never overfills a final
+    after the lower-final bumpers arrive.
+    """
+    entries = [str(entry_id) for entry_id in entry_ids]
+    total = len(entries)
+    if not total:
+        return []
+    max_size = int(max_size)
+    bump_count = int(bump_count)
+    min_size = int(min_size)
+    tiers = bump_tier_count(total, max_size, bump_count, count=count)
+    if tiers == 1:
+        if total > max_size:
+            raise EventValidationError(
+                f"Final berisi {total} driver, maksimum {max_size}")
+        if total < min_size:
+            raise EventValidationError(
+                f"Final berisi {total} driver, minimum {min_size}")
+        return [entries]
+    direct = max_size - bump_count
+    bottom_size = total - (tiers - 1) * direct
+    if direct < 1:
+        raise EventValidationError(
+            "Jumlah bump menyisakan terlalu sedikit peserta langsung")
+    if bottom_size > max_size:
+        raise EventValidationError(
+            f"Final terbawah berisi {bottom_size} driver, maksimum {max_size}")
+    if bottom_size < min_size:
+        raise EventValidationError(
+            f"Final terbawah hanya {bottom_size} driver, minimum {min_size}. "
+            "Kurangi bump, naikkan max, atau tambah peserta.")
+    groups = []
+    offset = 0
+    for _ in range(tiers - 1):
+        groups.append(entries[offset:offset + direct])
+        offset += direct
+    groups.append(entries[offset:])
+    return groups
+
+
+def _phase_group_count(total: int, phase: dict) -> int:
+    groups_cfg = phase["groups"]
+    if bump_up_enabled(phase):
+        manual = groups_cfg.get("count") if groups_cfg.get("mode") == "manual" \
+            else None
+        return bump_tier_count(total, groups_cfg["max"],
+                               int((phase.get("bump_up") or {}).get("count") or 0),
+                               count=manual)
+    return _resolve_group_count(total, groups_cfg)
+
+
 def build_stages(event: dict) -> list:
     """Build the full stage schedule for an Event document.
 
@@ -993,7 +1369,7 @@ def build_stages(event: dict) -> list:
             class_group_count[class_id] = 0
             continue
         groups_cfg = first_phase["groups"]
-        group_count = _resolve_group_count(len(class_entries), groups_cfg)
+        group_count = _phase_group_count(len(class_entries), first_phase)
         seed_mode = first_phase["seed"]["mode"]
         if seed_mode == "manual":
             class_groups[class_id] = [[] for _ in range(int(group_count))]
@@ -1042,8 +1418,8 @@ def build_stages(event: dict) -> list:
                         count = class_group_count.get(class_id) or 1
                         groups = [[] for _ in range(count)]
                 else:
-                    count = _resolve_group_count(
-                        len(entries_by_class[class_id]), groups_cfg)
+                    count = _phase_group_count(
+                        len(entries_by_class[class_id]), phase)
                     groups = [[] for _ in range(int(count))]
                 for group_index, group_entries in enumerate(groups):
                     group = group_label(group_index)
@@ -1060,6 +1436,9 @@ def build_stages(event: dict) -> list:
                         "class_id": class_id,
                         "status": status,
                         "entry_ids": [str(entry_id) for entry_id in group_entries],
+                        "direct_entry_ids": [str(entry_id)
+                                             for entry_id in group_entries],
+                        "bumpers": [],
                         "seed": {
                             "source": phase["seed"]["mode"],
                             "order": [str(entry_id) for entry_id in group_entries],
@@ -1073,6 +1452,18 @@ def build_stages(event: dict) -> list:
                         "race_started_at": None,
                     })
                     sequence += 1
+    phase_by_id = {str(phase["id"]): phase for phase in phases}
+    class_order = {str(klass.get("id")): index
+                   for index, klass in enumerate(classes)}
+    stages.sort(key=lambda item: (
+        _phase_position(format_data, item.get("phase_id")),
+        int(item.get("round") or 0),
+        class_order.get(str(item.get("class_id")), 99),
+        _phase_group_order(phase_by_id.get(str(item.get("phase_id")), {}),
+                           item.get("group")),
+    ))
+    for index, stage in enumerate(stages, 1):
+        stage["sequence"] = index
     return stages
 
 
@@ -1108,10 +1499,22 @@ def _phase_capacity(phase: dict) -> Optional[int]:
     return int(count) * int(phase["groups"]["max"])
 
 
+def _phase_group_order(phase: dict, label: str) -> int:
+    """Sort finals bottom-up for bump-up; normal finals keep A-first.
+
+    Bump-up stages must run C → B → A because each higher final receives its
+    bumpers from the final below it.
+    """
+    index = _group_index(label)
+    return -index if bump_up_enabled(phase) else index
+
+
 def _renumber_stages(event: dict) -> None:
     format_data = normalize_format(event.get("format"))
     phase_order = {str(phase["id"]): index
                    for index, phase in enumerate(format_data["phases"])}
+    phase_by_id = {str(phase["id"]): phase
+                   for phase in format_data["phases"]}
     class_order = {str(klass["id"]): index
                    for index, klass in enumerate(event.get("classes") or [])}
     stages = list(event.get("stages") or [])
@@ -1119,7 +1522,8 @@ def _renumber_stages(event: dict) -> None:
         phase_order.get(str(item.get("phase_id")), 99),
         int(item.get("round") or 0),
         class_order.get(str(item.get("class_id")), 99),
-        _group_index(item.get("group")),
+        _phase_group_order(phase_by_id.get(str(item.get("phase_id")), {}),
+                           item.get("group")),
     ))
     for index, stage in enumerate(stages, 1):
         stage["sequence"] = index
@@ -1141,18 +1545,23 @@ def _replace_phase_stages(event: dict, phase: dict, class_groups: dict) -> None:
             if not (str(stage.get("phase_id")) == str(phase["id"])
                     and str(stage.get("class_id")) in touched)]
     added = []
+    bump = bump_up_enabled(phase)
     for class_id, groups in class_groups.items():
         if not groups:
             continue
         for round_no in range(1, int(phase["sessions"]) + 1):
             # Finals keep the grid from qualification for every leg. There is
-            # no re-seed and no bump-up between legs.
+            # no re-seed and no bump-up between legs.  Bump-up finals run one
+            # leg per tier; only the bottom tier is ready before the feeder
+            # results exist.
             layout = groups if (round_no == 1 or phase["kind"] == "final") \
                 else [[] for _ in groups]
             for group_index, entries in enumerate(layout):
                 label = group_label(group_index)
                 template = existing.get((round_no, str(class_id), label), {})
                 entry_ids = [str(entry_id) for entry_id in entries]
+                ready = (round_no == 1 and bool(entry_ids)
+                         and (not bump or group_index == len(layout) - 1))
                 added.append({
                     "id": str(template.get("id") or uuid.uuid4()),
                     "phase_id": phase["id"],
@@ -1161,8 +1570,10 @@ def _replace_phase_stages(event: dict, phase: dict, class_groups: dict) -> None:
                     "group": label,
                     "name": stage_name(phase["kind"], round_no, label),
                     "class_id": str(class_id),
-                    "status": "ready" if round_no == 1 and entry_ids else "planned",
+                    "status": "ready" if ready else "planned",
                     "entry_ids": entry_ids,
+                    "direct_entry_ids": list(entry_ids),
+                    "bumpers": [],
                     "seed": {"source": phase["seed"]["mode"],
                              "order": list(entry_ids), "locked_at": None},
                     "grid": list(entry_ids),
@@ -1270,21 +1681,150 @@ def advance_phase(event: dict, results_by_stage: dict, phase_id: str,
         if selected is None:
             continue
         groups_cfg = next_phase["groups"]
-        group_count = groups_cfg.get("count")
-        if group_count in (None, ""):
-            group_count = max(1, math.ceil(len(selected) / groups_cfg["max"]))
         try:
-            groups = split_groups(
-                selected, groups_cfg["min"], groups_cfg["max"],
-                group_count=int(group_count),
-                distribution=("block" if next_phase["kind"] == "final"
-                              else groups_cfg["distribution"]))
+            if bump_up_enabled(next_phase):
+                groups = bump_tier_layout(
+                    selected, groups_cfg["max"],
+                    int((next_phase.get("bump_up") or {}).get("count") or 0),
+                    min_size=groups_cfg["min"],
+                    count=(groups_cfg.get("count")
+                           if groups_cfg.get("mode") == "manual" else None))
+            else:
+                group_count = groups_cfg.get("count")
+                if group_count in (None, ""):
+                    group_count = max(
+                        1, math.ceil(len(selected) / groups_cfg["max"]))
+                groups = split_groups(
+                    selected, groups_cfg["min"], groups_cfg["max"],
+                    group_count=int(group_count),
+                    distribution=("block" if next_phase["kind"] == "final"
+                                  else groups_cfg["distribution"]))
         except EventError as exc:
             raise EventValidationError(f"{klass.get('name') or class_id_value}: {exc}")
         class_groups[class_id_value] = groups
     _replace_phase_stages(event, next_phase, class_groups)
     promote_ready_stages(event)
     return event
+
+
+def _summary_status(summary: dict) -> str:
+    rows = summary.get("results") or summary.get("rounds") or []
+    if not rows:
+        return "DNS"
+    return str(rows[-1].get("status") or "FIN").upper()
+
+
+def _bump_target(event: dict, stage: dict) -> Optional[dict]:
+    """Return the final one tier above ``stage`` for the same class."""
+    phase = phase_for_stage(event, stage)
+    if not bump_up_enabled(phase):
+        return None
+    tier = _group_index(stage.get("group"))
+    if tier <= 0:
+        return None
+    target_group = GROUP_LABELS[tier - 1]
+    return next((item for item in (event.get("stages") or [])
+                 if str(item.get("phase_id")) == str(stage.get("phase_id"))
+                 and str(item.get("class_id")) == str(stage.get("class_id"))
+                 and int(item.get("round") or 0) == int(stage.get("round") or 0)
+                 and str(item.get("group") or "A") == target_group), None)
+
+
+def _rebuild_bump_grid(stage: dict) -> None:
+    direct = [str(value) for value in (stage.get("direct_entry_ids") or [])]
+    bumpers = [str(item.get("entry_id"))
+               for item in (stage.get("bumpers") or [])
+               if item.get("entry_id")]
+    entries = direct + [value for value in bumpers if value not in direct]
+    stage["entry_ids"] = entries
+    stage["grid"] = list(entries)
+    stage["seed"] = {"source": "standings", "order": list(entries),
+                     "locked_at": None}
+    if not entries:
+        stage["status"] = "planned"
+
+
+def apply_bump(event: dict, results_by_stage: dict, stage_id: str) -> dict:
+    """Move the eligible top N of one final into the next final.
+
+    The operation is idempotent: re-running it replaces the bumpers that came
+    from this stage instead of duplicating them.  Direct qualifiers always
+    stay ahead of bumpers on the grid.
+    """
+    stage = find_stage(event, stage_id)
+    phase = phase_for_stage(event, stage)
+    if not bump_up_enabled(phase):
+        return event
+    if str(stage.get("status") or "") not in SAVED_STAGE_STATUSES:
+        return event
+    if not results_by_stage.get(str(stage.get("id"))):
+        return event
+    target = _bump_target(event, stage)
+    if not target:
+        return event
+    already = any(str(item.get("from_stage_id")) == str(stage.get("id"))
+                  for item in (target.get("bumpers") or []))
+    if str(target.get("status") or "") in ("live", "review", "saved",
+                                            "locked", "published"):
+        if already:
+            return event
+        raise EventError("Final tujuan sudah berjalan; hasil tidak dapat diubah")
+    bump_count = int((phase.get("bump_up") or {}).get("count") or 0)
+    summaries = aggregate_phase([stage], results_by_stage, phase)
+    eligible = [row for row in summaries
+                if _summary_status(row) in ("FIN", "DNF")]
+    chosen = eligible[:max(1, bump_count)]
+    direct = [str(value) for value in
+              (target.get("direct_entry_ids")
+               if target.get("direct_entry_ids") is not None
+               else target.get("entry_ids") or [])]
+    kept = [item for item in (target.get("bumpers") or [])
+            if str(item.get("from_stage_id")) != str(stage.get("id"))]
+    source_index = {str(row.get("entry_id")): index
+                    for index, row in enumerate(summaries, 1)}
+    added = [{
+        "entry_id": str(row.get("entry_id")),
+        "from_stage_id": str(stage.get("id")),
+        "from_group": str(stage.get("group") or ""),
+        "position": source_index.get(str(row.get("entry_id"))),
+    } for row in chosen if str(row.get("entry_id")) not in direct]
+    target["direct_entry_ids"] = direct
+    target["bumpers"] = kept + added
+    _rebuild_bump_grid(target)
+    return event
+
+
+def apply_bumps(event: dict, results_by_stage: dict) -> dict:
+    """Apply every completed bump-up final in bottom-up order."""
+    format_data = normalize_format(event.get("format"))
+    if not any(bump_up_enabled(phase) for phase in format_data["phases"]):
+        return event
+    for stage in sorted(
+            [item for item in (event.get("stages") or [])
+             if str(item.get("kind")) == "final"],
+            key=lambda item: _stage_order(event, item)):
+        if str(stage.get("status") or "") not in SAVED_STAGE_STATUSES:
+            continue
+        try:
+            apply_bump(event, results_by_stage, str(stage.get("id")))
+        except EventError:
+            raise
+    return event
+
+
+def _remove_bumpers_from_source(event: dict, source: dict) -> None:
+    """Remove only the bumpers contributed by ``source`` from later finals."""
+    for stage in event.get("stages") or []:
+        bumpers = [item for item in (stage.get("bumpers") or [])
+                   if str(item.get("from_stage_id")) != str(source.get("id"))]
+        if len(bumpers) == len(stage.get("bumpers") or []):
+            continue
+        stage["bumpers"] = bumpers
+        _rebuild_bump_grid(stage)
+        if str(stage.get("status") or "") in ("ready", "active"):
+            # The grid is incomplete until the feeder final is re-run.
+            stage["status"] = "planned"
+            stage["active_at"] = None
 
 
 def seed_round(event: dict, results_by_stage: dict, phase_id: str,
@@ -1419,9 +1959,16 @@ def _stage_order(event: dict, stage: dict) -> tuple:
     format_data = normalize_format(event.get("format"))
     try:
         phase_index = _phase_position(format_data, stage.get("phase_id"))
+        phase = format_data["phases"][phase_index]
     except EventError:
         phase_index = len(format_data["phases"])
-    return (phase_index, int(stage.get("round") or 0))
+        phase = {}
+    tier = 0
+    if bump_up_enabled(phase):
+        # Lower finals first: C (-2) < B (-1) < A (0).  The next-tier result
+        # protects the tier below it exactly like a later round does.
+        tier = -_group_index(stage.get("group"))
+    return (phase_index, int(stage.get("round") or 0), tier)
 
 
 def _later_round_started(event: dict, stage: dict) -> bool:
@@ -1572,17 +2119,15 @@ def start_stage(event: dict, stage_id: str) -> dict:
     group_index = GROUP_LABELS.find(group)
     if group_index < 0:
         raise EventError("Grup sesi tidak dikenal")
-    same_round = [item for item in (event.get("stages") or [])
-                  if int(item.get("round") or 0) == int(stage.get("round") or 0)
-                  and str(item.get("phase_id")) == str(stage.get("phase_id"))
-                  and str(item.get("class_id")) == str(stage.get("class_id"))]
-    for item in same_round:
-        size = len(item.get("entry_ids") or [])
-        if size and not (phase["groups"]["min"] <= size <= phase["groups"]["max"]):
-            label = str(item.get("group") or "A")
-            raise EventValidationError(
-                f"Grup {label} berisi {size} driver, harus antara "
-                f"{phase['groups']['min']} dan {phase['groups']['max']}")
+    # Validate only the stage being started.  Bump-up higher finals keep
+    # their direct qualifiers while waiting for the feeder result, so checking
+    # every sibling of the round would block the bottom final unfairly.
+    size = len(stage.get("entry_ids") or [])
+    if size and not (phase["groups"]["min"] <= size <= phase["groups"]["max"]):
+        label = str(stage.get("group") or "A")
+        raise EventValidationError(
+            f"Grup {label} berisi {size} driver, harus antara "
+            f"{phase['groups']['min']} dan {phase['groups']['max']}")
     if not stage.get("entry_ids"):
         raise EventValidationError("Sesi belum memiliki peserta")
     entry_by_id = {str(entry.get("id")): entry
@@ -1712,6 +2257,23 @@ def reset_stage(event: dict, stage_id: str, *, force: bool = False) -> dict:
         allowed, reason = can_reset_stage(event, stage_id)
         if not allowed:
             raise EventError(reason)
+    phase = phase_for_stage(event, stage)
+    if bump_up_enabled(phase):
+        # A higher final consumes this result.  It may be reset only while
+        # every higher tier is still untouched.
+        order = _stage_order(event, stage)
+        later = [item for item in (event.get("stages") or [])
+                 if str(item.get("class_id")) == str(stage.get("class_id"))
+                 and str(item.get("phase_id")) == str(stage.get("phase_id"))
+                 and _stage_order(event, item) > order]
+        if any(str(item.get("status") or "") in
+               ("active", "live", "review", "saved", "locked", "published")
+               for item in later):
+            raise EventError(
+                "Final berikutnya sudah dimulai; hasil tidak dapat direset")
+        _clear_stage(stage)
+        _remove_bumpers_from_source(event, stage)
+        return event
     if force:
         format_data = normalize_format(event.get("format"))
         for item in (event.get("stages") or []):
@@ -1777,6 +2339,7 @@ def auto_seed_stages(event: dict, results_by_stage: dict) -> dict:
             seed_stage(event, results_by_stage, str(stage.get("id")))
         except EventError:
             continue
+    apply_bumps(event, results_by_stage)
     promote_ready_stages(event)
     return event
 
@@ -1910,20 +2473,47 @@ def publish_event(event: dict, results_by_stage: Optional[dict] = None,
     """
     if not event.get("stages"):
         raise EventError("Event belum memiliki sesi")
-    if any(item.get("status") in ("live", "review") for item in event["stages"]):
-        raise EventError("Selesaikan semua race sebelum publikasi")
-    if results_by_stage is not None:
-        if not any(results_by_stage.values()):
-            raise EventError("Belum ada hasil sesi untuk dipublikasikan")
-        standings = event_standings(event, results_by_stage)
-        entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
-        for row in standings:
-            entry = entries.get(str(row.get("entry_id") or "")) or {}
-            row["name"] = str(entry.get("name") or "")
-            row["nick"] = str(entry.get("nick") or "")
-        event["published_standings"] = standings
-        event["published_stages"] = _published_stage_projection(event, results_by_stage)
-        event["published_best_laps"] = published_best_laps(event, laps or [])
+    pending = [str(item.get("name") or item.get("id") or "Sesi")
+               for item in event["stages"]
+               if str(item.get("status") or "") not in SAVED_STAGE_STATUSES]
+    if pending:
+        preview = ", ".join(pending[:3])
+        more = " dan " + str(len(pending) - 3) + " sesi lain" \
+            if len(pending) > 3 else ""
+        raise EventError(
+            f"Semua sesi harus selesai sebelum publikasi: {preview}{more}")
+    if results_by_stage is None:
+        results_by_stage = {}
+    missing_results = [str(item.get("name") or item.get("id") or "Sesi")
+                       for item in event["stages"]
+                       if not results_by_stage.get(str(item.get("id")))]
+    if missing_results:
+        preview = ", ".join(missing_results[:3])
+        more = " dan " + str(len(missing_results) - 3) + " sesi lain" \
+            if len(missing_results) > 3 else ""
+        raise EventError(
+            f"Hasil sesi belum tersimpan: {preview}{more}")
+    standings = event_standings(event, results_by_stage)
+    if not standings:
+        raise EventError(
+            "Klasemen Event masih kosong; selesaikan final sebelum publikasi")
+    active_classes = {str(item.get("class_id"))
+                      for item in (event.get("entries") or [])
+                      if str(item.get("status") or "") not in
+                      INACTIVE_ENTRY_STATUSES}
+    standing_classes = {str(row.get("class_id")) for row in standings}
+    absent = active_classes - standing_classes
+    if absent:
+        raise EventError(
+            "Klasemen belum lengkap untuk semua kelas yang memiliki peserta")
+    entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
+    for row in standings:
+        entry = entries.get(str(row.get("entry_id") or "")) or {}
+        row["name"] = str(entry.get("name") or "")
+        row["nick"] = str(entry.get("nick") or "")
+    event["published_standings"] = standings
+    event["published_stages"] = _published_stage_projection(event, results_by_stage)
+    event["published_best_laps"] = published_best_laps(event, laps or [])
     now = float(published_at if published_at is not None else time.time())
     event["status"] = "completed"
     event["published_at"] = now
@@ -2426,6 +3016,37 @@ def _event_phase_sort(rows: list, phase: dict) -> None:
         row["position"] = index
 
 
+def _bump_event_standings(event: dict, results_by_stage: dict,
+                          final: dict, class_id: str) -> list:
+    """A → B → C overall order, counting each driver at the highest tier."""
+    stages = [stage for stage in (event.get("stages") or [])
+              if str(stage.get("class_id")) == str(class_id)
+              and str(stage.get("phase_id")) == str(final["id"])
+              and int(stage.get("round") or 0) == 1]
+    if not stages:
+        return []
+    stages.sort(key=lambda stage: _group_index(stage.get("group")))
+    top = stages[0]
+    if not results_by_stage.get(str(top.get("id"))):
+        return []
+    seen = set()
+    output = []
+    for stage in stages:
+        if not results_by_stage.get(str(stage.get("id"))):
+            continue
+        rows = aggregate_phase([stage], results_by_stage, final)
+        for row in rows:
+            entry_id = str(row.get("entry_id") or "")
+            if not entry_id or entry_id in seen:
+                continue
+            seen.add(entry_id)
+            row["group"] = str(stage.get("group") or "")
+            row["tier"] = _group_index(stage.get("group")) + 1
+            row["position"] = len(output) + 1
+            output.append(row)
+    return output
+
+
 def event_standings(event: dict, results_by_stage: dict,
                     class_id: Optional[str] = None) -> list:
     """Return the Event classification, grouped per class.
@@ -2460,7 +3081,11 @@ def event_standings(event: dict, results_by_stage: dict,
             phase = (phases_with_results or format_data["phases"])[-1]
         if phase is None:
             continue
-        rows = aggregate_phase(class_stages, results_by_stage, phase)
+        if bump_up_enabled(phase):
+            rows = _bump_event_standings(event, results_by_stage, phase,
+                                         class_id_value)
+        else:
+            rows = aggregate_phase(class_stages, results_by_stage, phase)
         for row in rows:
             row["class_id"] = class_id_value
             row["class_name"] = str(klass.get("name") or "")

@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 0.6.2 (Electron)
-DIBUAT      : 2026-12-08
+PAKET       : 1.0.0 (Electron)
+DIBUAT      : 2026-12-11
 PATCH       : driver-wdi-simple
 
 Kenapa file ini ada?
@@ -14,8 +14,20 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
 
-Yang berubah di 0.6.2
+Yang berubah di 1.0.0
 ---------------------
+* Menu Event lengkap: Setup, Peserta, Sesi, Timing, dan Klasemen. Format lomba
+  memakai template yang terlihat dengan pratinjau lapangan per kelas.
+* Template 3Q+3F, IFMAR, 2 Heat + Final (arsip), dan Bump-Up. Final bertingkat
+  menjalankan C→B→A; 2 driver FIN/DNF teratas naik ke final atas dan start di
+  belakang. Klasemen A → non-bumper B → non-bumper C tanpa duplikat.
+* Lembar Regulasi dibuat dari format tersimpan dan dapat dicetak/PDF dari
+  tombol header maupun Setup.
+* Keselamatan race day: menambah peserta sebelum race mengosongkan jadwal lama
+  dan menutup pendaftaran online; perubahan setelah sesi pertama dimulai
+  ditolak. Publish backend memvalidasi semua sesi dan klasemen.
+* Banner kesalahan persisten, tanggal Event memakai tanggal lokal, dan toast
+  penting tampil lebih lama.
 * Halaman Decoder menampilkan status driver WinUSB dan tombol Pasang driver.
   Pemasangan memakai wdi-simple.exe (libwdi v1.5.1, LGPL-3.0) yang dibangun
   CI lewat tools/build_wdi_simple.ps1, lalu dibundel ke vendor/win.
@@ -40,13 +52,13 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-0.6.2-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.0-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-0.6.2-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.0-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-0.6.2-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.0-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

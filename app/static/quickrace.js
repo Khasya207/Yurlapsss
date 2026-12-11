@@ -28,6 +28,10 @@ function fmtDurationSeconds(value){
   const total = Math.max(0, Math.round(Number(value) || 0));
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor(total % 3600 / 60))}:${pad(total % 60)}`;
 }
+function localDateISO(date){
+  const d = date || new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 function fmtTgl(ts){
   if(!ts) return '—';
   const d = new Date(ts > 1e11 ? ts : ts * 1000);
@@ -117,14 +121,34 @@ let sesi = null;        // snapshot dari server
 let dirty = false;
 let toastTimer = null;
 
-function toast(msg){
+function toast(msg, duration){
   const t = $('toast');
+  if(!t) return;
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+  toastTimer = setTimeout(() => t.classList.remove('on'),
+    Math.max(1600, Number(duration) || 2600));
 }
-function gagal(e){ toast(e && e.message ? e.message : String(e)); }
+function clearError(){
+  const box = $('errorBanner');
+  if(box) box.hidden = true;
+}
+function showError(msg){
+  const box = $('errorBanner');
+  const text = $('errorBannerText');
+  if(!box || !text){ toast(msg, 5000); return; }
+  text.textContent = msg;
+  box.hidden = false;
+  const close = $('errorBannerClose');
+  if(close) close.onclick = clearError;
+}
+function gagal(e){
+  const message = e && e.message ? e.message : String(e);
+  const problems = e?.data?.problems;
+  showError(Array.isArray(problems) && problems.length
+    ? problems.join('\n') : message);
+}
 
 function trackAktif(){
   if(sesi && sesi.track && sesi.track.id === state.trackId) return sesi.track;
@@ -1912,7 +1936,12 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   if(state.selectedUid){tutupDetail();return;}
   if(helpStuck){hideHelp();return;}
-  if(!$('modalSetting').hidden)tutupPreset();
+  if($('modalSetting') && !$('modalSetting').hidden){tutupPreset();return;}
+  if($('modalRegulations') && !$('modalRegulations').hidden){
+    $('modalRegulations').hidden = true;
+    return;
+  }
+  clearError();
 });
 
 /* ============================================================================
@@ -2259,10 +2288,145 @@ function eventFormatSummary(format){
     const kind = phase.kind === 'qualifying' ? 'Q'
       : phase.kind === 'final' ? 'F' : 'H';
     let text = kind + (Number(phase.sessions) || 1);
-    if(phase.kind === 'final' && phase.groups?.count) text += '·' + phase.groups.count + 'g';
+    if(phase.kind === 'final' && phase.bump_up?.enabled){
+      text += '·bump' + (Number(phase.bump_up.count) || 1);
+    } else if(phase.kind === 'final' && phase.groups?.count){
+      text += '·' + phase.groups.count + 'g';
+    }
     if(Number(phase.drop?.worst)) text += '·drop ' + Number(phase.drop.worst);
     return text;
   }).join(' → ');
+}
+function evBumpLayout(total, maxSize, bumpCount, count){
+  total = Math.max(0, Number(total) || 0);
+  maxSize = Math.max(1, Number(maxSize) || 1);
+  bumpCount = Math.max(0, Number(bumpCount) || 0);
+  if(!total) return [];
+  if(bumpCount >= maxSize)
+    throw new Error('Jumlah bump harus lebih kecil dari max driver per final');
+  let tiers = count ? Number(count) : 0;
+  if(!tiers){
+    tiers = 1;
+    while(tiers * maxSize - (tiers - 1) * bumpCount < total) tiers += 1;
+  }
+  const capacity = tiers * maxSize - (tiers - 1) * bumpCount;
+  if(capacity < total)
+    throw new Error(`Kapasitas ${tiers} final hanya ${capacity} driver; dibutuhkan ${total}`);
+  if(tiers < 1 || tiers > 26)
+    throw new Error('Jumlah final maksimal 26');
+  if(tiers === 1)
+    return [{label:'A', direct:total, grid:total}];
+  const direct = maxSize - bumpCount;
+  if(direct < 1)
+    throw new Error('Jumlah bump menyisakan terlalu sedikit peserta langsung');
+  const bottom = total - (tiers - 1) * direct;
+  if(bottom > maxSize)
+    throw new Error(`Final terbawah berisi ${bottom} driver, maksimum ${maxSize}`);
+  const rows = [];
+  for(let index = 0; index < tiers; index += 1){
+    const directCount = index < tiers - 1 ? direct : bottom;
+    rows.push({
+      label:String.fromCharCode(65 + index),
+      direct:directCount,
+      grid:directCount + (index < tiers - 1 ? bumpCount : 0)
+    });
+  }
+  return rows;
+}
+function evPhasePreview(phase, total){
+  if(!total) return 'Belum ada peserta';
+  const max = Math.max(1, Number(phase.groups?.max) || 1);
+  if(phase.kind === 'final' && phase.bump_up?.enabled){
+    try {
+      const layout = evBumpLayout(total, max, phase.bump_up.count,
+        phase.groups?.mode === 'manual' ? phase.groups.count : null);
+      return layout.map(row => `${row.label} ${row.grid}`).join(' · ')
+        + ` · bump ${Number(phase.bump_up.count) || 1}`;
+    } catch(e) {
+      return e.message;
+    }
+  }
+  const count = phase.groups?.mode === 'manual'
+    ? Math.max(1, Number(phase.groups?.count) || 1)
+    : Math.max(1, Math.ceil(total / max));
+  return `${count} grup × maks ${max}`;
+}
+function eventFormatPreview(event){
+  const classes = event.classes || [];
+  if(!classes.length)
+    return '<div class="event-empty-soft">Tambahkan kelas untuk melihat perkiraan lapangan.</div>';
+  const entries = eventActiveEntries(event);
+  const phases = (event.format?.phases || []).filter(phase => phase.kind !== 'heat');
+  const rows = classes.map(klass => {
+    const total = entries.filter(entry =>
+      String(entry.class_id) === String(klass.id)).length;
+    let sessions = 0;
+    const phaseRows = phases.map(phase => {
+      let count = 1;
+      if(total){
+        const max = Math.max(1, Number(phase.groups?.max) || 1);
+        if(phase.kind === 'final' && phase.bump_up?.enabled){
+          try {
+            count = evBumpLayout(total, max, phase.bump_up.count,
+              phase.groups?.mode === 'manual' ? phase.groups.count : null).length;
+          } catch(e) { count = 1; }
+        } else {
+          count = phase.groups?.mode === 'manual'
+            ? Math.max(1, Number(phase.groups?.count) || 1)
+            : Math.max(1, Math.ceil(total / max));
+        }
+      } else {
+        count = 0;
+      }
+      sessions += count * Math.max(1, Number(phase.sessions) || 1);
+      return `<div class="ev-preview-row"><span>${esc(phase.name || eventPhaseKindLabel(phase.kind))}</span>
+        <b>${esc(evPhasePreview(phase, total))}</b></div>`;
+    }).join('');
+    return `<div class="ev-preview-class">
+      <div class="ev-preview-head"><b>${esc(klass.name || 'Kelas')}</b>
+        <span>${total} peserta${sessions ? ' · ' + sessions + ' sesi' : ''}</span></div>
+      ${phaseRows}
+    </div>`;
+  }).join('');
+  return `<div class="ev-preview-grid">${rows}</div>`;
+}
+function eventTemplateCards(event){
+  const locked = !!event.published_at || (event.stages || []).length > 0
+    || DATA.activeEvent?.event_id === event.id;
+  const descriptions = {
+    '3q3f':'3 ronde kualifikasi + 3 leg final. Pilihan aman untuk lomba club.',
+    'ifmar':'Standar IFMAR: 3 kualifikasi + 3 final, drop hasil terburuk.',
+    '2h-final':'Format lama: 2 heat + final A/B. Tetap terbaca untuk arsip.',
+    'bump-up':'3 kualifikasi + final bertingkat. Dua teratas naik ke final atas.'
+  };
+  return Object.entries(DATA.eventFormats || {}).map(([id, fmt]) => {
+    const active = String(event.format?.id || '') === String(id);
+    return `<button type="button" class="ev-template${active ? ' on' : ''}"
+      data-ev-template="${esc(id)}" role="radio" aria-checked="${active}"
+      ${locked ? 'disabled' : ''}>
+      <b>${esc(fmt.name || id)}</b>
+      <span>${esc(descriptions[id] || eventFormatSummary(fmt))}</span>
+      <small>${esc(eventFormatSummary(fmt))}</small>
+    </button>`;
+  }).join('');
+}
+function applyEventTemplate(templateId){
+  const event = DATA.eventCurrent;
+  const template = DATA.eventFormats?.[templateId];
+  if(!event || !template) return;
+  if(event.published_at || (event.stages || []).length
+      || DATA.activeEvent?.event_id === event.id){
+    toast('Format terkunci karena jadwal sudah dibuat. Buat Event baru untuk format lain.');
+    return;
+  }
+  if(String(event.format?.id || '') === String(templateId)) return;
+  if(!confirm(`Ganti format ke "${template.name}"?\nPengaturan fase saat ini akan diganti dengan template.`))
+    return;
+  event.format = cloneEvent(template);
+  markEventDirty();
+  renderEventSetup();
+  updateEventHeader();
+  toast('Format diganti ke ' + (template.name || templateId));
 }
 function setEventPath(root, path, value){
   const keys = String(path || '').split('.').filter(Boolean);
@@ -2305,7 +2469,20 @@ function eventClampPhase(phase){
   const sessions = Math.max(1, Math.min(20, Number(phase.sessions) || 1));
   phase.sessions = sessions;
   phase.drop = phase.drop || {};
-  phase.drop.worst = Math.max(0, Math.min(sessions - 1,
+  if(phase.kind === 'final'){
+    const bump = phase.bump_up || {};
+    phase.bump_up = {
+      enabled:!!bump.enabled,
+      count:Math.max(1, Math.min(100, Number(bump.count) || 2)),
+      grid:'rear'
+    };
+    if(phase.bump_up.enabled){
+      // Bump-up finals are one leg per tier; the result feeds the final above.
+      phase.sessions = 1;
+      phase.drop.worst = 0;
+    }
+  }
+  phase.drop.worst = Math.max(0, Math.min(phase.sessions - 1,
     Number(phase.drop.worst) || 0));
   if(phase.rank && !EVENT_RANK_LABEL[phase.rank]) phase.rank = 'result';
   if(phase.target !== 'laps' && phase.target !== 'time') phase.target = 'time';
@@ -2613,7 +2790,7 @@ async function newEvent(){
       id:eventUid('event'),
       club_id:DATA.club?.club_id || null,
       name:'Event Baru',
-      date:new Date().toISOString().slice(0, 10),
+      date:localDateISO(),
       status:'draft',
       track:{
         local_id:track?.id || null,
@@ -2793,6 +2970,26 @@ function renderEventSetup(){
             <div class="ev-card-foot">${classPicker}</div>
           </section>
 
+          <section class="ev-card ev-format-card">
+            <div class="ev-card-head"><div><b>Format lomba</b>
+              <span>Pilih template yang paling dekat, lalu sesuaikan tiap fase di bawah.</span></div>
+              <span class="ev-pill">${esc(event.format?.name || 'Format')}</span></div>
+            <div class="ev-template-grid" role="radiogroup" aria-label="Template format lomba">
+              ${eventTemplateCards(event)}
+            </div>
+            <div class="ev-format-preview-wrap">
+              <div class="ev-preview-title"><b>Perkiraan lapangan</b>
+                <span>Dihitung langsung dari peserta aktif dan batas grup. Final bump-up memakai grid setelah bumper masuk.</span></div>
+              ${eventFormatPreview(event)}
+            </div>
+            <div class="ev-card-foot ev-format-foot">
+              <span class="note">${(event.stages || []).length
+                ? 'Template terkunci karena jadwal sudah dibuat. Hapus jadwal lewat menu Sesi bila ingin mengganti format.'
+                : 'Mengganti template akan mengganti seluruh pengaturan fase. Simpan setup setelah selesai.'}</span>
+              <button class="btn sm" type="button" data-ev-regulations>Lihat regulasi lengkap</button>
+            </div>
+          </section>
+
           <div class="ev-phase-list">${phaseHtml}</div>
       </div>
       ${lock ? '' : `<div class="event-savebar">
@@ -2828,9 +3025,31 @@ function eventPhasePresetRow(phase, index, lock){
   <p class="ev-preset-note ${name ? '' : 'warn'}">${esc(snapshot)}</p>`;
 }
 
+function eventBumpControls(phase, index, lock){
+  const enabled = !!phase.bump_up?.enabled;
+  const count = Math.max(1, Number(phase.bump_up?.count) || 2);
+  return `<div class="ev-bump-box${enabled ? ' on' : ''}">
+    <label class="check-label"><input type="checkbox"
+      data-evt="format.phases.${index}.bump_up.enabled" data-evt-rerender="1"
+      ${enabled ? 'checked' : ''} ${lock ? 'disabled' : ''}>
+      Final bertingkat (bump-up)</label>
+    <p class="note">Final dijalankan dari tingkat terbawah ke A. Pemenang
+      ${enabled ? count : 'N'} teratas naik ke final di atasnya dan start di
+      belakang. DNS, DNQ, dan DSQ tidak naik.</p>
+    ${enabled ? `<div class="ev-form two">
+      <label class="ev-field"><span>Jumlah bump per final ${evHelp('Banyaknya driver dari final bawah yang naik ke final di atasnya. Harus lebih kecil dari max driver per final.')}</span>
+        ${evNumber(`format.phases.${index}.bump_up.count`, count,
+          {min:1,max:Math.max(1, Number(phase.groups?.max || 10) - 1),disabled:lock,rerender:true})}</label>
+      <div class="ev-readonly"><span>Urutan lomba</span>
+        <b>C → B → A, start bumper di belakang</b></div>
+    </div>` : ''}
+  </div>`;
+}
+
 function eventPhaseSeeding(event, phase, index, lock){
   const groups = phase.groups || {};
   const auto = eventPhaseAutoGroups(event, phase);
+  const bump = phase.kind === 'final' && phase.bump_up?.enabled;
   return `
     <div class="ev-form three">
       <label class="ev-field"><span>Min driver per grup ${evHelp('Batas bawah isi grup. Grup yang lebih kecil dari angka ini tidak dapat dimulai.')}</span>
@@ -2873,9 +3092,14 @@ function eventPhaseSeeding(event, phase, index, lock){
             : evOptions([['snake','Snake'],['block','Blok'],['random','Acak']], groups.reseed_format || 'snake'))}
         </select></label>
     </div>` : `
+    ${eventBumpControls(phase, index, lock)}
     <div class="ev-form two">
-      <div class="ev-readonly"><span>Pembagian grup</span><b>Blok peringkat kualifikasi</b></div>
-      <div class="ev-readonly"><span>Peserta final</span><b>Semua peserta · tanpa potong / re-seed</b></div>
+      <div class="ev-readonly"><span>Pembagian grup</span><b>${bump
+        ? 'Final bertingkat otomatis'
+        : 'Blok peringkat kualifikasi'}</b></div>
+      <div class="ev-readonly"><span>Peserta final</span><b>${bump
+        ? 'Finalis langsung + bumper dari final bawah'
+        : 'Semua peserta · tanpa potong / re-seed'}</b></div>
     </div>`}`;
 }
 
@@ -2905,23 +3129,28 @@ function renderEventPhase(event, phase, index, lock){
     return `<p class="ev-legacy-line">Format lama memakai Heat dan tidak dapat diubah. Hasil lama tetap terbaca.</p>`;
   }
   const isFinal = phase.kind === 'final';
+  const bump = isFinal && !!phase.bump_up?.enabled;
   const steps = isFinal
-    ? ['Jumlah leg', 'Drop worst', 'Preset', 'Pembagian grup', 'Scoring', 'Tie-breaker']
+    ? ['Jumlah leg', 'Drop worst', 'Preset', bump ? 'Final bertingkat' : 'Pembagian grup', 'Scoring', 'Tie-breaker']
     : ['Jumlah ronde', 'Drop worst', 'Preset', 'Seeding', 'Scoring', 'Tie-breaker'];
   const label = number => `<span class="ev-step-no">${number}</span>`;
   return `<section class="ev-phase">
     <div class="ev-phase-head">
       <span class="ev-phase-kind ${isFinal ? 'final' : ''}">${isFinal ? 'F' : 'Q'}</span>
       <div><b>${esc(phase.name || eventPhaseKindLabel(phase.kind))}</b>
-        <span>${isFinal ? 'Grid dan grup dari klasemen kualifikasi' : 'Semua grup digabung per ronde'}</span></div>
-      <span class="ev-pill">${Number(phase.sessions) || 1} ${isFinal ? 'leg' : 'ronde'}${Number(phase.drop?.worst) ? ' · drop ' + Number(phase.drop.worst) : ''}</span>
+        <span>${bump
+          ? 'Final bertingkat: jalankan dari bawah, bumper start di belakang'
+          : isFinal ? 'Grid dan grup dari klasemen kualifikasi' : 'Semua grup digabung per ronde'}</span></div>
+      <span class="ev-pill">${Number(phase.sessions) || 1} ${isFinal ? 'leg' : 'ronde'}${bump ? ' · bump ' + (Number(phase.bump_up?.count) || 1) : ''}${Number(phase.drop?.worst) ? ' · drop ' + Number(phase.drop.worst) : ''}</span>
     </div>
     <div class="ev-phase-body">
       <div class="ev-flow-grid">
         <div class="ev-flow-block">
-          <div class="ev-flow-title">${label(1)} ${steps[0]} ${evHelp(isFinal
-            ? 'Jumlah leg final. Setiap leg memakai grid dan grup yang sama dari kualifikasi.'
-            : 'Jumlah ronde kualifikasi. Setiap ronde menggabungkan semua grup dalam kelas menjadi satu klasifikasi.')}</div>
+          <div class="ev-flow-title">${label(1)} ${steps[0]} ${evHelp(bump
+            ? 'Final bump-up memakai 1 leg per tingkat. Hasil leg langsung menentukan siapa yang naik ke final di atasnya.'
+            : isFinal
+              ? 'Jumlah leg final. Setiap leg memakai grid dan grup yang sama dari kualifikasi.'
+              : 'Jumlah ronde kualifikasi. Setiap ronde menggabungkan semua grup dalam kelas menjadi satu klasifikasi.')}</div>
           <div class="ev-form two">
             <label class="ev-field"><span>${isFinal ? 'Leg final' : 'Ronde'}</span>
               ${evNumber(`format.phases.${index}.sessions`, phase.sessions, {min:1,max:20,disabled:lock,rerender:true})}</label>
@@ -2947,9 +3176,11 @@ function renderEventPhase(event, phase, index, lock){
         </div>
 
         <div class="ev-flow-block">
-          <div class="ev-flow-title">${label(4)} ${steps[3]} ${evHelp(isFinal
-            ? 'Finalis dibagi dari klasemen kualifikasi. Tidak ada re-seed, bump-up, atau potong peserta.'
-            : 'Menentukan grup dan urutan peserta tiap ronde.')}</div>
+          <div class="ev-flow-title">${label(4)} ${steps[3]} ${evHelp(bump
+            ? 'Aktifkan final bertingkat untuk membagi finalis ke beberapa final. Pemenang tiap final naik ke final di atasnya; klasemen akhir tetap satu urutan.'
+            : isFinal
+              ? 'Finalis dibagi dari klasemen kualifikasi. Tidak ada re-seed atau potong peserta.'
+              : 'Menentukan grup dan urutan peserta tiap ronde.')}</div>
           ${eventPhaseSeeding(event, phase, index, lock)}
         </div>
 
@@ -3452,6 +3683,19 @@ function renderEventSesi(){
         const canView = ['review','saved','locked','published'].includes(status);
         const kindLabel = stage.kind === 'qualifying' ? 'Kualifikasi'
           : stage.kind === 'final' ? 'Final' : 'Heat';
+        const bumpers = stage.bumpers || [];
+        const phase = eventPhaseById(event, stage.phase_id);
+        const bump = stage.kind === 'final' && phase?.bump_up?.enabled;
+        const groupCode = String(stage.group || '').charCodeAt(0);
+        const hasLowerFinal = bump && Number.isFinite(groupCode)
+          && (event.stages || []).some(item =>
+            item.kind === 'final' && String(item.phase_id) === String(stage.phase_id)
+            && String(item.class_id) === String(stage.class_id)
+            && Number(item.round) === Number(stage.round)
+            && String(item.group || '').charCodeAt(0) === groupCode + 1);
+        const waiting = hasLowerFinal && status === 'planned' && entries.length
+          ? ` · menunggu final ${String.fromCharCode(groupCode + 1)}`
+          : '';
         return `<article class="ev-stage-card ${esc(status)}">
           <div class="ev-stage-card-head">
             <span class="ev-stage-badge">${esc(stage.kind === 'qualifying' ? 'Q' : stage.kind === 'final' ? 'F' : 'H')}${Number(stage.round) || 1}${esc(stage.group || '')}</span>
@@ -3459,7 +3703,9 @@ function renderEventSesi(){
             <span class="ev-stage-state ${esc(status)}">${esc(eventStageLabel(status))}</span>
           </div>
           <div class="ev-stage-meta">${esc(klass.name || 'Kelas')}
-            · ${esc(kindLabel)} · ${entries.length} peserta</div>
+            · ${esc(kindLabel)} · ${entries.length} peserta${bumpers.length ? ' · ' + bumpers.length + ' bumper' : ''}${waiting}</div>
+          ${bumpers.length ? `<div class="ev-stage-bump">Bumper:
+            ${bumpers.map(item => `<span>${esc(eventEntryName(event, item.entry_id))}</span>`).join('')}</div>` : ''}
           <div class="ev-stage-actions">
             ${canView ? `<button class="btn sm" type="button" data-ev-view-stage="${esc(stage.id)}">${status === 'review' ? 'Buka timing' : 'Lihat hasil'}</button>` : ''}
             ${canActivate ? `<button class="btn sm primary" type="button" data-ev-activate="${esc(stage.id)}">Aktifkan</button>` : ''}
@@ -3595,6 +3841,32 @@ function openGenerateModal(){
   renderGenerateModal();
   $('modalGenerate').hidden = false;
 }
+function renderEventRegulations(sheet){
+  $('regTitle').textContent = sheet.title || 'Regulasi Event';
+  $('regBody').innerHTML = (sheet.sections || []).map(section => `
+    <section class="ev-reg-section">
+      <h3>${esc(section.title || '')}</h3>
+      ${(section.lines || []).map(line => {
+        const sub = /^\s+/.test(String(line));
+        return `<p class="ev-reg-line${sub ? ' sub' : ''}">${esc(String(line).trim())}</p>`;
+      }).join('')}
+    </section>`).join('');
+}
+async function openEventRegulations(){
+  const event = DATA.eventCurrent;
+  if(!event) return;
+  try {
+    // The sheet is generated from the saved document. Persist pending Setup
+    // edits first so the printed rules match the format on screen.
+    if(DATA.eventDirty && !(await saveEventDraft(true))) return;
+    const data = await api('/api/event/regulations?id=' + encodeURIComponent(event.id));
+    renderEventRegulations(data.regulations || {});
+    $('modalRegulations').hidden = false;
+    $('regClose')?.focus();
+  } catch(e) {
+    gagal(e);
+  }
+}
 async function generateEventStages(selectedClasses){
   const event = DATA.eventCurrent;
   if(!event || DATA.eventBusy) return;
@@ -3673,7 +3945,12 @@ async function saveEventDraft(silent){
     }
     await muatEventList();
     updateEventHeader();
-    if(!silent) toast('Setup Event disimpan');
+    renderEventTabContent();
+    if(data.schedule_cleared){
+      toast('Peserta baru masuk. Jadwal lama dikosongkan — tekan Buat jadwal untuk menyusun ulang.', 6500);
+    } else if(!silent){
+      toast('Setup Event disimpan');
+    }
     return true;
   } catch(e) {
     gagal(e);
@@ -4234,10 +4511,13 @@ function renderEventStandings(){
     </section>`;
   }
 
+  const bumpFinal = !!finalPhase?.bump_up?.enabled;
   html += `<div class="event-standings-subhead"><b>Klasemen Event</b>
-    <span class="note">${hasFinal
-      ? 'Urutan dari posisi akhir final; poin kualifikasi tidak dijumlahkan.'
-      : 'Format Event tanpa final. Urutan dari fase terakhir yang tersimpan.'}</span></div>`;
+    <span class="note">${bumpFinal
+      ? 'Final A lebih dulu, lalu non-bumper B, lalu non-bumper C. Driver hanya muncul sekali di posisi tertingginya.'
+      : hasFinal
+        ? 'Urutan dari posisi akhir final; poin kualifikasi tidak dijumlahkan.'
+        : 'Format Event tanpa final. Urutan dari fase terakhir yang tersimpan.'}</span></div>`;
   if(!rows.length){
     const emptyCopy = hasFinal
       ? 'Simpan hasil final untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.'
@@ -4263,7 +4543,8 @@ function renderEventStandings(){
           }).join('');
           return `<tr>
             <td class="event-pos">${Number(row.position) || '—'}</td>
-            <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}</b>
+            <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}
+              ${bumpFinal && row.group ? `<span class="event-tier">Final ${esc(row.group)}</span>` : ''}</b>
               <small>${esc(entry?.name || '')}${entry?.transponder ? ' · TP ' + esc(entry.transponder) : ''}</small></td>
             ${showClassColumn ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
             <td class="r">${fmtLap(row.best_lap)}</td>
@@ -4489,6 +4770,11 @@ function handleEventClick(e){
   if(!button) return;
   if(button.dataset.evSave != null){ saveEventDraft(false); return; }
   if(button.dataset.evRevert != null){ revertEventDraft(); return; }
+  if(button.dataset.evTemplate != null){
+    applyEventTemplate(button.dataset.evTemplate);
+    return;
+  }
+  if(button.dataset.evRegulations != null){ openEventRegulations(); return; }
   if(button.dataset.evGenerate != null){ openGenerateModal(); return; }
   if(button.dataset.evPresetManage != null){
     const index = Number(button.dataset.evPresetManage);
@@ -4650,6 +4936,12 @@ document.querySelectorAll('.event-tabs [data-etab]').forEach(button => {
 $('eventNew').onclick = () => newEvent();
 $('eventBack').onclick = () => closeEventDetail(false);
 $('eventGenerate').onclick = () => openGenerateModal();
+$('eventRegulations').onclick = () => openEventRegulations();
+$('regClose').onclick = () => { $('modalRegulations').hidden = true; };
+$('regPrint').onclick = () => window.print();
+$('modalRegulations').addEventListener('click', event => {
+  if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
+});
 $('eventDelete').onclick = () => deleteCurrentEvent();
 $('btnClassAdd').onclick = () => openClassModal(null);
 $('clsCancel').onclick = () => closeClassModal();

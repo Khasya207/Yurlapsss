@@ -466,3 +466,66 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  assert.doesNotMatch(quick,/\/api\/race\/lock/);
  assert.doesNotMatch(quick,/Babak Event|babak selesai|batalkan babak/i);
 });
+
+test('Event format picker, bump-up controls, regulations sheet, and recovery UI are wired',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const css=fs.readFileSync(path.join(root,'yurlaps-ui.css'),'utf8');
+ for(const id of ['errorBanner','errorBannerText','errorBannerClose',
+   'modalRegulations','regTitle','regBody','regClose','regPrint','eventRegulations'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/id="errorBanner"[^>]*role="alert"/);
+ assert.match(html,/id="toast"[^>]*role="status"/);
+ assert.match(html,/id="eventRegulations"[^>]*aria-haspopup="dialog"/);
+ assert.match(html,/id="modalRegulations"[\s\S]*?role="dialog"[\s\S]*?aria-modal="true"/);
+
+ assert.match(quick,/function showError\(/);
+ assert.match(quick,/function clearError\(/);
+ assert.match(quick,/function gagal\(/);
+ assert.match(quick,/showError\(/);
+ assert.match(quick,/clearError\(\)/);
+
+ assert.match(quick,/function eventTemplateCards\(/);
+ assert.match(quick,/data-ev-template=/);
+ assert.match(quick,/function applyEventTemplate\(/);
+ assert.match(quick,/role="radiogroup"/);
+ assert.match(quick,/function eventFormatPreview\(/);
+ assert.match(quick,/function evPhasePreview\(/);
+ assert.match(quick,/function evBumpLayout\(/);
+ for(const label of ['3 ronde kualifikasi','Standar IFMAR','Format lama','final bertingkat'])
+  assert.ok(quick.includes(label),`deskripsi template ${label}`);
+ assert.match(quick,/Format terkunci karena jadwal sudah dibuat/);
+
+ assert.match(quick,/function eventBumpControls\(/);
+ assert.match(quick,/bump_up\.enabled/);
+ assert.match(quick,/bump_up\.count/);
+ assert.match(quick,/Final bertingkat \(bump-up\)/);
+ assert.match(quick,/C → B → A, start bumper di belakang/);
+ assert.match(quick,/stage\.bumpers/);
+ assert.match(quick,/ev-stage-bump/);
+ assert.match(quick,/event-tier/);
+ assert.match(quick,/menunggu final/);
+ assert.match(quick,/class="event-tier"/);
+
+ assert.match(quick,/\/api\/event\/regulations/);
+ assert.match(quick,/function openEventRegulations\(/);
+ assert.match(quick,/function renderEventRegulations\(/);
+ assert.match(quick,/window\.print\(\)/);
+ assert.ok(quick.includes('if(DATA.eventDirty && !(await saveEventDraft(true))) return;'),
+  'regulasi menyimpan setup yang belum tersimpan');
+ assert.match(quick,/data-ev-regulations/);
+ assert.match(html,/Cetak \/ PDF/);
+
+ assert.match(quick,/schedule_cleared/);
+ assert.match(quick,/Jadwal lama dikosongkan/);
+ assert.match(quick,/toast\([^)]*6500\)/);
+
+ assert.match(css,/\.ev-template-grid/);
+ assert.match(css,/\.ev-template\.on/);
+ assert.match(css,/\.ev-preview-grid/);
+ assert.match(css,/\.ev-bump-box\.on/);
+ assert.match(css,/\.ev-stage-bump/);
+ assert.match(css,/\.event-tier/);
+ assert.match(css,/@media print/);
+ assert.match(css,/body > #modalRegulations/);
+ assert.match(css,/#modalRegulations \.foot \{ display: none; \}/);
+});
