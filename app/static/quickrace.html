@@ -1341,6 +1341,7 @@
   <div id="clubSelectField" hidden><label for="accountClub" class="note">Club aktif</label><select id="accountClub" aria-label="Club aktif"></select><p id="accountClubHint" class="note"></p></div>
   <p id="accountSyncError" class="note" role="status" hidden></p>
   <button id="menuSync" hidden>Sinkronkan sekarang</button>
+  <button id="menuReload" title="Muat ulang tampilan tanpa menghentikan timing di server">Muat ulang tampilan</button>
   <button id="menuLogout" hidden>Keluar</button>
 </div>
 <div class="modal" id="modalLogin" hidden>
@@ -1356,6 +1357,28 @@
   <div class="dlg finish-dlg"><div class="finish-icon">■</div><h2>Stop quick race?</h2><div class="sub">Driver yang belum start menjadi DNS, driver yang sudah start tanpa finish menjadi DNF. Jika dibatalkan, sesi tetap berjalan.</div>
     <div class="finish-actions"><button class="finish-choice discard" id="finishDiscard"><b>Buang sesi</b><span>Hapus lap sesi ini</span></button><button class="finish-choice save" id="finishSave"><b>Simpan sesi</b><span>Masuk ke history & antrean sync</span></button></div>
     <div class="foot"><button class="btn" id="finishCancel">Batal, lanjut race</button></div>
+  </div>
+</div>
+
+<div class="modal confirm-modal" id="modalConfirm" hidden>
+  <div class="dlg confirm-dlg" id="confirmDlg" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="confirm-head">
+      <span class="confirm-mark" id="confirmMark" aria-hidden="true">?</span>
+      <div class="confirm-copy">
+        <h2 id="confirmTitle">Konfirmasi</h2>
+        <div class="sub" id="confirmMessage"></div>
+      </div>
+    </div>
+    <div class="field confirm-field" id="confirmInputField" hidden>
+      <label for="confirmInput" id="confirmInputLabel">Nilai</label>
+      <input id="confirmInput" type="text" autocomplete="off" spellcheck="false">
+      <p class="hint" id="confirmInputHint" hidden></p>
+    </div>
+    <p class="confirm-error" id="confirmError" role="alert" hidden></p>
+    <div class="foot">
+      <button class="btn" type="button" id="confirmCancel">Batal</button>
+      <button class="btn primary" type="button" id="confirmOk">Lanjutkan</button>
+    </div>
   </div>
 </div>
 

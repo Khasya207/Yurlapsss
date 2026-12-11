@@ -155,7 +155,12 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.loadURL(engineUrl);
 
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!win || win.isDestroyed()) return;
+    win.show();
+    win.focus();
+    win.webContents.focus();
+  });
 
   const pushFullscreen = () => {
     if (win && !win.isDestroyed()) {
@@ -171,10 +176,18 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  // F5/Ctrl+R sengaja dinonaktifkan: tidak ada "refresh" di aplikasi timing
+  // F5/Ctrl+R sengaja dinonaktifkan: tidak ada "refresh" di aplikasi timing.
+  // Ctrl+Shift+R tetap tersedia sebagai pemulihan tampilan yang aman; sesi
+  // timing tetap berjalan di mesin lokal.
   win.webContents.on('before-input-event', (event, input) => {
     const k = (input.key || '').toLowerCase();
-    if (k === 'f5' || ((input.control || input.meta) && k === 'r')) {
+    const mod = input.control || input.meta;
+    if (mod && input.shift && k === 'r') {
+      event.preventDefault();
+      win.webContents.reload();
+      return;
+    }
+    if (k === 'f5' || (mod && k === 'r')) {
       event.preventDefault();
     }
   });
@@ -194,6 +207,13 @@ ipcMain.on('yurlaps:toggle-fullscreen', () => {
   if (!win) return;
   win.setFullScreen(!win.isFullScreen());
 });
+ipcMain.on('yurlaps:refocus', () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.focus();
+});
 ipcMain.handle('yurlaps:is-fullscreen', () => (win ? win.isFullScreen() : false));
 ipcMain.handle('yurlaps:open-external', (_event, url) => {
   if (!/^https?:\/\//i.test(url)) throw new Error('URL login tidak valid');
@@ -207,7 +227,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (win) {
       if (win.isMinimized()) win.restore();
+      win.show();
       win.focus();
+      win.webContents.focus();
     }
   });
 

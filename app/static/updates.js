@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const el=id=>document.getElementById(id),shell=window.yurlapsShell,api=window.YurLapsUI.api;
+  const el=id=>document.getElementById(id),shell=window.yurlapsShell,ui=window.YurLapsUI,api=ui.api;
   let action='check',busy=false,last={state:'idle'},poll=null;
   async function update(command){
     if(shell?.update)return shell.update(command);
@@ -35,7 +35,9 @@
     if(busy)return;
     const race=window.YurLapsUI.getRace();
     if(action==='install'&&race?.status!=='idle'){el('updateStatus').textContent='Simpan atau buang race, lalu tekan Reset sebelum memasang pembaruan.';return;}
-    if(action==='install'&&!confirm('Simpan latihan aktif, tutup aplikasi, lalu pasang pembaruan?'))return;
+    if(action==='install'&&!(await ui.confirm('Simpan latihan aktif, tutup aplikasi, lalu pasang pembaruan?', {
+      title:'Pasang pembaruan?', okLabel:'Pasang dan mulai ulang'
+    })))return;
     busy=true;el('updateAction').disabled=true;
     try{render(await update(action));}catch(e){render({...last,error:e.message});}
     finally{busy=false;render(last);}

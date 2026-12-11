@@ -134,6 +134,153 @@ function clearError(){
   const box = $('errorBanner');
   if(box) box.hidden = true;
 }
+/* ---------------------------------------------------------------------------
+   In-app confirm/prompt.
+   Native Windows dialogs (confirm/prompt) can leave the Electron renderer
+   without keyboard focus. These keep the whole flow inside the page and
+   restore focus to the button that opened them.
+   ------------------------------------------------------------------------- */
+const MODAL_IDS = ['modalPeserta','modalSetting','modalSave','modalLap','modalTrack',
+  'modalClass','modalGenerate','modalRegulations','modalEntry','modalSesi',
+  'modalLogin','modalFinish','modalUpdates','modalConfirm'];
+function modalOpen(){
+  return MODAL_IDS.some(id => {
+    const node = $(id);
+    return !!(node && !node.hidden);
+  });
+}
+function refocusWindow(){
+  try{
+    if(window.yurlapsShell && typeof window.yurlapsShell.refocus === 'function')
+      window.yurlapsShell.refocus();
+  }catch(e){ /* browser/preview: nothing to refocus */ }
+}
+const confirmQueue = [];
+let confirmActive = null;
+let confirmLastFocus = null;
+function confirmError(text){
+  const box = $('confirmError');
+  if(!box) return;
+  box.textContent = text || '';
+  box.hidden = !text;
+  const input = $('confirmInput');
+  if(input && input.setAttribute) input.setAttribute('aria-invalid', text ? 'true' : 'false');
+}
+function confirmFocus(){
+  const item = confirmActive;
+  if(!item) return;
+  const target = item.options.prompt ? $('confirmInput') : $('confirmOk');
+  try{
+    if(target && typeof target.focus === 'function') target.focus();
+    if(item.options.prompt && target && typeof target.select === 'function') target.select();
+  }catch(e){ /* focus can fail while the window is minimized */ }
+}
+function showNextConfirm(){
+  if(confirmActive || !confirmQueue.length) return;
+  confirmActive = confirmQueue.shift();
+  const options = confirmActive.options;
+  confirmLastFocus = document.activeElement && typeof document.activeElement.focus === 'function'
+    ? document.activeElement : null;
+  $('confirmTitle').textContent = options.title || 'Konfirmasi';
+  $('confirmMessage').textContent = options.message || '';
+  $('confirmMark').textContent = options.danger ? '!' : '?';
+  $('confirmOk').textContent = options.okLabel || 'Lanjutkan';
+  $('confirmCancel').textContent = options.cancelLabel || 'Batal';
+  const dlg = $('confirmDlg');
+  if(dlg && dlg.classList) dlg.classList.toggle('danger', !!options.danger);
+  const ok = $('confirmOk');
+  if(ok && ok.classList){
+    ok.classList.toggle('danger', !!options.danger);
+    ok.classList.toggle('primary', !options.danger);
+  }
+  const field = $('confirmInputField');
+  const input = $('confirmInput');
+  if(field) field.hidden = !options.prompt;
+  if(options.prompt){
+    $('confirmInputLabel').textContent = options.label || 'Nilai';
+    const hint = $('confirmInputHint');
+    if(hint){ hint.textContent = options.hint || ''; hint.hidden = !options.hint; }
+    if(input){
+      input.type = options.inputType || 'text';
+      if(options.min != null) input.setAttribute('min', String(options.min));
+      else if(input.removeAttribute) input.removeAttribute('min');
+      if(options.max != null) input.setAttribute('max', String(options.max));
+      else if(input.removeAttribute) input.removeAttribute('max');
+      input.placeholder = options.placeholder || '';
+      input.value = options.value == null ? '' : String(options.value);
+    }
+  }
+  confirmError('');
+  $('modalConfirm').hidden = false;
+  setTimeout(confirmFocus, 30);
+}
+function finishConfirm(result){
+  if(!confirmActive) return;
+  const active = confirmActive;
+  confirmActive = null;
+  $('modalConfirm').hidden = true;
+  const restore = confirmLastFocus;
+  confirmLastFocus = null;
+  active.resolve(result);
+  if(restore){
+    try{ if(typeof restore.focus === 'function') restore.focus(); }catch(e){ /* detached */ }
+  }
+  showNextConfirm();
+}
+function submitConfirm(){
+  if(!confirmActive) return;
+  const options = confirmActive.options;
+  if(!options.prompt){ finishConfirm(true); return; }
+  const input = $('confirmInput');
+  const value = String((input && input.value) || '').trim();
+  const error = typeof options.validate === 'function' ? options.validate(value) : '';
+  if(error){ confirmError(error); confirmFocus(); return; }
+  finishConfirm(value);
+}
+function cancelConfirm(){
+  if(!confirmActive) return;
+  finishConfirm(confirmActive.options.prompt ? null : false);
+}
+function handleConfirmKey(event){
+  if(!confirmActive) return;
+  if(event.key === 'Escape'){ if(event.preventDefault) event.preventDefault(); cancelConfirm(); return; }
+  if(event.key === 'Enter'){ if(event.preventDefault) event.preventDefault(); submitConfirm(); return; }
+  if(event.key !== 'Tab') return;
+  const input = $('confirmInput');
+  const field = $('confirmInputField');
+  const order = [];
+  if(confirmActive.options.prompt && field && !field.hidden && input) order.push(input);
+  order.push($('confirmCancel'), $('confirmOk'));
+  if(!order.length) return;
+  const active = document.activeElement;
+  const index = order.indexOf(active);
+  if(event.preventDefault) event.preventDefault();
+  const next = event.shiftKey
+    ? (index <= 0 ? order[order.length - 1] : order[index - 1])
+    : (index < 0 || index === order.length - 1 ? order[0] : order[index + 1]);
+  try{ if(next && typeof next.focus === 'function') next.focus(); }catch(e){ /* ignore */ }
+}
+function uiConfirm(message, options={}){
+  return new Promise(resolve => {
+    confirmQueue.push({options:{...options, message, prompt:false}, resolve});
+    showNextConfirm();
+  });
+}
+function uiPrompt(message, value='', options={}){
+  return new Promise(resolve => {
+    confirmQueue.push({options:{...options, message, prompt:true, value}, resolve});
+    showNextConfirm();
+  });
+}
+$('confirmCancel').onclick = cancelConfirm;
+$('confirmOk').onclick = submitConfirm;
+$('confirmInput').oninput = () => confirmError('');
+$('modalConfirm').addEventListener('click', event => {
+  if(event.target === $('modalConfirm')) cancelConfirm();
+});
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'visible') setTimeout(refocusWindow, 80);
+});
 function showError(msg){
   const box = $('errorBanner');
   const text = $('errorBannerText');
@@ -208,14 +355,25 @@ async function segarkanSesi(){
    NAVIGASI
    ========================================================================== */
 const VIEWS = ['practice','quickrace','event','history','member','guest','track','class','decoder','sound'];
-function show(v){
+async function show(v){
   if(v !== 'event' && DATA.eventDirty && $('eventDetailPane') && !$('eventDetailPane').hidden){
-    if(!confirm('Perubahan setup Event belum disimpan. Tinggalkan Event tanpa menyimpan?')) return;
+    if(!(await uiConfirm('Perubahan setup Event belum disimpan. Tinggalkan Event tanpa menyimpan?', {
+      title:'Tinggalkan Event?', okLabel:'Tinggalkan', danger:true
+    }))) return;
     DATA.eventDirty = false;
     $('eventDetailPane').hidden = true;
     $('eventListPane').hidden = false;
   }
-  VIEWS.forEach(k => { const s = $('view-' + k); if(s) s.style.display = (k === v) ? '' : 'none'; });
+  VIEWS.forEach(k => {
+    const s = $('view-' + k);
+    if(!s) return;
+    s.style.display = (k === v) ? '' : 'none';
+    if(k === v && s.classList){
+      s.classList.remove('view-in');
+      void s.offsetWidth;
+      s.classList.add('view-in');
+    }
+  });
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   window.scrollTo(0,0);
   if(v === 'history') renderHistory();
@@ -671,7 +829,7 @@ function renderPractice(){
   $('practiceSessions').querySelectorAll('[data-practice-index]').forEach(b=>b.onclick=()=>practiceDetail(hist[Number(b.dataset.practiceIndex)],b.dataset.practiceTp));
   $('practiceSessions').querySelectorAll('[data-practice-delete]').forEach(b=>b.onclick=async()=>{
     const message=b.dataset.practiceSynced==='true'?'Hapus salinan sesi ini dari komputer? Sesi yang sudah tersinkron tetap ada di website.':'Hapus sesi practice ini dari komputer?';
-    if(!confirm(message))return;
+    if(!(await uiConfirm(message,{title:'Hapus sesi practice?',okLabel:'Hapus',danger:true})))return;
     b.disabled=true;
     try{await api('/api/practice/delete',{id:b.dataset.practiceDelete});await refreshPractice();toast('Sesi lokal dihapus');}
     catch(e){b.disabled=false;gagal(e);}
@@ -679,7 +837,7 @@ function renderPractice(){
   $('practiceClock').textContent=new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
 }
 $('practiceClose').onclick=async()=>{
-  if(!confirm('Tutup semua sesi Practice aktif dan simpan hasilnya sekarang?'))return;
+  if(!(await uiConfirm('Tutup semua sesi Practice aktif dan simpan hasilnya sekarang?',{title:'Tutup Practice?',okLabel:'Tutup sesi'})))return;
   $('practiceClose').disabled=true;
   try{await api('/api/practice/close',{});await refreshPractice();toast('Sesi Practice ditutup');}
   catch(e){$('practiceClose').disabled=false;gagal(e);}
@@ -702,7 +860,7 @@ async function mulaiCountdown(){
     sesi=(await api('/api/race/peserta',{peserta:state.peserta.map(p=>({member_id:p.memberId,name:p.name,nick:p.nick,kelas:p.kelas,transponder:p.tp===''?null:Number(p.tp)}))})).race;
     pulihkanPeserta();
     const missing=(sesi.peserta||[]).filter(p=>!String(p.tts_name||'').trim());
-    if(missing.length){toast('Isi nama TTS terlebih dahulu: '+missing.map(p=>p.nick||p.name).join(', '));show('member');return;}
+    if(missing.length){toast('Isi nama TTS terlebih dahulu: '+missing.map(p=>p.nick||p.name).join(', '));await show('member');return;}
     sesi=(await api('/api/race/start')).race;renderAll();renderRaceStatus();
   }catch(e){gagal(e);}
 }
@@ -747,9 +905,10 @@ function bukaFinish(){
   if(!sesi || !['live','paused','countdown'].includes(sesi.status)) return;
   if(DATA.activeEvent){
     const a = DATA.activeEvent;
-    if(confirm('Stop timing sesi ' + (a.stage_name || 'Event')
-        + '? Hasil belum masuk Event sampai tombol Simpan hasil sesi ditekan.'))
-      stopActiveEventTiming();
+    uiConfirm('Stop timing sesi ' + (a.stage_name || 'Event')
+      + '? Hasil belum masuk Event sampai tombol Simpan hasil sesi ditekan.', {
+        title:'Stop timing Event?', okLabel:'Stop timing'
+      }).then(ok => { if(ok) stopActiveEventTiming(); });
     return;
   }
   $('modalFinish').hidden = false;
@@ -1049,7 +1208,7 @@ $('presetNew').onclick=()=>{editPresetId=null;fillPreset({name:'Preset baru',tar
 $('presetDuplicate').onclick=()=>{const c=readPresetForm();if(!c)return;editPresetId=null;fillPreset({...c,name:c.name+' (salinan)'});renderEditPresetSelect();$('setName').focus();};
 $('presetDelete').onclick=async()=>{
   const p=DATA.preset.find(x=>x.id===editPresetId);if(!p||DATA.preset.length<=1)return;
-  if(!confirm('Hapus preset "'+p.name+'"? Hasil race lama tetap tersimpan.'))return;
+  if(!(await uiConfirm('Hapus preset "'+p.name+'"? Hasil race lama tetap tersimpan.',{title:'Hapus preset?',okLabel:'Hapus',danger:true})))return;
   try{
     const r=await api('/api/preset/delete',{id:p.id});
     DATA.preset=r.presets||[];
@@ -1243,7 +1402,7 @@ function renderTrackPage(){
       if(b.dataset.act === 'edit') return bukaTrack(id);
       if(b.dataset.act === 'activate'){try{const t=DATA.track.find(x=>x.id===id);const r=await api('/api/track',{...t,active:true});DATA.track=r.tracks;state.trackId=id;await api('/api/race/track',{track_id:id});sesi=await segarkanSesi();renderAll();toast('Track aktif diperbarui');}catch(e){gagal(e);}return;}
       if(DATA.track.length <= 1){ toast('Minimal satu track harus ada'); return; }
-      if(!confirm('Hapus track ini? Sesi lama tetap tersimpan dengan nama track-nya.')) return;
+      if(!(await uiConfirm('Hapus track ini? Sesi lama tetap tersimpan dengan nama track-nya.',{title:'Hapus track?',okLabel:'Hapus',danger:true}))) return;
       try{
         const r = await api('/api/track/delete', { id });
         DATA.track = r.tracks;
@@ -1383,7 +1542,7 @@ function renderGuest(){
 $('guestList').onclick=async e=>{
   const del=e.target.closest('[data-guest-delete]');
   if(del){
-    if(!confirm('Hapus tamu lokal ini? Hasil race yang sudah tersimpan tetap ada.'))return;
+    if(!(await uiConfirm('Hapus tamu lokal ini? Hasil race yang sudah tersimpan tetap ada.',{title:'Hapus tamu?',okLabel:'Hapus',danger:true})))return;
     try{const r=await api('/api/guest/delete',{id:del.dataset.guestDelete});DATA.member=r.members;renderGuest();renderRoster();toast('Tamu lokal dihapus');}
     catch(err){gagal(err);}return;
   }
@@ -1523,9 +1682,11 @@ $('decSerialList').onclick = async event => {
 };
 $('btnDriverInstall').onclick = async () => {
   if(driverBusy) return;
-  const ya = confirm('Pasang driver WinUSB untuk YurLaps Decoder?\n\n'
+  const ya = await uiConfirm('Pasang driver WinUSB untuk YurLaps Decoder?\n\n'
     + 'Windows akan menampilkan dialog izin administrator (UAC). Setujui agar '
-    + 'driver dapat dipasang. Decoder akan dijeda sebentar.');
+    + 'driver dapat dipasang. Decoder akan dijeda sebentar.', {
+      title:'Pasang driver WinUSB', okLabel:'Pasang driver'
+    });
   if(!ya) return;
   driverBusy = true;
   $('btnDriverInstall').disabled = true;
@@ -1540,6 +1701,7 @@ $('btnDriverInstall').onclick = async () => {
   }finally{
     driverBusy = false;
     $('btnDriverInstall').textContent = 'Pasang driver';
+    refocusWindow();
     await segarkanDecoder();
   }
 };
@@ -1590,9 +1752,11 @@ $('gainRange').onchange = async e => {
     $('gainStatus').textContent = 'tidak diubah saat sesi berjalan';
     return;
   }
-  const ya = confirm('Ubah gain ke ' + nilai.toFixed(1) + ' dB?\n\n'
+  const ya = await uiConfirm('Ubah gain ke ' + nilai.toFixed(1) + ' dB?\n\n'
     + 'YurLaps Decoder akan dijalankan ulang dengan gain baru. '
-    + 'Sebaiknya lakukan saat tidak ada pembalap di lintasan.');
+    + 'Sebaiknya lakukan saat tidak ada pembalap di lintasan.', {
+      title:'Ubah gain decoder?', okLabel:'Ubah gain'
+    });
   if(!ya){ segarkanDecoder(); return; }
 
   gainSibuk = true;
@@ -1688,7 +1852,7 @@ async function unggah(id){
   }catch(e){ toast(e.message); }
 }
 async function hapusHistory(id){
-  if(!confirm('Hapus sesi ini dari perangkat dan website?')) return;
+  if(!(await uiConfirm('Hapus sesi ini dari perangkat dan website?',{title:'Hapus sesi?',okLabel:'Hapus',danger:true}))) return;
   try{
     await api('/api/races/delete', {id});
     historyCache = historyCache.filter(x=>x.id!==id);
@@ -1754,7 +1918,7 @@ function bukaSave(){
 }
 $('saveCancel').onclick = () => { $('modalSave').hidden = true; };
 $('saveDrop').onclick = async () => {
-  if(!confirm('Buang sesi ini? Lap yang tercatat akan hilang.')) return;
+  if(!(await uiConfirm('Buang sesi ini? Lap yang tercatat akan hilang.',{title:'Buang sesi?',okLabel:'Buang sesi',danger:true}))) return;
   $('modalSave').hidden = true;
   try{
     const r = await api('/api/race/discard');
@@ -1767,7 +1931,9 @@ $('saveDrop').onclick = async () => {
 $('saveOk').onclick = async () => {
   const kal = (sesi && sesi.klasemen) || [];
   if(!kal.reduce((s,p) => s + p.n_lap, 0)
-     && !confirm('Belum ada lap tercatat. Tetap simpan sesi kosong?')) return;
+     && !(await uiConfirm('Belum ada lap tercatat. Tetap simpan sesi kosong?', {
+       title:'Simpan sesi kosong?', okLabel:'Simpan'
+     }))) return;
   try{
     const r = await api('/api/race/save', { nama: $('saveName').value.trim() });
     toast('Tersimpan: ' + r.tersimpan.nama);
@@ -1864,7 +2030,7 @@ $('lapClose').onclick=()=>{$('modalLap').hidden=true;};
 $('lapUndo').onclick=()=>lapAction('undo',{});
 $('lapReset').onclick=async()=>{
   if(!lapModalUid)return;
-  if(!confirm('Reset start driver ini? Semua lap dan baseline driver dihapus; driver menjadi DNS jika race dihentikan.'))return;
+  if(!(await uiConfirm('Reset start driver ini? Semua lap dan baseline driver dihapus; driver menjadi DNS jika race dihentikan.',{title:'Reset start driver?',okLabel:'Reset driver',danger:true})))return;
   await lapAction('reset',{});
 };
 $('lapReviewAll').onclick=async()=>{
@@ -1933,6 +2099,7 @@ document.addEventListener('focusout',e=>{
   if(btn&&!helpStuck){const tip=$('helpTip');if(tip)tip.hidden=true;}
 });
 document.addEventListener('keydown',e=>{
+  if(confirmActive && $('modalConfirm') && !$('modalConfirm').hidden){handleConfirmKey(e);return;}
   if(e.key!=='Escape')return;
   if(state.selectedUid){tutupDetail();return;}
   if(helpStuck){hideHelp();return;}
@@ -2031,14 +2198,15 @@ async function muatUlangData(){
 
 let clubRefreshBusy=false;
 async function refreshClub(){
-  if(clubRefreshBusy||!$('modalPeserta').hidden||!$('modalTrack').hidden||!$('modalSetting').hidden)return;
+  if(clubRefreshBusy||modalOpen())return;
   clubRefreshBusy=true;
   try{await muatUlangData();renderAll();if($('view-history').style.display!=='none')await renderHistory();}
   catch(e){/* Keep the last complete local snapshot and retry. */}
   finally{clubRefreshBusy=false;}
 }
 
-window.YurLapsUI={api,toast,getRace:()=>sesi,getMembers:()=>DATA.member,refreshAccount:()=>refreshAccount()};
+window.YurLapsUI={api,toast,getRace:()=>sesi,getMembers:()=>DATA.member,refreshAccount:()=>refreshAccount(),
+  confirm:uiConfirm,prompt:uiPrompt,modalOpen,refocus:refocusWindow};
 
 /* ---------------------------------------------------------------------------
    Panel akun: OAuth website YurLaps + status sinkronisasi nyata.
@@ -2107,6 +2275,13 @@ $('menuLogin').onclick=async()=>{
     toast('Halaman login dibuka di browser. Kembali ke aplikasi setelah berhasil.');
   }catch(e){$('loginError').textContent=e.message; $('modalLogin').hidden=false;}
 };
+$('menuReload').onclick=()=>{
+  $('accountMenu').hidden=true;
+  // Reload only rebuilds this view. Timing, laps and the live session are
+  // owned by the local engine and keep running.
+  refocusWindow();
+  window.location.reload();
+};
 $('menuSync').onclick=async()=>{
   try{
     await api('/api/cloud/sync',{});
@@ -2122,7 +2297,9 @@ $('importRaceFile').onchange=async e=>{
     const document=JSON.parse(await file.text());
     const track=DATA.track.find(t=>t.active);
     if(!track)throw Error('Aktifkan track tujuan di menu Track');
-    if(!confirm(`Impor ${document.name||'race'} ke club ${DATA.club.name}, track ${track.name}?\nTanggal: ${document.started_at}\nPassing pertama tiap driver dibuang. Nama dipertahankan; akun belum ditautkan.`))return;
+    if(!(await uiConfirm(`Impor ${document.name||'race'} ke club ${DATA.club.name}, track ${track.name}?\nTanggal: ${document.started_at}\nPassing pertama tiap driver dibuang. Nama dipertahankan; akun belum ditautkan.`, {
+      title:'Impor hasil race?', okLabel:'Impor'
+    })))return;
     const result=await api('/api/races/import',{document});
     await renderHistory();
     toast(result.already_imported?'Sesi ini sudah diimpor':'Hasil diimpor dan masuk antrean sinkronisasi otomatis');
@@ -2410,7 +2587,7 @@ function eventTemplateCards(event){
     </button>`;
   }).join('');
 }
-function applyEventTemplate(templateId){
+async function applyEventTemplate(templateId){
   const event = DATA.eventCurrent;
   const template = DATA.eventFormats?.[templateId];
   if(!event || !template) return;
@@ -2420,7 +2597,9 @@ function applyEventTemplate(templateId){
     return;
   }
   if(String(event.format?.id || '') === String(templateId)) return;
-  if(!confirm(`Ganti format ke "${template.name}"?\nPengaturan fase saat ini akan diganti dengan template.`))
+  if(!(await uiConfirm(`Ganti format ke "${template.name}"?\nPengaturan fase saat ini akan diganti dengan template.`, {
+    title:'Ganti format Event?', okLabel:'Ganti format', danger:true
+  })))
     return;
   event.format = cloneEvent(template);
   markEventDirty();
@@ -2756,9 +2935,11 @@ async function reloadCurrentEvent(keepTab){
   DATA.eventTimingRenderKey = '';
   renderEventDetail();
 }
-function closeEventDetail(force){
+async function closeEventDetail(force){
   if(!force && DATA.eventDirty
-      && !confirm('Perubahan setup Event belum disimpan. Kembali ke daftar tanpa menyimpan?')) return;
+      && !(await uiConfirm('Perubahan setup Event belum disimpan. Kembali ke daftar tanpa menyimpan?', {
+        title:'Kembali tanpa menyimpan?', okLabel:'Kembali', danger:true
+      }))) return;
   DATA.eventDirty = false;
   DATA.eventCurrent = null;
   DATA.eventResults = [];
@@ -3458,7 +3639,15 @@ async function eventSensorToggle(classId, enabled){
 async function armEventCheckin(classId){
   const event = DATA.eventCurrent;
   if(!event || DATA.eventBusy) return;
-  const raw = prompt('Berapa menit listening check-in dibuka?', '10');
+  const raw = await uiPrompt('Berapa menit listening check-in dibuka?', '10', {
+    title:'Buka listening check-in', okLabel:'Buka check-in',
+    label:'Durasi (menit)', hint:'Isi 1 sampai 240 menit.',
+    inputType:'number', min:1, max:240,
+    validate:value => {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= 1 && n <= 240 ? '' : 'Isi durasi 1 sampai 240 menit.';
+    }
+  });
   if(raw == null) return;
   const minutes = Math.max(1, Math.min(240, Number(raw) || 10));
   DATA.eventBusy = true;
@@ -3618,7 +3807,7 @@ async function deleteEventEntry(entryId){
   const event = DATA.eventCurrent;
   const entry = eventEntry(event, entryId);
   if(!event || !entry) return;
-  if(!confirm('Hapus ' + (entry.nick || entry.name || 'peserta') + ' dari Event?')) return;
+  if(!(await uiConfirm('Hapus ' + (entry.nick || entry.name || 'peserta') + ' dari Event?',{title:'Hapus peserta?',okLabel:'Hapus',danger:true}))) return;
   try {
     await api('/api/event/entry', {event_id:event.id, delete:true, entry:{id:entryId}});
     await reloadCurrentEvent(true);
@@ -3634,7 +3823,7 @@ async function resolveEventConflict(conflictId, action){
   const verb = action === 'replace'
     ? 'Ganti data peserta lokal dengan pendaftar online ini?'
     : 'Pertahankan peserta lokal dan abaikan pendaftaran online ini?';
-  if(!confirm(verb)) return;
+  if(!(await uiConfirm(verb, {title:'Pendaftaran online',okLabel:action === 'replace' ? 'Ganti data' : 'Abaikan',danger:action === 'replace'}))) return;
   try {
     await api('/api/event/conflict', {event_id:event.id, conflict_id:conflictId, action});
     await reloadCurrentEvent(true);
@@ -3962,14 +4151,14 @@ async function saveEventDraft(silent){
 }
 async function revertEventDraft(){
   if(!DATA.eventDirty) return;
-  if(!confirm('Batalkan semua perubahan setup yang belum disimpan?')) return;
+  if(!(await uiConfirm('Batalkan semua perubahan setup yang belum disimpan?',{title:'Batalkan perubahan?',okLabel:'Batalkan perubahan',danger:true}))) return;
   await reloadCurrentEvent(true);
   toast('Perubahan dibatalkan');
 }
 async function deleteCurrentEvent(){
   const event = DATA.eventCurrent;
   if(!event || DATA.eventBusy) return;
-  if(!confirm('Hapus Event ' + (event.name || '') + '? Hasil Event juga dihapus dan tidak dapat dikembalikan.')) return;
+  if(!(await uiConfirm('Hapus Event ' + (event.name || '') + '? Hasil Event juga dihapus dan tidak dapat dikembalikan.',{title:'Hapus Event?',okLabel:'Hapus Event',danger:true}))) return;
   DATA.eventBusy = true;
   try {
     await api('/api/event/delete', {event_id:event.id});
@@ -4281,9 +4470,9 @@ async function startEventTiming(force){
       } catch(e) {
         const missing = e.data?.missing;
         if(forced || !Array.isArray(missing) || !missing.length) throw e;
-        if(!confirm('Belum check-in race: ' + missing.slice(0, 6).join(', ')
+        if(!(await uiConfirm('Belum check-in race: ' + missing.slice(0, 6).join(', ')
             + (missing.length > 6 ? ', ...' : '')
-            + '.\n\nMulai timing tetap?')) return;
+            + '.\n\nMulai timing tetap?', {title:'Mulai tanpa check-in?',okLabel:'Mulai timing'}))) return;
         forced = true;
       }
     }
@@ -4361,7 +4550,7 @@ async function resetEventTiming(){
   const event = DATA.eventCurrent;
   const stage = eventTimingStage();
   if(!event || !stage || DATA.eventBusy) return;
-  if(!confirm('Reset hasil ' + (stage.name || 'sesi') + '? Sesi kembali siap dijalankan.')) return;
+  if(!(await uiConfirm('Reset hasil ' + (stage.name || 'sesi') + '? Sesi kembali siap dijalankan.',{title:'Reset hasil sesi?',okLabel:'Reset hasil',danger:true}))) return;
   DATA.eventBusy = true;
   try {
     await api('/api/event/reset', {event_id:event.id, stage_id:stage.id});
@@ -4648,7 +4837,7 @@ async function deleteClassById(classId){
   const item = (DATA.classes || []).find(row =>
     String(row.id) === String(classId));
   if(!item) return;
-  if(!confirm('Hapus class ' + (item.name || '') + '? Class yang sudah dipakai Event atau garage tidak dapat dihapus.')) return;
+  if(!(await uiConfirm('Hapus class ' + (item.name || '') + '? Class yang sudah dipakai Event atau garage tidak dapat dihapus.',{title:'Hapus class?',okLabel:'Hapus',danger:true}))) return;
   try {
     const data = await api('/api/class/delete', {class_id:classId});
     DATA.classes = data.classes || [];
@@ -4938,7 +5127,12 @@ $('eventBack').onclick = () => closeEventDetail(false);
 $('eventGenerate').onclick = () => openGenerateModal();
 $('eventRegulations').onclick = () => openEventRegulations();
 $('regClose').onclick = () => { $('modalRegulations').hidden = true; };
-$('regPrint').onclick = () => window.print();
+$('regPrint').onclick = () => {
+  window.print();
+  // The Windows print dialog is a native window; take keyboard focus back
+  // once it closes so timing fields stay editable.
+  setTimeout(refocusWindow, 350);
+};
 $('modalRegulations').addEventListener('click', event => {
   if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
 });

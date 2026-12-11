@@ -16,6 +16,10 @@
   --warn-l: #fff6e6;
   --bad: #b33b37;
   --bad-l: #fff0ec;
+  --yl-fast: 120ms;
+  --yl-base: 180ms;
+  --yl-slow: 220ms;
+  --yl-ease: cubic-bezier(.2, .7, .2, 1);
 }
 
 body { color: var(--txt); background: var(--bg); font-size: 14px; }
@@ -1837,4 +1841,92 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   .ev-conflict { align-items: flex-start; }
   .ev-conflict-actions { width: 100%; }
   .ev-conflict-actions .btn { flex: 1; }
+}
+
+/* ==========================================================================
+   CONFIRM DIALOG
+   Replaces native confirm/prompt so the renderer never loses keyboard focus
+   after a blocking Windows/Electron dialog.
+   ========================================================================== */
+.confirm-modal { z-index: 140; }
+.confirm-dlg { width: min(468px, 100%); }
+.confirm-head { display: flex; align-items: flex-start; gap: 13px; }
+.confirm-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; flex: none;
+  border: 1px solid #c6dce8; border-radius: 50%;
+  background: var(--blue-l); color: var(--blue);
+  font-size: 18px; font-weight: 800; line-height: 1;
+}
+.confirm-dlg.danger .confirm-mark {
+  border-color: #efc3bd; background: var(--bad-l); color: var(--bad);
+}
+.confirm-copy { min-width: 0; padding-top: 1px; }
+.confirm-copy .sub { margin-bottom: 0; white-space: pre-line; }
+.confirm-field { margin: 16px 0 0; }
+.confirm-field input { font-size: 13px; }
+.confirm-error {
+  margin: 12px 0 0; padding: 8px 10px;
+  border: 1px solid #efc3bd; border-radius: 8px;
+  background: var(--bad-l); color: var(--bad);
+  font-size: 12px; font-weight: 600;
+}
+#confirmOk.danger { background: var(--bad); border-color: var(--bad); box-shadow: 0 2px 8px rgba(179, 59, 55, .24); }
+#confirmOk.danger:hover { background: #9c302c; }
+#confirmInput[aria-invalid="true"] { border-color: var(--bad); background: #fffafa; }
+
+/* ==========================================================================
+   MOTION
+   Short transform/opacity transitions only. Dense setup tables stay still;
+   row entrances run once when a row is created, not on every poll.
+   ========================================================================== */
+@keyframes yl-overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes yl-dialog-in {
+  from { opacity: 0; transform: translateY(9px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yl-view-in {
+  from { opacity: .55; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yl-card-in {
+  from { opacity: .6; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yl-row-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yl-toast-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(7px) scale(.985); }
+  to { opacity: 1; transform: translateX(-50%) translateY(-4px) scale(1); }
+}
+@keyframes yl-live-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(18, 183, 106, .18); opacity: 1; }
+  50% { box-shadow: 0 0 0 6px rgba(18, 183, 106, .05); opacity: .65; }
+}
+@keyframes yl-tier-in {
+  from { opacity: .55; transform: translateX(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.modal:not([hidden]) { animation: yl-overlay-in var(--yl-base) ease-out; }
+.modal:not([hidden]) .dlg { animation: yl-dialog-in var(--yl-base) var(--yl-ease); }
+.view-in { animation: yl-view-in var(--yl-base) var(--yl-ease); }
+.view-in .card, .view-in .side-card, .view-in .ev-card { animation: yl-card-in var(--yl-base) var(--yl-ease); }
+.btn {
+  transition: background-color var(--yl-fast) ease, border-color var(--yl-fast) ease,
+    color var(--yl-fast) ease, box-shadow var(--yl-fast) ease, transform var(--yl-fast) ease;
+}
+.btn:not([disabled]):active { transform: translateY(1px) scale(.995); }
+.btn.primary:not([disabled]):hover { box-shadow: 0 5px 14px rgba(0, 157, 224, .2); }
+.tower-row { animation: yl-row-in var(--yl-base) var(--yl-ease); }
+.toast.on { animation: yl-toast-in var(--yl-base) var(--yl-ease); }
+.big-bar .live:not(.idle) i { animation: yl-live-pulse 1.9s ease-in-out infinite; }
+.ev-stage-bump, .event-tier { animation: yl-tier-in var(--yl-base) var(--yl-ease); }
+@media (prefers-reduced-motion: reduce) {
+  .modal:not([hidden]), .modal:not([hidden]) .dlg, .view-in,
+  .view-in .card, .view-in .side-card, .view-in .ev-card,
+  .tower-row, .toast.on, .ev-stage-bump, .event-tier { animation: none !important; }
+  .big-bar .live:not(.idle) i { animation: none !important; }
 }

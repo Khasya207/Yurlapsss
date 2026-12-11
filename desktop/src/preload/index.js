@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('yurlapsShell', {
   /** layar penuh untuk TV pit */
   toggleFullscreen: () => ipcRenderer.send('yurlaps:toggle-fullscreen'),
   isFullscreen: () => ipcRenderer.invoke('yurlaps:is-fullscreen'),
+  /** Ambil kembali fokus keyboard setelah dialog native Windows (print/UAC). */
+  refocus: () => ipcRenderer.send('yurlaps:refocus'),
   onFullscreenChanged: (cb) => {
     ipcRenderer.on('yurlaps:fullscreen', (_e, value) => cb(value));
   },

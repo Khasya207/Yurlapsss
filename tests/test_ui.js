@@ -175,9 +175,9 @@ function appHarness(overrides={},options={}){
   else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}
   return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
- const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
+ const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(quick,context);
- return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,getRace:()=>now};
+ return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -185,7 +185,12 @@ test('production UI boots from actual session payload, finish cancel stays live,
  h.nodes.get('btnFinish').onclick();assert.equal(h.nodes.get('modalFinish').hidden,false);
  h.nodes.get('finishCancel').onclick();assert.equal(h.getRace().status,'live');assert.ok(!h.calls.includes('/api/race/finish'));
  await h.nodes.get('finishSave').onclick();assert.equal(h.getRace().status,'done');assert.equal(h.nodes.get('modalSave').hidden,false);
- await h.nodes.get('saveOk').onclick();assert.equal(h.getRace().status,'done');assert.equal(h.nodes.get('btnReset').style.display,'');assert.ok(!h.calls.includes('/api/race/reset'));
+ const saveClick=h.nodes.get('saveOk').onclick();
+ assert.equal(h.nodes.get('modalConfirm').hidden,false);
+ assert.match(h.nodes.get('confirmMessage').textContent,/Tetap simpan sesi kosong/);
+ h.nodes.get('confirmOk').onclick();
+ await saveClick;
+ assert.equal(h.getRace().status,'done');assert.equal(h.nodes.get('btnReset').style.display,'');assert.ok(!h.calls.includes('/api/race/reset'));
  await h.nodes.get('btnClearLog').onclick();assert.ok(h.calls.includes('/api/race/log/clear'));assert.match(h.nodes.get('pLog').innerHTML,/Belum ada passing/);
  await h.nodes.get('btnReset').onclick();assert.equal(h.getRace().status,'idle');assert.ok(h.calls.includes('/api/race/reset'));
 });
@@ -382,7 +387,11 @@ test('driver card installs WinUSB with one click and rechecks the device',async(
  assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
  assert.equal(h.nodes.get('btnDriverInstall').disabled,false);
  assert.match(h.nodes.get('btnDriverInstall').title,/administrator/);
- await h.nodes.get('btnDriverInstall').onclick();
+ const install=h.nodes.get('btnDriverInstall').onclick();
+ assert.equal(h.nodes.get('modalConfirm').hidden,false);
+ assert.match(h.nodes.get('confirmMessage').textContent,/UAC/);
+ h.nodes.get('confirmOk').onclick();
+ await install;
  assert.deepEqual(h.driverInstalls,[{}]);
  assert.equal(h.nodes.get('toast').textContent,'Driver WinUSB berhasil dipasang.');
  assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
@@ -528,4 +537,63 @@ test('Event format picker, bump-up controls, regulations sheet, and recovery UI 
  assert.match(css,/@media print/);
  assert.match(css,/body > #modalRegulations/);
  assert.match(css,/#modalRegulations \.foot \{ display: none; \}/);
+});
+test('confirm dialog replaces native Windows dialogs and restores focus',async()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['modalConfirm','confirmTitle','confirmMessage','confirmMark','confirmInputField',
+  'confirmInputLabel','confirmInput','confirmInputHint','confirmError','confirmCancel','confirmOk'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/role="alertdialog"/);
+ assert.doesNotMatch(quick,/(^|[^.\w])(confirm|prompt)\s*\(/m,'tidak ada dialog native di quickrace.js');
+ const updates=fs.readFileSync(path.join(root,'updates.js'),'utf8');
+ assert.doesNotMatch(updates,/(^|[^.\w])(confirm|prompt)\s*\(/m,'tidak ada dialog native di updates.js');
+ assert.match(updates,/ui\.confirm\(/);
+ assert.match(quick,/function uiConfirm\(/);
+ assert.match(quick,/function uiPrompt\(/);
+
+ const h=appHarness();for(let i=0;i<12;i++)await settle();
+ const ui=h.context.window.YurLapsUI;
+ const answer=ui.confirm('Hapus data ini?',{title:'Hapus?',okLabel:'Hapus',danger:true});
+ assert.equal(h.nodes.get('modalConfirm').hidden,false);
+ assert.equal(h.nodes.get('confirmTitle').textContent,'Hapus?');
+ assert.equal(h.nodes.get('confirmMark').textContent,'!');
+ assert.equal(h.nodes.get('confirmOk').textContent,'Hapus');
+ assert.ok(h.nodes.get('confirmOk').classList.contains('danger'));
+ h.nodes.get('confirmCancel').onclick();
+ assert.equal(await answer,false);
+ assert.equal(h.nodes.get('modalConfirm').hidden,true);
+
+ const prompted=ui.prompt('Berapa menit?', '10', {label:'Durasi',inputType:'number',min:1,max:240,
+  validate:value => Number(value)>=1&&Number(value)<=240?'':'Isi 1 sampai 240 menit.'});
+ h.nodes.get('confirmInput').value='0';
+ h.nodes.get('confirmOk').onclick();
+ assert.equal(h.nodes.get('confirmError').hidden,false);
+ assert.match(h.nodes.get('confirmError').textContent,/1 sampai 240/);
+ assert.equal(h.nodes.get('modalConfirm').hidden,false);
+ h.nodes.get('confirmInput').value='15';
+ h.nodes.get('confirmOk').onclick();
+ assert.equal(await prompted,'15');
+ assert.equal(h.nodes.get('modalConfirm').hidden,true);
+
+ const escaped=ui.confirm('Lanjut?');
+ h.listeners.keydown[0]({key:'Escape',preventDefault(){}});
+ assert.equal(await escaped,false);
+});
+test('club refresh respects every modal and the shell exposes safe recovery',()=>{
+ assert.match(quick,/function modalOpen\(/);
+ assert.match(quick,/MODAL_IDS[\s\S]*'modalClass'[\s\S]*'modalConfirm'/);
+ assert.match(quick,/if\(clubRefreshBusy\|\|modalOpen\(\)\)return;/);
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ assert.match(html,/id="menuReload"/);
+ assert.match(quick,/\$\('menuReload'\)\.onclick=/);
+ assert.match(quick,/window\.location\.reload\(\)/);
+ assert.match(quick,/function refocusWindow\(/);
+ assert.match(quick,/setTimeout\(refocusWindow, 350\)/);
+ assert.match(quick,/visibilitychange/);
+ const main=fs.readFileSync(path.join(__dirname,'../desktop/src/main/index.js'),'utf8');
+ assert.match(main,/ipcMain\.on\('yurlaps:refocus'/);
+ assert.match(main,/input\.shift && k === 'r'/);
+ assert.match(main,/win\.webContents\.reload\(\)/);
+ const preload=fs.readFileSync(path.join(__dirname,'../desktop/src/preload/index.js'),'utf8');
+ assert.match(preload,/refocus: \(\) => ipcRenderer\.send\('yurlaps:refocus'\)/);
 });
