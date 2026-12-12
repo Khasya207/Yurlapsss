@@ -22,6 +22,7 @@ from app.events import (
     find_stage,
     format_summary,
     normalize_format,
+    project_public_results,
     publish_event,
     published_best_laps,
     qualifying_standings,
@@ -951,6 +952,34 @@ class EventBumpUpTests(unittest.TestCase):
 
 
 class EventPublishTests(unittest.TestCase):
+    def test_live_projection_updates_without_publication(self):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 2
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        event = _event(fmt, entries=2)
+        event["stages"] = build_stages(event)
+        self.assertEqual(len(event["stages"]), 2)
+        first, second = event["stages"]
+        rows = [_result("e1", 1, best_ms=9000),
+                _result("e2", 2, status="DNF", best_ms=10000)]
+        first["status"] = "saved"
+        project_public_results(event, {first["id"]: rows}, [])
+        self.assertIsNone(event.get("published_at"))
+        self.assertEqual(event["results_state"], "live")
+        self.assertIsNotNone(event["results_updated_at"])
+        self.assertTrue(event["published_qualifying"])
+
+        second["status"] = "saved"
+        project_public_results(event, {first["id"]: rows,
+                                       second["id"]: rows}, [])
+        self.assertEqual(event["results_state"], "final")
+        self.assertEqual(event["status"], "completed")
+        self.assertTrue(event["published_stages"])
+
+        project_public_results(event, {}, [])
+        self.assertIsNone(event["results_state"])
+
     def test_publish_projection_uses_saved_results_and_valid_laps(self):
         fmt = default_format("3q3f")
         fmt["phases"] = [fmt["phases"][0]]

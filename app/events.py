@@ -953,6 +953,19 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
     else:
         registration_closed_at = None
 
+    results_state = raw.get("results_state")
+    if results_state not in (None, "", "live", "final"):
+        raise EventError("Status hasil Event tidak valid")
+    results_state = str(results_state) if results_state in ("live", "final") else None
+    results_updated_at = raw.get("results_updated_at")
+    if results_updated_at not in (None, ""):
+        try:
+            results_updated_at = float(results_updated_at)
+        except (TypeError, ValueError, OverflowError):
+            raise EventError("Waktu pembaruan hasil Event tidak valid")
+    else:
+        results_updated_at = None
+
     return {
         "schema_version": max(1, schema_version),
         "id": eid,
@@ -971,9 +984,12 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
         "settings": settings,
         "standings": _copy(raw.get("standings") or []),
         "published_standings": _copy(raw.get("published_standings") or []),
+        "published_qualifying": _copy(raw.get("published_qualifying") or []),
         "published_stages": _copy(raw.get("published_stages") or []),
         "published_best_laps": _copy(raw.get("published_best_laps") or []),
         "published_at": published_at,
+        "results_state": results_state,
+        "results_updated_at": results_updated_at,
         "registration_closed_at": registration_closed_at,
         "revision": max(0, revision),
     }
@@ -2462,6 +2478,73 @@ def published_best_laps(event: dict, laps: list) -> list:
         item["best_ms"], item["name"].casefold(), item["entry_id"]))
 
 
+def project_public_results(event: dict, results_by_stage: Optional[dict] = None,
+                           laps: Optional[list] = None, *,
+                           final: Optional[bool] = None,
+                           updated_at: Optional[float] = None) -> dict:
+    """Rebuild the anonymous-safe results snapshot after any result change.
+
+    Unlike :func:`publish_event` this never freezes the Event.  Every saved
+    stage, reset, correction or withdrawal refreshes the projection so the
+    website can show live standings without a publish button.  ``final`` is
+    automatic when every session has a saved result.
+    """
+    if results_by_stage is None:
+        results_by_stage = {}
+    stages = [stage for stage in (event.get("stages") or [])
+              if str(stage.get("id") or "")]
+    saved_ids = {str(stage.get("id")) for stage in stages
+                 if str(stage.get("status") or "") in SAVED_STAGE_STATUSES
+                 and results_by_stage.get(str(stage.get("id")))}
+    has_results = bool(saved_ids)
+    if final is None:
+        final = bool(stages) and all(
+            str(stage.get("status") or "") in SAVED_STAGE_STATUSES
+            and str(stage.get("id")) in saved_ids
+            for stage in stages)
+    final = bool(final and has_results)
+    entries = {str(item.get("id")): item
+               for item in (event.get("entries") or [])}
+    active_ids = {str(item.get("id")) for item in (event.get("entries") or [])
+                  if str(item.get("status") or "registered")
+                  not in INACTIVE_ENTRY_STATUSES}
+    class_names = {str(item.get("id")): str(item.get("name") or "")
+                   for item in (event.get("classes") or [])}
+
+    def public_rows(rows: list) -> list:
+        output = []
+        for row in rows or []:
+            entry_id = str(row.get("entry_id") or "")
+            if entry_id and entry_id not in active_ids:
+                continue
+            item = _copy(row)
+            entry = entries.get(entry_id) or {}
+            item["name"] = str(entry.get("name") or "")
+            item["nick"] = str(entry.get("nick") or "")
+            class_id = str(item.get("class_id") or "")
+            item["class_name"] = class_names.get(
+                class_id, str(item.get("class_name") or ""))
+            output.append(item)
+        return output
+
+    now = float(updated_at if updated_at is not None else time.time())
+    event["published_qualifying"] = public_rows(
+        qualifying_standings(event, results_by_stage) if has_results else [])
+    event["published_standings"] = public_rows(
+        event_standings(event, results_by_stage) if has_results else [])
+    event["published_stages"] = _published_stage_projection(
+        event, results_by_stage)
+    event["published_best_laps"] = [
+        row for row in published_best_laps(event, laps or [])
+        if not row.get("entry_id") or str(row.get("entry_id")) in active_ids
+    ]
+    event["results_state"] = "final" if final else ("live" if has_results else None)
+    event["results_updated_at"] = now if has_results else None
+    if final:
+        event["status"] = "completed"
+    return event
+
+
 def publish_event(event: dict, results_by_stage: Optional[dict] = None,
                   laps: Optional[list] = None,
                   published_at: Optional[float] = None) -> dict:
@@ -2511,15 +2594,14 @@ def publish_event(event: dict, results_by_stage: Optional[dict] = None,
         entry = entries.get(str(row.get("entry_id") or "")) or {}
         row["name"] = str(entry.get("name") or "")
         row["nick"] = str(entry.get("nick") or "")
-    event["published_standings"] = standings
-    event["published_stages"] = _published_stage_projection(event, results_by_stage)
-    event["published_best_laps"] = published_best_laps(event, laps or [])
     now = float(published_at if published_at is not None else time.time())
     event["status"] = "completed"
     event["published_at"] = now
     for stage in event["stages"]:
         if stage.get("status") in ("saved", "locked"):
             stage["status"] = "published"
+    project_public_results(event, results_by_stage, laps, final=True,
+                           updated_at=now)
     return event
 
 

@@ -639,6 +639,17 @@ def _event_state(store, event_id: str):
     return event, results, by_stage, standings, qualifying
 
 
+def _project_event_public(store, event: dict) -> dict:
+    """Refresh the anonymous-safe live results snapshot for an Event."""
+    from .events import project_public_results
+    event_id = str(event.get("id") or "")
+    results = store.event_stage_results(event_id)
+    by_stage = {str(result.get("stage_id")): result.get("rows") or []
+                for result in results}
+    laps = store.event_laps(event_id, valid_only=True)
+    return project_public_results(event, by_stage, laps)
+
+
 def make_handler(ctx: AppContext):
     cfg = ctx.cfg
     engine = ctx.engine
@@ -1319,9 +1330,11 @@ def make_handler(ctx: AppContext):
                         # save: stages, cached/published results, status and
                         # registration metadata.
                         for key in ("stages", "status", "standings",
-                                    "published_standings", "published_stages",
-                                    "published_best_laps", "published_at",
-                                    "entry_conflicts", "registration_closed_at"):
+                                    "published_standings", "published_qualifying",
+                                    "published_stages", "published_best_laps",
+                                    "published_at", "results_state",
+                                    "results_updated_at", "entry_conflicts",
+                                    "registration_closed_at"):
                             if schedule_cleared and key in (
                                     "stages", "status", "standings"):
                                 continue
@@ -1380,6 +1393,7 @@ def make_handler(ctx: AppContext):
                                             f"{exc}")
                         promote_ready_stages(event)
                         refresh_event_status(event)
+                        _project_event_public(ctx.club, event)
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(400, str(exc))
@@ -2260,6 +2274,7 @@ def make_handler(ctx: AppContext):
                 auto_seed_stages(event, by_stage)
                 promote_ready_stages(event)
                 refresh_event_status(event)
+                _project_event_public(ctx.club, event)
                 ctx.club.save_event(event)
                 if active_match:
                     try:
@@ -2304,6 +2319,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 promote_ready_stages(event)
                 refresh_event_status(event)
+                _project_event_public(ctx.club, event)
                 saved = ctx.club.save_event(event)
                 if active_match:
                     ctx.active_event = None
@@ -2384,6 +2400,7 @@ def make_handler(ctx: AppContext):
                     ctx.club.delete_event_stage_result(event_id, current)
                 promote_ready_stages(event)
                 refresh_event_status(event)
+                _project_event_public(ctx.club, event)
                 saved = ctx.club.save_event(event)
                 if active_match:
                     try:

@@ -1,8 +1,9 @@
 # YurLaps Event Specification
 
-Status: kontrak implementasi app-first (v1.0). Dokumen ini adalah acuan
-perilaku aplikasi. Redesign website dan sinkronisasi lintas perangkat
-dikerjakan setelah alur Event di aplikasi stabil.
+Status: kontrak implementasi v1.1. Aplikasi desktop tetap otoritas penuh atas
+setup, timing, skor, dan koreksi Event. Website hanya menangani pendaftaran
+online dan tampilan publik. Hasil live diproyeksikan otomatis tanpa tombol
+publikasi.
 
 ## 1. Konsep
 
@@ -29,7 +30,7 @@ Event
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "id": "event-...",
   "club_id": "club-...",
   "name": "Club Race #4",
@@ -80,10 +81,13 @@ Event
     "online_registration": false
   },
   "standings": [],
+  "published_qualifying": [],
   "published_standings": [],
   "published_stages": [],
   "published_best_laps": [],
   "published_at": null,
+  "results_state": null,
+  "results_updated_at": null,
   "registration_closed_at": null,
   "revision": 1
 }
@@ -91,8 +95,17 @@ Event
 
 - Draft boleh belum punya track, kelas, atau peserta. Validasi baru dilakukan
   saat jadwal dibuat dan saat sesi dimulai.
-- `track.local_id` dan `track.remote_id` disimpan berpasangan. Event dari
-  website nanti boleh memakai track yang belum ada di aplikasi.
+- Siklus status Event: `draft` → `registration` → `registration_closed` →
+  `scheduled` → `running` → `completed`. `registration_closed_at` menutup
+  pendaftaran online lebih awal tanpa mengubah status.
+- `published_qualifying`, `published_standings`, `published_stages`, dan
+  `published_best_laps` adalah proyeksi publik yang dihitung ulang otomatis
+  dari hasil sesi dan lap valid. `results_state` bernilai `live` atau `final`;
+  `results_updated_at` mencatat waktu proyeksi terakhir diperbarui.
+- `published_at` hanya dipertahankan untuk Event lama. Event baru tidak
+  memerlukan publikasi dan tidak pernah dikunci oleh `published_at`.
+- `track.local_id` dan `track.remote_id` disimpan berpasangan. Event boleh
+  memakai track yang belum ada di katalog website.
 - `entries[].status`:
   - `registered` — baru mendaftar / menunggu approve.
   - `approved` — diterima, belum check-in.
@@ -125,7 +138,7 @@ UI Setup menampilkan template sebagai pilihan utama, bukan menu tersembunyi:
 Template hanya dapat diganti selama Event belum memiliki sesi. Setelah jadwal
 dibuat, pilihan format dikunci agar sesi dan hasil yang sudah ada tidak
 berubah; operator harus menghapus jadwal lebih dulu. Template juga terkunci
-saat Event sudah dipublikasikan atau sedang menjadi Event aktif.
+saat Event sedang aktif atau sudah selesai.
 
 Di bawah template, UI menampilkan **perkiraan lapangan** per kelas yang
 dihitung langsung dari peserta aktif: jumlah grup/ronde, jumlah final
@@ -472,21 +485,43 @@ RaceEngine → event_stage_result/event_lap → kartu Event
 - Keduanya tidak masuk Riwayat Quick Race.
 - Klasemen selalu dihitung ulang dari hasil sesi; tidak ada dokumen klasemen
   terpisah.
-- Rencana sinkronisasi: push hasil per sesi sebagai **provisional**; data
-  resmi hanya dikirim saat Event dipublikasikan.
-- Publish backend menolak Event yang belum lengkap: semua sesi harus
-  `saved`/`locked`/`published`, setiap sesi harus memiliki hasil, dan
-  klasemen harus mencakup setiap kelas aktif.
-- `Publikasikan` disembunyikan dari UI sampai kontrak website siap.
-- Endpoint publish dan proyeksi publik tetap ada di backend, tetapi belum
-  dipakai alur aplikasi.
-- Kendala website yang masih terbuka: RPC `apply_club_event` mengharapkan
-  `class_id` UUID, sedangkan aplikasi memakai ID seperti `cls-...`; status
-  website juga belum mengenal `registration_closed`/`scheduled`.
+- Proyeksi publik diperbarui otomatis setiap kali sesi disimpan, direset,
+  dibatalkan, atau dokumen Event disimpan. Tidak ada tombol publikasi.
+- `project_public_results()` membangun `published_standings`,
+  `published_qualifying`, `published_stages`, dan `published_best_laps` dari
+  hasil sesi dan lap valid.
+- `results_state` bernilai `live` selama sudah ada hasil tetapi belum semua
+  sesi selesai, lalu menjadi `final` otomatis ketika semua sesi tersimpan dan
+  memiliki hasil. Saat final, status Event menjadi `completed`.
+- `publish_event()` dan `published_at` hanya dipertahankan untuk kompatibilitas
+  Event lama; alur baru tidak memanggilnya.
+- Entri publik hanya mencakup `registered`, `approved`, dan `checked_in`.
+  Entri `withdrawn` dan `rejected` tidak pernah muncul di proyeksi, detail,
+  maupun feed.
+- Proyeksi membuang transponder, account ID, dan data pribadi lain sebelum
+  dokumen dikirim ke website.
+
+### Kontrak website
+
+- Website memakai RPC `save_club_event`, `list_visible_club_events`,
+  `list_public_club_events`, `get_public_club_event`, `apply_club_event`, dan
+  `withdraw_club_event_entry`.
+- `apply_club_event` menerima `p_class_id text`, sehingga ID kelas desktop
+  seperti `cls-...` valid.
+- Status Event di website sama dengan desktop: `draft`, `registration`,
+  `registration_closed`, `scheduled`, `running`, `completed`.
+- Draft dan Event milik club privat tidak muncul di feed global.
+- Feed publik membagi Event menjadi bagian pendaftaran dibuka, akan datang,
+  live, dan selesai. Lokasi hanya ditampilkan bila tersedia; Event tidak
+  dikelompokkan berdasarkan lokasi.
+- Website menyediakan ekspor PDF dan CSV peserta, hasil, serta klasemen. CSV
+  memakai BOM UTF-8, pemisah titik koma, dan CRLF agar terbuka rapi di Excel.
+- Batas lingkup: tanpa notifikasi, tanpa admin Event di web, tanpa
+  kejuaraan/series, dan tanpa waitlist/kapasitas.
 
 ## 6. Kontrak Live
 
-Payload publik minimal (untuk website nanti):
+Payload publik minimal untuk halaman live club dan Event:
 
 ```json
 {
@@ -557,3 +592,11 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
     jadwal dibuat.
 24. Lembar regulasi bump-up memuat jumlah final, ukuran grid, aturan FIN/DNF,
     dan urutan klasemen A → B non-bumper → C non-bumper.
+25. Satu sesi disimpan tanpa publikasi → `results_state = live`, klasemen live
+    terisi, dan `published_at` tetap `null`.
+26. Semua sesi tersimpan → `results_state = final` dan status Event menjadi
+    `completed` otomatis.
+27. Entri `withdrawn`/`rejected` tidak muncul di proyeksi publik; transponder
+    dan account ID tidak pernah bocor ke payload anonim.
+28. Reset atau pembatalan hasil mengembalikan proyeksi ke kondisi terbaru
+    tanpa mengubah data Event lain.
