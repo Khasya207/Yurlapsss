@@ -1027,6 +1027,7 @@ class EventPublishTests(unittest.TestCase):
         self.assertEqual([row["entry_id"] for row in published["results"]],
                          ["e1", "e2"])
         self.assertEqual(published["class_name"], "1/10 Buggy")
+        self.assertEqual(published["phase_id"], stage["phase_id"])
         self.assertEqual(published["results"][0]["name"], "Driver 1")
         self.assertEqual(published["results"][0]["nick"], "")
         self.assertEqual(len(event["published_best_laps"]), 2)

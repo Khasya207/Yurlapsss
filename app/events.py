@@ -2429,6 +2429,7 @@ def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
             "sequence": int(stage.get("sequence") or 0),
             "class_id": str(stage.get("class_id") or ""),
             "class_name": class_names.get(str(stage.get("class_id") or ""), ""),
+            "phase_id": str(stage.get("phase_id") or ""),
             "status": "published" if saved else str(stage.get("status") or "planned"),
             "entry_ids": [str(value) for value in (stage.get("entry_ids") or [])],
             "saved_at": stage.get("saved_at"),
