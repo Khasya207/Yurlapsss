@@ -1483,6 +1483,7 @@ def make_handler(ctx: AppContext):
                     event["registration_closed_at"] = time.time()
                     promote_ready_stages(event)
                     refresh_event_status(event)
+                    _project_event_public(ctx.club, event)
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(400, str(exc))
@@ -1511,6 +1512,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 promote_ready_stages(event)
                 refresh_event_status(event)
+                _project_event_public(ctx.club, event)
                 saved = ctx.club.save_event(event)
                 _, result_rows, _, standings, qualifying = _event_state(
                     ctx.club, event_id)
@@ -1563,6 +1565,7 @@ def make_handler(ctx: AppContext):
                     "locked_at": None,
                 }
                 stage["status"] = "ready" if requested else "planned"
+                _project_event_public(ctx.club, event)
                 saved = ctx.club.save_event(event)
                 _, result_rows, _, standings, qualifying = _event_state(
                     ctx.club, event_id)
@@ -1617,6 +1620,7 @@ def make_handler(ctx: AppContext):
                     activate_stage(event, stage_id)
                     if event.get("status") not in ("running", "completed"):
                         event["status"] = "scheduled"
+                    _project_event_public(ctx.club, event)
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(409, str(exc))
@@ -1646,6 +1650,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, "Event sudah dipublikasikan")
                 try:
                     deactivate_stage(event, stage_id)
+                    _project_event_public(ctx.club, event)
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(409, str(exc))
@@ -2078,6 +2083,7 @@ def make_handler(ctx: AppContext):
                                   if str(item.get("id")) == stage_id), None)
                     if stage and str(stage.get("status")) == "live":
                         stage["status"] = "review"
+                    _project_event_public(ctx.club, event)
                     ctx.club.save_event(event)
                     if getattr(ctx, "cloud", None) is not None:
                         ctx.cloud.wake.set()
@@ -2140,6 +2146,7 @@ def make_handler(ctx: AppContext):
                     ctx.race.set_cfg(race_cfg)
                     ctx.race.set_peserta(peserta)
                     snap = ctx.race.mulai()
+                    _project_event_public(ctx.club, event)
                     ctx.club.save_event(event)
                     if getattr(ctx, "cloud", None) is not None:
                         ctx.cloud.wake.set()

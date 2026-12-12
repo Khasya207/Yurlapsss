@@ -952,6 +952,16 @@ class EventBumpUpTests(unittest.TestCase):
 
 
 class EventPublishTests(unittest.TestCase):
+    def test_projection_exposes_schedule_before_results(self):
+        fmt = default_format("3q3f")
+        event = _event(fmt, entries=2)
+        event["stages"] = build_stages(event)
+        project_public_results(event, {}, [])
+        self.assertIsNone(event.get("results_state"))
+        self.assertEqual(len(event["published_stages"]), len(event["stages"]))
+        self.assertEqual(event["published_stages"][0]["results"], [])
+        self.assertFalse(event["published_standings"])
+
     def test_live_projection_updates_without_publication(self):
         fmt = default_format("3q3f")
         fmt["phases"] = [fmt["phases"][0]]
