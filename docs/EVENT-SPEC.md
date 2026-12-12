@@ -101,6 +101,7 @@ Event
 - `published_qualifying`, `published_standings`, `published_stages`, dan
   `published_best_laps` adalah proyeksi publik yang dihitung ulang otomatis
   dari hasil sesi dan lap valid. `results_state` bernilai `live` atau `final`;
+  nilainya `null` selama jadwal sudah ada tetapi belum ada hasil sesi.
   `results_updated_at` mencatat waktu proyeksi terakhir diperbarui.
 - `published_at` hanya dipertahankan untuk Event lama. Event baru tidak
   memerlukan publikasi dan tidak pernah dikunci oleh `published_at`.
@@ -600,3 +601,5 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
     dan account ID tidak pernah bocor ke payload anonim.
 28. Reset atau pembatalan hasil mengembalikan proyeksi ke kondisi terbaru
     tanpa mengubah data Event lain.
+29. Jadwal sudah diproyeksikan ke `published_stages` tetapi belum ada hasil →
+    `results_state` tetap `null`; website menampilkan jadwal tanpa label live.
