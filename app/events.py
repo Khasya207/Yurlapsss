@@ -803,7 +803,7 @@ def event_regulations(event: dict) -> dict:
         "lines": [
             "Peserta harus check-in dan disetujui sebelum sesi dimulai.",
             "Semua sesi harus selesai dan disimpan sebelum hasil Event "
-            "dipublikasikan.",
+            "tampil sebagai final di website.",
             "Final selalu dihasilkan dari kualifikasi; tidak ada pengisian "
             "peserta final secara manual.",
         ],
@@ -2032,9 +2032,9 @@ def promote_ready_stages(event: dict) -> dict:
 def refresh_event_status(event: dict) -> dict:
     """Derive the race-day Event status from its stage state.
 
-    ``completed`` is not only a publishing flag: an Event whose every stage
-    has been saved is finished even before the result is published on the
-    website.  Resetting a stage re-opens a completed Event.
+    ``completed`` is derived automatically: an Event whose every stage has
+    been saved is finished, and the public projection marks its results final.
+    Resetting a stage re-opens a completed Event.
     """
     if event.get("published_at"):
         event["status"] = "completed"
