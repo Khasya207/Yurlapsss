@@ -1397,6 +1397,8 @@ def make_handler(ctx: AppContext):
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(400, str(exc))
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 return self._json({"ok": True, "event": saved,
                                    "schedule_cleared": schedule_cleared})
 
@@ -1618,6 +1620,8 @@ def make_handler(ctx: AppContext):
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(409, str(exc))
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 ctx.event_stage = {"event_id": event_id, "stage_id": stage_id}
                 ctx.bus.publish({"kind": "event_stage_active",
                                  "at": time.time(), "event_id": event_id,
@@ -1645,6 +1649,8 @@ def make_handler(ctx: AppContext):
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(409, str(exc))
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 selected = getattr(ctx, "event_stage", None) or {}
                 if (str(selected.get("event_id")) == event_id
                         and str(selected.get("stage_id")) == stage_id):
@@ -2073,6 +2079,8 @@ def make_handler(ctx: AppContext):
                     if stage and str(stage.get("status")) == "live":
                         stage["status"] = "review"
                     ctx.club.save_event(event)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
                 if getattr(ctx, "active_event", None):
                     ctx.active_event["stage_status"] = (
                         "review" if ctx.race.status == "done" else "live")
@@ -2133,6 +2141,8 @@ def make_handler(ctx: AppContext):
                     ctx.race.set_peserta(peserta)
                     snap = ctx.race.mulai()
                     ctx.club.save_event(event)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
                     class_name = next(
                         (str(item.get("name") or "") for item in (event.get("classes") or [])
                          if str(item.get("id")) == str(stage.get("class_id"))), "")
@@ -2286,6 +2296,8 @@ def make_handler(ctx: AppContext):
                     except ValueError:
                         pass
                     ctx.active_event = None
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 _, _, _, standings, qualifying = _event_state(ctx.club, event_id)
                 return self._json({"ok": True, "event": event, "result": result,
                                    "standings": standings,
@@ -2328,6 +2340,8 @@ def make_handler(ctx: AppContext):
                         and str(selected.get("stage_id")) == stage_id):
                     ctx.event_stage = None
                 ctx.tick()
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 _, result_rows, _, standings, qualifying = _event_state(
                     ctx.club, event_id)
                 return self._json({"ok": True, "event": saved,
@@ -2415,6 +2429,8 @@ def make_handler(ctx: AppContext):
                     ctx.event_stage = None
                 ctx.bus.publish({"kind": "event_stage_reset", "at": time.time(),
                                  "event_id": event_id, "stage_id": stage_id})
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 return self._json({"ok": True, "event": saved})
 
             if path == "/api/race/track":
