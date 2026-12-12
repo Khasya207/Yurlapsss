@@ -503,9 +503,9 @@ RaceEngine → event_stage_result/event_lap → kartu Event
 
 ### Kontrak website
 
-- Website memakai RPC `save_club_event`, `list_visible_club_events`,
+- Website memakai RPC `list_visible_club_events`,
   `list_public_club_events`, `get_public_club_event`, `apply_club_event`, dan
-  `withdraw_club_event_entry`.
+  `withdraw_club_event_entry`. `save_club_event` hanya dipakai desktop.
 - `apply_club_event` menerima `p_class_id text`, sehingga ID kelas desktop
   seperti `cls-...` valid.
 - Status Event di website sama dengan desktop: `draft`, `registration`,
