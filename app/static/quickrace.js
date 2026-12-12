@@ -110,6 +110,7 @@ const DATA = {
   eventResults:[], eventStandings:[], eventQualifying:[], eventDirty:false,
   eventStageLaps:{}, eventStageLapsPending:{},
   eventTab:'setup', eventClassFilter:null, eventBusy:false,
+  eventStandingsView:{classId:null, qualifyingOpen:false, blocks:{}},
   eventStageFilter:'all', eventTimingStage:null, eventStageSelected:null,
   classCatalogOpen:false, classDraft:null, classEditingId:null,
   eventCheckin:null, eventTimingRenderKey:'', eventCheckinPollAt:0,
@@ -2904,6 +2905,7 @@ async function openEvent(eventId){
   DATA.eventDirty = false;
   DATA.eventTab = 'setup';
   DATA.eventClassFilter = null;
+  DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
   DATA.eventTimingStage = data.active_event?.stage_id || null;
   DATA.eventCheckin = null;
   DATA.eventTimingRenderKey = '';
@@ -2950,6 +2952,8 @@ async function closeEventDetail(force){
   DATA.eventTimingStage = null;
   DATA.eventStageSelected = null;
   DATA.eventCheckin = null;
+  DATA.eventClassFilter = null;
+  DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
   $('eventDetailPane').hidden = true;
   $('eventListPane').hidden = false;
   renderEventList();
@@ -4635,114 +4639,1280 @@ async function handleEventPracticeAutoEnd(){
   /* Practice is not part of Events anymore. Kept for the old timer caller. */
 }
 
-function renderEventStandings(){
-  const event = DATA.eventCurrent;
-  if(!event) return;
-  const classes = event.classes || [];
-  const qualifyPhase = (event.format?.phases || []).find(phase => phase.kind === 'qualifying');
-  const finalPhase = (event.format?.phases || []).find(phase => phase.kind === 'final');
-  const hasFinal = !!finalPhase;
-  if(classes.length > 1 && DATA.eventClassFilter == null) DATA.eventClassFilter = 'all';
-  const filter = DATA.eventClassFilter || 'all';
-  const rows = (DATA.eventStandings || []).filter(row =>
-    filter === 'all' || String(row.class_id) === String(filter));
-  const qualifyRows = (DATA.eventQualifying || []).filter(row =>
-    filter === 'all' || String(row.class_id) === String(filter));
-  const showClassColumn = filter === 'all' && classes.length > 1;
-  const classButtons = classes.length > 1
-    ? `<div class="event-class-filter">
-        <button type="button" class="${filter === 'all' ? 'on' : ''}" data-ev-class-filter="all">Semua kelas</button>
-        ${classes.map(klass => `<button type="button" class="${String(filter) === String(klass.id) ? 'on' : ''}"
-          data-ev-class-filter="${esc(klass.id)}">${esc(klass.name)}</button>`).join('')}
-      </div>` : '';
-  let html = `<div class="event-standings-head">${classButtons}
-    <span class="note" style="margin-left:auto">Klasemen Event mengikuti posisi akhir final.</span></div>`;
+/* ---------------------------------------------------------------------------
+   Event standings presentation.  The desktop app remains the scoring
+   authority; these helpers only arrange the saved results the same way the
+   public website does: class chips, complete per-round tables, a points
+   matrix, charts and the classification rules.
+   ------------------------------------------------------------------------ */
+const EVENT_CHART_COLORS = ['#6db3ff', '#ffb866', '#55e6b8', '#c79bff',
+  '#ff7f9f', '#ffe066', '#76dcff', '#ff9f6e'];
+const EVENT_TIEBREAK_HINT = {
+  points: 'Poin terendah dari satu ronde yang dihitung.',
+  second_points: 'Poin terendah kedua dari ronde yang dihitung.',
+  third_points: 'Poin terendah ketiga dari ronde yang dihitung.',
+  best_round_time: 'Lap dan waktu tempuh pada ronde dengan hasil terbaik.',
+  second_round_time: 'Lap dan waktu tempuh pada ronde terbaik kedua.',
+  best_finish: 'Posisi finis paling depan di ronde yang dihitung.',
+  best_finish_time: 'Waktu finis dari posisi finis terbaik.',
+  second_finish_time: 'Waktu finis dari posisi finis terbaik kedua.',
+  wins: 'Jumlah kemenangan di ronde yang dihitung.',
+  seed: 'Urutan awal dari pendaftaran atau kualifikasi.',
+  best_lap: 'Satu lap tercepat sepanjang ronde yang dihitung.',
+  second_best_lap: 'Lap tercepat kedua.',
+  third_best_lap: 'Lap tercepat ketiga.'
+};
+const EVENT_DEFAULT_TIEBREAK = {
+  qualifying: ['points', 'second_points', 'third_points', 'best_round_time',
+    'second_round_time', 'best_lap', 'second_best_lap', 'third_best_lap', 'seed'],
+  heat: ['points', 'wins', 'best_finish', 'best_lap', 'second_best_lap'],
+  final: ['best_finish', 'best_finish_time', 'second_finish_time', 'wins', 'seed']
+};
 
-  if(qualifyPhase && qualifyRows.length){
-    const qChips = row => (row.results || []).map(item => {
-      const status = String(item.status || 'FIN').toUpperCase();
-      const detail = status === 'FIN'
-        ? 'P' + Number(item.scored_position || item.position || 0)
-        : status;
-      const points = item.points != null ? ' · ' + Number(item.points) : '';
-      return `<span class="event-q-chip${item.dropped ? ' dropped' : ''}${status !== 'FIN' ? ' penalty' : ''}"
-        title="${item.dropped ? 'Hasil di-drop' : 'Ronde kualifikasi'}">Q${Number(item.round) || 1}${esc(item.group || '')} ${esc(detail)}${points}</span>`;
-    }).join('');
-    const qBody = qualifyRows.map((row, index) => {
-      const entry = eventEntry(event, row.entry_id);
-      const position = Number(row.position) || index + 1;
-      return `<tr class="${position === 1 ? 'tq-row' : ''}">
-        <td class="event-pos">${position}</td>
-        <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}</b>
-          <small>${esc(entry?.name || '')}${entry?.transponder ? ' · TP ' + esc(entry.transponder) : ''}</small>
-          <div class="event-q-chips">${qChips(row)}</div></td>
-        ${showClassColumn ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
-        <td class="r">${fmtLap(row.best_lap)}</td>
-        <td class="r">${row.points == null ? '—' : Number(row.points)}</td>
-      </tr>`;
-    }).join('');
-    html += `<section class="event-provisional">
-      <div class="event-provisional-head">
-        <b>Kualifikasi sementara</b>
-        <span class="event-provisional-badge">TQ</span>
-        <span class="note">Poin kualifikasi hanya menentukan urutan dan grid final.</span>
-      </div>
-      <div class="event-provisional-body">
-        <div style="overflow:auto">
-          <table class="event-standings-table event-qualifying-table">
-            <thead><tr><th>#</th><th>Driver</th>
-              ${showClassColumn ? '<th>Kelas</th>' : ''}
-              <th class="r">Best lap</th><th class="r">Poin Q</th></tr></thead>
-            <tbody>${qBody}</tbody>
-          </table>
-        </div>
-      </div>
+function eventStandingsEnabledPhases(format){
+  return ((format && format.phases) || []).filter(phase =>
+    phase && phase.enabled !== false);
+}
+function eventStandingsPhase(format, kind){
+  return eventStandingsEnabledPhases(format).find(phase =>
+    phase.kind === kind) || null;
+}
+function eventStandingsKindPhase(event, kind){
+  return eventStandingsPhase(event && event.format, kind);
+}
+function eventIsBumpUp(phase){
+  return phase?.kind === 'final' && Boolean(phase?.bump_up?.enabled);
+}
+function eventRoundCode(kind, round, group, phase){
+  if(kind === 'final' && eventIsBumpUp(phase))
+    return 'F' + String(group || 'A').toUpperCase();
+  if(kind === 'qualifying') return 'Q' + (Number(round) || 1);
+  if(kind === 'heat') return 'H' + (Number(round) || 1);
+  return 'F' + (Number(round) || 1);
+}
+function eventRoundLabel(kind, round, group, phase){
+  if(kind === 'final' && eventIsBumpUp(phase))
+    return 'Final ' + String(group || 'A').toUpperCase();
+  if(kind === 'qualifying') return 'Kualifikasi ' + (Number(round) || 1);
+  if(kind === 'heat') return 'Heat ' + (Number(round) || 1);
+  return 'Final ' + (Number(round) || 1);
+}
+function eventRankBasis(rank){
+  if(rank === 'best') return 'best';
+  if(rank === 'top3') return 'top3';
+  if(rank === 'top5') return 'top5';
+  if(rank === 'consecutive3') return 'consecutive3';
+  if(rank === 'consecutive5') return 'consecutive5';
+  return 'time';
+}
+function eventClassificationRules(event, kind){
+  const phase = eventStandingsKindPhase(event, kind);
+  if(!phase) return null;
+  const points = phase.points || {};
+  const winner = Number(points.winner ?? 0);
+  const dnqMode = points.dnq_mode === 'penalty' ? 'penalty' : 'last';
+  const dnqPoints = dnqMode === 'penalty' ? Number(points.dnq_points ?? 0) : null;
+  const dropWorst = Math.max(0, Number(phase.drop?.worst || 0));
+  const configured = Array.isArray(phase.seed?.tiebreak)
+    ? phase.seed.tiebreak.filter(Boolean) : [];
+  const tiebreak = configured.length ? configured
+    : (EVENT_DEFAULT_TIEBREAK[kind] || []);
+  const criteria = [{
+    key: 'total',
+    label: 'Total poin',
+    hint: 'Jumlah poin dari hasil yang dihitung. Makin kecil makin baik.'
+  }, ...tiebreak.map(key => ({
+    key,
+    label: EVENT_TIEBREAK_LABEL[key] || String(key).replace(/_/g, ' '),
+    hint: EVENT_TIEBREAK_HINT[key] || ''
+  }))];
+  const staggerGap = Number(phase.stagger_gap_ms || 10000);
+  return {
+    phase,
+    kind,
+    name: phase.name || eventPhaseKindLabel(kind),
+    rank: phase.rank || 'result',
+    rankLabel: EVENT_RANK_LABEL[phase.rank] || phase.rank || 'Hasil sesi',
+    rankBasis: eventRankBasis(phase.rank),
+    winner,
+    pointsText: `P1 = ${winner}, P2 = 2, P3 = 3, dst.`,
+    dnqMode,
+    dnqPoints,
+    dnqText: dnqMode === 'penalty'
+      ? `DNS/DNQ = ${dnqPoints} poin`
+      : 'DNS/DNQ = poin posisi terakhir',
+    dropWorst,
+    dropText: dropWorst > 0
+      ? `${dropWorst} hasil terburuk dibuang`
+      : 'Semua hasil dihitung',
+    criteria,
+    tiebreakText: criteria.map(item => item.label).join(' → '),
+    bumpUp: eventIsBumpUp(phase),
+    bumpCount: Number(phase.bump_up?.count || 0),
+    startMode: phase.start_mode === 'staggered' ? 'staggered' : 'grid',
+    staggerGapMs: staggerGap,
+    startText: phase.start_mode === 'staggered'
+      ? phase.stagger_mode === 'auto'
+        ? `Bergiliran otomatis · ${Math.round(staggerGap / 1000)} detik`
+        : 'Bergiliran manual'
+      : 'Grid',
+    sessions: Number(phase.sessions || 0),
+    groupCount: Number(phase.groups?.count || 0)
+  };
+}
+function eventSafePosition(value){
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 && number < 100000000
+    ? number : null;
+}
+function eventStageResultMap(){
+  const map = {};
+  (DATA.eventResults || []).forEach(result => {
+    if(result && result.stage_id != null) map[String(result.stage_id)] = result;
+  });
+  return map;
+}
+function eventStandingsSummaryIndex(kind){
+  const source = kind === 'qualifying'
+    ? (DATA.eventQualifying || []) : (DATA.eventStandings || []);
+  const index = new Map();
+  source.forEach(row => {
+    (row.results || row.rounds || []).forEach(round => {
+      if(round && round.stage_id && row.entry_id){
+        index.set(String(round.stage_id) + ':' + String(row.entry_id), round);
+      }
+    });
+  });
+  return index;
+}
+function eventStandingsRoundRow(stage, raw, summaries, bump, synthetic){
+  const stageId = String(stage.id);
+  const entryId = String(raw.entry_id || '');
+  const summary = summaries.get(stageId + ':' + entryId) || {};
+  const position = eventSafePosition(summary.position ?? raw.position);
+  const scored = eventSafePosition(summary.scored_position ?? raw.scored_position)
+    || position;
+  const display = bump ? position : (scored || position);
+  const status = String((summary.status ?? raw.status)
+    || (synthetic ? 'DNS' : 'FIN')).toUpperCase();
+  return {
+    ...raw,
+    ...summary,
+    stage_id: stageId,
+    stage_name: stage.name || '',
+    stage_sequence: Number(stage.sequence) || 0,
+    round: Number(stage.round) || 0,
+    group: String(stage.group || ''),
+    kind: stage.kind,
+    class_id: String(stage.class_id || ''),
+    entry_id: entryId,
+    position: position || null,
+    scored_position: scored || null,
+    display_position: display || null,
+    points: Number(summary.points ?? raw.points ?? 0),
+    dropped: Boolean(summary.dropped ?? raw.dropped),
+    status,
+    best_ms: summary.best_ms ?? raw.best_ms ?? null,
+    total_ms: summary.total_ms ?? raw.total_ms ?? null,
+    laps: summary.laps ?? raw.laps ?? 0,
+    top3_ms: summary.top3_ms ?? raw.top3_ms ?? null,
+    top5_ms: summary.top5_ms ?? raw.top5_ms ?? null,
+    consecutive_ms: summary.consecutive_ms ?? raw.consecutive_ms ?? null,
+    consecutive5_ms: summary.consecutive5_ms ?? raw.consecutive5_ms ?? null
+  };
+}
+function eventRoundGroups(event, classId, kind){
+  const phase = eventStandingsKindPhase(event, kind);
+  if(!phase) return [];
+  const stages = (event.stages || []).filter(stage =>
+    String(stage.kind || eventPhaseById(event, stage.phase_id)?.kind || '')
+      === kind
+    && String(stage.class_id || '') === String(classId));
+  if(!stages.length) return [];
+  const summaries = eventStandingsSummaryIndex(kind);
+  const stored = eventStageResultMap();
+  const bump = eventIsBumpUp(phase);
+  const groups = new Map();
+  stages.forEach(stage => {
+    const round = Number(stage.round) || 1;
+    const group = String(stage.group || 'A');
+    const key = bump ? 'g:' + group : 'r:' + round;
+    if(!groups.has(key)){
+      groups.set(key, {key, round, group: bump ? group : '',
+        bump, stages: []});
+    }
+    groups.get(key).stages.push(stage);
+  });
+  return [...groups.values()].map(group => {
+    group.stages.sort((a, b) =>
+      (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
+    group.stageIds = group.stages.map(stage => String(stage.id));
+    group.shortLabel = eventRoundCode(kind, group.round, group.group, phase);
+    group.label = eventRoundLabel(kind, group.round, group.group, phase);
+    const rows = [];
+    let resultStages = 0;
+    group.stages.forEach(stage => {
+      const stageId = String(stage.id);
+      const storedResult = stored[stageId];
+      const hasResult = Object.prototype.hasOwnProperty.call(stored, stageId);
+      if(hasResult) resultStages += 1;
+      const present = new Set();
+      ((storedResult && storedResult.rows) || []).forEach(raw => {
+        present.add(String(raw.entry_id || ''));
+        rows.push(eventStandingsRoundRow(stage, raw, summaries, group.bump, false));
+      });
+      if(hasResult){
+        (stage.entry_ids || []).forEach(entryId => {
+          if(present.has(String(entryId))) return;
+          rows.push(eventStandingsRoundRow(stage, {entry_id: String(entryId)},
+            summaries, group.bump, true));
+        });
+      }
+    });
+    rows.sort((a, b) =>
+      (a.display_position || 100000000) - (b.display_position || 100000000)
+      || (Number(a.points) || 0) - (Number(b.points) || 0)
+      || String(a.entry_id || '').localeCompare(String(b.entry_id || '')));
+    group.rows = rows;
+    group.hasResults = resultStages > 0;
+    group.status = group.stages.every(stage =>
+      ['saved', 'locked', 'published'].includes(String(stage.status || '')))
+      ? 'saved' : resultStages ? 'live' : 'planned';
+    group.groups = [...new Set(rows.map(row => row.group).filter(Boolean))];
+    return group;
+  }).sort((a, b) =>
+    (Number(a.stages[0]?.sequence) || 0) - (Number(b.stages[0]?.sequence) || 0)
+    || String(a.shortLabel).localeCompare(String(b.shortLabel)));
+}
+function eventBuildColumns(phase, groups){
+  if(!groups.length) return [];
+  if(eventIsBumpUp(phase)){
+    return [{
+      key: 'final',
+      label: 'Final',
+      shortLabel: 'Final',
+      stageIds: groups.flatMap(group => group.stageIds),
+      groups: groups.map(group => group.key)
+    }];
+  }
+  return groups.map(group => ({
+    key: group.key,
+    label: group.label,
+    shortLabel: group.shortLabel,
+    stageIds: group.stageIds,
+    round: group.round,
+    group: group.group
+  }));
+}
+function eventBuildMatrix(standings, columns, stageMap){
+  const rows = (standings || []).map(row => {
+    const cells = {};
+    columns.forEach(column => {
+      const matches = (row.results || row.rounds || [])
+        .filter(round => column.stageIds.includes(String(round.stage_id)))
+        .sort((a, b) =>
+          (eventSafePosition(a.scored_position ?? a.position) || 100000000)
+          - (eventSafePosition(b.scored_position ?? b.position) || 100000000));
+      const cell = matches[0];
+      cells[column.key] = cell ? {
+        stage_id: String(cell.stage_id || ''),
+        points: cell.points !== null && cell.points !== undefined
+          ? Number(cell.points) : null,
+        dropped: Boolean(cell.dropped),
+        position: eventSafePosition(cell.scored_position ?? cell.position),
+        group_position: eventSafePosition(cell.position),
+        status: cell.status || '',
+        best_ms: cell.best_ms ?? null,
+        total_ms: cell.total_ms ?? null,
+        laps: cell.laps ?? null,
+        group: stageMap.get(String(cell.stage_id))?.group || ''
+      } : null;
+    });
+    const counted = Object.values(cells).filter(cell =>
+      cell && !cell.dropped && Number.isFinite(cell.points));
+    const points = row.points !== null && row.points !== undefined
+      ? Number(row.points)
+      : counted.reduce((sum, cell) => sum + cell.points, 0);
+    return {
+      ...row,
+      cells,
+      officialPosition: eventSafePosition(row.position) || 0,
+      points,
+      group: row.group
+        || Object.values(cells).find(cell => cell?.group)?.group || '',
+      tier: row.tier ?? null
+    };
+  }).sort((a, b) =>
+    (a.officialPosition || 100000000) - (b.officialPosition || 100000000));
+  const leader = rows.length
+    ? Math.min(...rows.map(row => row.points)) : 0;
+  rows.forEach(row => { row.gap = row.points - leader; });
+  return rows;
+}
+function eventStandingsModel(event, classId, kind){
+  if(!event || !kind) return null;
+  const phase = eventStandingsKindPhase(event, kind);
+  if(!phase) return null;
+  const source = kind === 'qualifying'
+    ? (DATA.eventQualifying || []) : (DATA.eventStandings || []);
+  let standings = source.filter(row =>
+    String(row.class_id) === String(classId));
+  if(kind !== 'qualifying' && phase.id){
+    const matching = standings.filter(row => row.phase_id == null
+      || String(row.phase_id) === String(phase.id));
+    if(matching.length) standings = matching;
+    else if(kind === 'final'
+        && standings.some(row => row.phase_id != null)) standings = [];
+  }
+  const groups = eventRoundGroups(event, classId, kind);
+  const columns = eventBuildColumns(phase, groups);
+  const stageMap = new Map((event.stages || []).map(stage =>
+    [String(stage.id), stage]));
+  const matrix = eventBuildMatrix(standings, columns, stageMap);
+  return {
+    phase,
+    kind,
+    rules: eventClassificationRules(event, kind),
+    groups,
+    columns,
+    matrix,
+    available: matrix.length > 0 || groups.some(group => group.hasResults),
+    hasSchedule: groups.length > 0,
+    className: (event.classes || []).find(klass =>
+      String(klass.id) === String(classId))?.name || ''
+  };
+}
+function eventPhaseHasAllResults(event, phase){
+  if(!event || !phase) return false;
+  const stages = (event.stages || []).filter(stage =>
+    String(stage.phase_id) === String(phase.id));
+  if(!stages.length) return false;
+  const stored = eventStageResultMap();
+  return stages.every(stage =>
+    Object.prototype.hasOwnProperty.call(stored, String(stage.id)));
+}
+function eventStandingsEventFinished(event){
+  const stages = event.stages || [];
+  if(!stages.length) return false;
+  const stored = eventStageResultMap();
+  return stages.every(stage =>
+    Object.prototype.hasOwnProperty.call(stored, String(stage.id)));
+}
+function eventStandingsSortEmpty(value){
+  return value === null || value === undefined || value === ''
+    || (typeof value === 'number' && !Number.isFinite(value));
+}
+function eventStandingsCompare(a, b){
+  if(typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b), 'id',
+    {numeric: true, sensitivity: 'base'});
+}
+function eventStandingsApplySort(rows, sort, accessors){
+  if(!sort || !sort.key || !accessors[sort.key]) return rows;
+  const direction = sort.dir === 'desc' ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    const av = accessors[sort.key](a);
+    const bv = accessors[sort.key](b);
+    const aEmpty = eventStandingsSortEmpty(av);
+    const bEmpty = eventStandingsSortEmpty(bv);
+    if(aEmpty || bEmpty) return aEmpty && bEmpty ? 0 : aEmpty ? 1 : -1;
+    const compared = eventStandingsCompare(av, bv);
+    if(compared) return compared * direction;
+    return (eventSafePosition(a.display_position ?? a.officialPosition) || 100000000)
+      - (eventSafePosition(b.display_position ?? b.officialPosition) || 100000000);
+  });
+}
+function eventStandingsStatusRank(status){
+  const value = String(status || '').toUpperCase();
+  if(value === 'FIN') return 0;
+  if(value === 'DNF') return 1;
+  if(value === 'DNQ') return 2;
+  if(value === 'DNS') return 3;
+  return 4;
+}
+function eventStandingsRankMetric(rank){
+  if(rank === 'best') return 'best_ms';
+  if(rank === 'top3') return 'top3_ms';
+  if(rank === 'top5') return 'top5_ms';
+  if(rank === 'consecutive3') return 'consecutive_ms';
+  if(rank === 'consecutive5') return 'consecutive5_ms';
+  return 'time';
+}
+function eventStandingsBehind(row, winner, rank){
+  if(!row || !winner || row === winner) return null;
+  const status = String(row.status || 'FIN').toUpperCase();
+  if(!['FIN', 'DNF'].includes(status)) return null;
+  const metric = eventStandingsRankMetric(rank);
+  if(metric !== 'time'){
+    const value = Number(row[metric]);
+    const leader = Number(winner[metric]);
+    if(Number.isFinite(value) && Number.isFinite(leader)
+        && value > 0 && leader > 0)
+      return {ms: Math.max(0, value - leader)};
+    return null;
+  }
+  const laps = Number(row.laps) || 0;
+  const leaderLaps = Number(winner.laps) || 0;
+  if(leaderLaps > laps) return {laps: leaderLaps - laps};
+  const total = Number(row.total_ms);
+  const leaderTotal = Number(winner.total_ms);
+  if(Number.isFinite(total) && Number.isFinite(leaderTotal))
+    return {ms: Math.max(0, total - leaderTotal)};
+  return null;
+}
+function eventStandingsBehindText(behind){
+  if(!behind) return '—';
+  if(behind.laps) return '+' + behind.laps + ' lap';
+  if(Number.isFinite(behind.ms)) return '+' + fmtLap(behind.ms);
+  return '—';
+}
+function eventStandingsAverageLap(row){
+  const total = Number(row?.total_ms);
+  const laps = Number(row?.laps);
+  if(!Number.isFinite(total) || !Number.isFinite(laps)
+      || total <= 0 || laps <= 0) return null;
+  return total / laps;
+}
+function eventStandingsName(event, row){
+  const entry = eventEntry(event, row?.entry_id);
+  return entry?.nick || entry?.name
+    || row?.nick || row?.name || row?.entry_id || 'Peserta';
+}
+function eventStandingsSplit(value){
+  const text = String(value == null ? '' : value);
+  const index = text.indexOf('|');
+  return index < 0 ? [text, ''] : [text.slice(0, index), text.slice(index + 1)];
+}
+function eventStandingsBlockState(kind){
+  if(!DATA.eventStandingsView)
+    DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
+  const view = DATA.eventStandingsView;
+  view.blocks = view.blocks || {};
+  const key = String(kind || 'final');
+  if(!view.blocks[key]) view.blocks[key] = {};
+  const block = view.blocks[key];
+  if(block.roundKey == null) block.roundKey = '';
+  if(block.roundSort === undefined) block.roundSort = null;
+  if(block.matrixSort === undefined) block.matrixSort = null;
+  if(!block.chartTab) block.chartTab = 'heatmap';
+  if(!block.heatmapMode) block.heatmapMode = 'position';
+  if(block.showAll === undefined) block.showAll = false;
+  return block;
+}
+function eventStandingsResetBlocks(){
+  if(!DATA.eventStandingsView)
+    DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
+  DATA.eventStandingsView.blocks = {};
+  DATA.eventStandingsView.qualifyingOpen = false;
+  DATA.eventStandingsView.classId = null;
+}
+function eventStandingsAvailableClasses(event){
+  const ids = new Set();
+  (DATA.eventStandings || []).forEach(row => ids.add(String(row.class_id)));
+  (DATA.eventQualifying || []).forEach(row => ids.add(String(row.class_id)));
+  const stored = eventStageResultMap();
+  (event.stages || []).forEach(stage => {
+    if(stored[String(stage.id)]
+        && (stored[String(stage.id)].rows || []).length)
+      ids.add(String(stage.class_id));
+  });
+  const known = (event.classes || []).filter(klass =>
+    ids.has(String(klass.id)));
+  return known.length ? known : (event.classes || []);
+}
+function eventStandingsSortButton(scope, kind, key, label, sort, preferred, title){
+  const active = sort && sort.key === key;
+  const mark = active ? (sort.dir === 'desc' ? '▼' : '▲') : '';
+  return `<button type="button" class="ev-std-sort${active ? ' on' : ''}"
+    data-ev-std-${scope}-sort="${esc(kind)}|${esc(key)}"
+    data-preferred="${preferred || 'asc'}"
+    ${title ? `title="${esc(title)}"` : ''}>${esc(label)}<span>${mark}</span></button>`;
+}
+function eventStandingsSortNotice(scope, kind, sort, label){
+  if(!sort) return '';
+  return `<div class="ev-std-notice">
+    <span>Urutan tampilan: <b>${esc(label)} ${sort.dir === 'desc' ? 'menurun' : 'menaik'}</b>.
+      Posisi resmi tidak berubah.</span>
+    <button type="button" class="ev-std-reset" data-ev-std-${scope}-reset="${esc(kind)}">Urutan resmi</button>
+  </div>`;
+}
+function eventStandingsPosBadge(position){
+  const value = eventSafePosition(position);
+  const tone = value === 1 ? ' p1' : value === 2 ? ' p2' : value === 3 ? ' p3' : '';
+  return `<span class="ev-std-pos${tone}">${value || '—'}</span>`;
+}
+function eventStandingsGroupBadge(group, bump){
+  if(!group) return '<span class="ev-std-muted">—</span>';
+  if(bump) return `<span class="event-tier">Final ${esc(group)}</span>`;
+  return `<span class="ev-std-group">${esc(group)}</span>`;
+}
+function eventStandingsStatusPill(status){
+  const value = String(status || 'FIN').toUpperCase();
+  return `<span class="ev-std-status ${value.toLowerCase()}">${esc(value)}</span>`;
+}
+function eventStandingsMetric(rules){
+  const basis = rules?.rankBasis;
+  if(basis === 'top3') return {key:'top3', label:'Top 3',
+    accessor: row => Number(row.top3_ms) || null, render: row => fmtLap(row.top3_ms)};
+  if(basis === 'top5') return {key:'top5', label:'Top 5',
+    accessor: row => Number(row.top5_ms) || null, render: row => fmtLap(row.top5_ms)};
+  if(basis === 'consecutive3') return {key:'consecutive3', label:'3 lap',
+    accessor: row => Number(row.consecutive_ms) || null,
+    render: row => fmtLap(row.consecutive_ms)};
+  if(basis === 'consecutive5') return {key:'consecutive5', label:'5 lap',
+    accessor: row => Number(row.consecutive5_ms) || null,
+    render: row => fmtLap(row.consecutive5_ms)};
+  return null;
+}
+function eventStandingsRoundCard(event, model, group, block){
+  const rules = model.rules;
+  const metricColumn = eventStandingsMetric(rules);
+  const showGroup = model.groups.length > 1 || eventIsBumpUp(model.phase)
+    || new Set(group.stages.map(stage => String(stage.group || ''))).size > 1;
+  const winner = group.rows.find(row =>
+    ['FIN', 'DNF'].includes(String(row.status || '').toUpperCase()))
+    || group.rows[0];
+  const accessors = {
+    name: row => eventStandingsName(event, row),
+    group: row => row.group,
+    laps: row => Number(row.laps) > 0 ? Number(row.laps) : null,
+    time: row => Number(row.total_ms) > 0 ? Number(row.total_ms) : null,
+    behind: row => {
+      const behind = eventStandingsBehind(row, winner, rules?.rank);
+      if(!behind) return row === winner ? 0 : null;
+      return behind.laps ? 1000000000000 + behind.laps * 1000000 : behind.ms;
+    },
+    best: row => Number(row.best_ms) > 0 ? Number(row.best_ms) : null,
+    avg: row => eventStandingsAverageLap(row),
+    points: row => Number(row.points),
+    status: row => eventStandingsStatusRank(row.status)
+  };
+  const sortLabels = {name:'Pembalap', group:'Grup', laps:'Lap', time:'Waktu',
+    behind:'Selisih', best:'Best lap', avg:'Rata-rata', points:'Poin',
+    status:'Status'};
+  if(metricColumn){
+    accessors[metricColumn.key] = metricColumn.accessor;
+    sortLabels[metricColumn.key] = metricColumn.label;
+  }
+  const rows = eventStandingsApplySort(group.rows, block.roundSort, accessors);
+  const basis = key => {
+    if(rules?.rankBasis === 'best') return key === 'best';
+    if(metricColumn) return key === metricColumn.key;
+    return key === 'laps';
+  };
+
+  if(!group.hasResults){
+    return `<section class="ev-std-card ev-std-emptyround">
+      <span class="ev-std-empty-icon">⚑</span>
+      <b>${esc(group.label)} belum dijalankan</b>
+      <p>Hasil akan tampil otomatis setelah sesi disimpan dari aplikasi YurLaps.</p>
     </section>`;
   }
 
-  const bumpFinal = !!finalPhase?.bump_up?.enabled;
-  html += `<div class="event-standings-subhead"><b>Klasemen Event</b>
-    <span class="note">${bumpFinal
-      ? 'Final A lebih dulu, lalu non-bumper B, lalu non-bumper C. Driver hanya muncul sekali di posisi tertingginya.'
-      : hasFinal
-        ? 'Urutan dari posisi akhir final; poin kualifikasi tidak dijumlahkan.'
-        : 'Format Event tanpa final. Urutan dari fase terakhir yang tersimpan.'}</span></div>`;
-  if(!rows.length){
-    const emptyCopy = hasFinal
-      ? 'Simpan hasil final untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.'
-      : 'Simpan hasil fase terakhir untuk melihat klasemen Event. Hasil Quick Race dan Practice tidak masuk klasemen Event.';
-    html += `<div class="event-empty-soft" style="padding:28px;text-align:center">
-      <b style="display:block;color:var(--ink);margin-bottom:5px">Klasemen belum tersedia</b>
-      ${esc(emptyCopy)}
-    </div>`;
+  const body = rows.map(row => {
+    const behind = eventStandingsBehind(row, winner, rules?.rank);
+    const position = eventSafePosition(row.display_position);
+    const stageName = row.stage_name || '';
+    return `<tr class="${position === 1 ? 'leader' : ''}">
+      <td class="ev-std-sticky-pos">${eventStandingsPosBadge(position)}</td>
+      <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
+        <small>${esc(stageName)}</small></td>
+      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, rules?.bumpUp)}</td>` : ''}
+      <td class="r">${Number(row.laps) > 0 ? Number(row.laps) : '—'}</td>
+      <td class="r" title="${row.total_ms ? esc(row.total_ms + ' ms') : ''}">${fmtLap(row.total_ms)}</td>
+      <td class="r">${eventStandingsBehindText(behind)}</td>
+      <td class="r strong" title="${row.best_ms ? esc(row.best_ms + ' ms') : ''}">${fmtLap(row.best_ms)}</td>
+      ${metricColumn ? `<td class="r">${metricColumn.render(row)}</td>` : ''}
+      <td class="r">${fmtLap(eventStandingsAverageLap(row))}</td>
+      <td class="r"><span class="ev-std-pts">${Number(row.points) || 0}</span></td>
+      <td>${eventStandingsStatusPill(row.status)}</td>
+      <td class="r"><button type="button" class="ev-std-open"
+        data-ev-std-open-stage="${esc(row.stage_id)}"
+        title="Buka ${esc(stageName || group.label)}"
+        aria-label="Buka ${esc(stageName || group.label)}">↗</button></td>
+    </tr>`;
+  }).join('');
+
+  const head = [
+    '<th class="ev-std-sticky-pos">Pos</th>',
+    `<th class="ev-std-sticky-name">${eventStandingsSortButton('round', model.kind, 'name', 'Pembalap', block.roundSort, 'asc')}</th>`,
+    showGroup ? `<th>${eventStandingsSortButton('round', model.kind, 'group', 'Grup', block.roundSort, 'asc')}</th>` : '',
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'laps', 'Lap', block.roundSort, 'desc', basis('laps') ? 'Dasar urutan ronde' : 'Jumlah lap')}</th>`,
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'time', 'Waktu', block.roundSort, 'asc', 'Total waktu tempuh')}</th>`,
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'behind', 'Selisih', block.roundSort, 'asc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'best', 'Best lap', block.roundSort, 'asc', basis('best') ? 'Dasar urutan ronde' : 'Lap tercepat')}</th>`,
+    metricColumn ? `<th class="r">${eventStandingsSortButton('round', model.kind, metricColumn.key, metricColumn.label, block.roundSort, 'asc', 'Dasar urutan ronde')}</th>` : '',
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'avg', 'Rata-rata', block.roundSort, 'asc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('round', model.kind, 'points', 'Poin', block.roundSort, 'asc')}</th>`,
+    `<th>${eventStandingsSortButton('round', model.kind, 'status', 'Status', block.roundSort, 'asc')}</th>`,
+    '<th class="r">Sesi</th>'
+  ].filter(Boolean).join('');
+
+  const note = rules?.rankBasis === 'best'
+    ? 'Urutan ronde memakai best lap.'
+    : metricColumn
+      ? `Urutan ronde memakai ${metricColumn.label.toLowerCase()}.`
+      : 'Urutan ronde memakai jumlah lap, lalu waktu tempuh.';
+  return `<section class="ev-std-card">
+    <div class="ev-std-card-head">
+      <div>
+        <div class="ev-std-title-row"><h4>${esc(group.label)}</h4>
+          <span class="ev-std-count">${rows.length} driver</span>
+          ${group.status === 'live' ? '<span class="ev-std-state live">LIVE</span>' : ''}</div>
+        <p>Klasifikasi ronde digabung dari semua grup. Klik judul kolom untuk mengurutkan tampilan.</p>
+      </div>
+      <span class="ev-std-chip-soft">Poin ronde</span>
+    </div>
+    <div class="ev-std-card-body">
+      ${eventStandingsSortNotice('round', model.kind, block.roundSort,
+        sortLabels[block.roundSort?.key] || 'kolom')}
+      <div class="ev-std-scroll">
+        <table class="ev-std-table"><thead><tr>${head}</tr></thead>
+          <tbody>${body}</tbody></table>
+      </div>
+      <p class="ev-std-footnote">${esc(note)}${rules?.startMode === 'staggered'
+        ? ' Start bergiliran: waktu dihitung dari start masing-masing pembalap.' : ''}</p>
+    </div>
+  </section>`;
+}
+function eventStandingsPointsCard(event, model, block){
+  const showGroup = model.rules?.bumpUp
+    || new Set(model.matrix.map(row => row.group).filter(Boolean)).size > 1;
+  const accessors = {
+    name: row => eventStandingsName(event, row),
+    group: row => row.group,
+    total: row => Number(row.points),
+    gap: row => Number(row.gap),
+    wins: row => Number(row.wins || 0),
+    best: row => Number(row.best_lap) > 0 ? Number(row.best_lap) : null,
+    finish: row => Number(row.best_finish) || null
+  };
+  const sortLabels = {name:'Pembalap', group:'Grup', total:'Total poin',
+    gap:'Gap', wins:'Menang', best:'Best lap', finish:'Finis terbaik'};
+  model.columns.forEach(column => {
+    accessors['col:' + column.key] = row =>
+      row.cells?.[column.key]?.points ?? null;
+    sortLabels['col:' + column.key] = column.label;
+  });
+  const rows = eventStandingsApplySort(model.matrix, block.matrixSort, accessors);
+  const leader = model.matrix[0];
+
+  const head = [
+    '<th class="ev-std-sticky-pos">Pos</th>',
+    `<th class="ev-std-sticky-name">${eventStandingsSortButton('matrix', model.kind, 'name', 'Pembalap', block.matrixSort, 'asc')}</th>`,
+    showGroup ? `<th>${eventStandingsSortButton('matrix', model.kind, 'group', 'Grup', block.matrixSort, 'asc')}</th>` : '',
+    ...model.columns.map(column =>
+      `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'col:' + column.key, column.shortLabel, block.matrixSort, 'asc', 'Urutkan berdasarkan poin ' + column.label)}</th>`),
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'total', 'Total', block.matrixSort, 'asc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'gap', 'Gap', block.matrixSort, 'asc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'wins', 'Menang', block.matrixSort, 'desc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'best', 'Best lap', block.matrixSort, 'asc')}</th>`,
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'finish', 'Finis', block.matrixSort, 'asc')}</th>`
+  ].filter(Boolean).join('');
+
+  const body = rows.map(row => {
+    const cells = model.columns.map(column => {
+      const cell = row.cells?.[column.key];
+      if(!cell) return '<td class="r"><span class="ev-std-empty-cell">—</span></td>';
+      const title = [
+        column.label,
+        cell.position ? 'P' + cell.position : null,
+        `${cell.points ?? 0} poin`,
+        cell.dropped ? 'drop' : null,
+        cell.best_ms ? 'best ' + fmtLap(cell.best_ms) : null
+      ].filter(Boolean).join(' · ');
+      return `<td class="r"><span class="ev-std-cell${cell.dropped ? ' dropped' : ''}"
+        title="${esc(title)}"><b>${cell.points ?? 0}</b>${cell.dropped
+        ? '<em>drop</em>' : ''}</span></td>`;
+    }).join('');
+    return `<tr class="${row.officialPosition === 1 ? 'leader' : ''}">
+      <td class="ev-std-sticky-pos">${eventStandingsPosBadge(row.officialPosition)}</td>
+      <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
+        ${row.officialPosition === 1
+          ? '<small class="leader-label">Pemimpin klasemen</small>' : ''}</td>
+      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp)}</td>` : ''}
+      ${cells}
+      <td class="r"><b class="ev-std-total">${row.points}</b></td>
+      <td class="r">${row.gap ? '+' + row.gap : '—'}</td>
+      <td class="r">${row.wins ?? 0}</td>
+      <td class="r strong">${fmtLap(row.best_lap)}</td>
+      <td class="r">${row.best_finish ? 'P' + row.best_finish : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  return `<section class="ev-std-card">
+    <div class="ev-std-card-head">
+      <div>
+        <div class="ev-std-title-row"><h4>Klasemen Poin</h4>
+          <span class="ev-std-state total">TOTAL</span></div>
+        <p>Poin tiap ronde, hasil yang dibuang, dan selisih ke pemimpin.</p>
+      </div>
+      <div class="ev-std-rulechips">
+        ${model.rules?.pointsText ? `<span class="ev-std-rulechip">${esc(model.rules.pointsText)}</span>` : ''}
+        ${model.rules?.dropText ? `<span class="ev-std-rulechip">${esc(model.rules.dropText)}</span>` : ''}
+      </div>
+    </div>
+    <div class="ev-std-card-body">
+      ${eventStandingsSortNotice('matrix', model.kind, block.matrixSort,
+        sortLabels[block.matrixSort?.key] || 'kolom')}
+      <div class="ev-std-scroll">
+        <table class="ev-std-table ev-std-matrix"><thead><tr>${head}</tr></thead>
+          <tbody>${body}</tbody></table>
+      </div>
+      <div class="ev-std-legendline">
+        <span><b>Coret</b> = hasil terburuk yang tidak dihitung.</span>
+        <span><b>Gap</b> = selisih poin ke pemimpin.</span>
+        ${leader ? `<span><b>Pemimpin</b> = ${esc(eventStandingsName(event, leader))} · ${leader.points} poin.</span>` : ''}
+      </div>
+    </div>
+  </section>`;
+}
+function eventStandingsChartNote(text){
+  return `<div class="ev-std-chartnote"><p>${esc(text)}</p></div>`;
+}
+function eventCountingSum(points, dropWorst){
+  const drop = Math.min(Math.max(0, dropWorst || 0),
+    Math.max(0, points.length - 1));
+  const sorted = [...points].sort((a, b) => b - a);
+  return sorted.slice(drop).reduce((sum, value) => sum + value, 0);
+}
+function eventBuildPositionSeries(event, rows, columns){
+  return {
+    labels: columns.map(column => column.shortLabel),
+    series: (rows || []).map(row => ({
+      id: String(row.entry_id || ''),
+      name: eventStandingsName(event, row),
+      group: row.group || '',
+      officialPosition: Number(row.officialPosition || row.position) || null,
+      values: columns.map(column => {
+        const cell = row.cells?.[column.key];
+        return cell ? eventSafePosition(cell.position) : null;
+      })
+    }))
+  };
+}
+function eventBuildPointsGapSeries(event, rows, columns, dropWorst){
+  const complete = (rows || []).filter(row => columns.every(column => {
+    const cell = row.cells?.[column.key];
+    return cell && cell.points !== null && cell.points !== undefined
+      && Number.isFinite(Number(cell.points));
+  }));
+  if(!complete.length) return null;
+  const cumulative = complete.map(row => {
+    const points = [];
+    const values = [];
+    columns.forEach(column => {
+      points.push(Number(row.cells[column.key].points) || 0);
+      values.push(eventCountingSum(points, dropWorst));
+    });
+    return {row, values};
+  });
+  const leaders = columns.map((_, index) =>
+    Math.min(...cumulative.map(item => item.values[index])));
+  return {
+    labels: columns.map(column => column.shortLabel),
+    series: cumulative.map(({row, values}) => ({
+      id: String(row.entry_id || ''),
+      name: eventStandingsName(event, row),
+      group: row.group || '',
+      officialPosition: Number(row.officialPosition || row.position) || null,
+      values: values.map((value, index) => value - leaders[index])
+    })),
+    excluded: (rows || []).length - complete.length
+  };
+}
+function eventBuildPaceSeries(event, rows, columns){
+  const minima = columns.map(column => {
+    const values = (rows || []).map(row =>
+      Number(row.cells?.[column.key]?.best_ms))
+      .filter(value => Number.isFinite(value) && value > 0);
+    return values.length ? Math.min(...values) : null;
+  });
+  if(minima.every(value => value === null)) return null;
+  return {
+    labels: columns.map(column => column.shortLabel),
+    series: (rows || []).map(row => ({
+      id: String(row.entry_id || ''),
+      name: eventStandingsName(event, row),
+      group: row.group || '',
+      officialPosition: Number(row.officialPosition || row.position) || null,
+      values: columns.map((column, index) => {
+        const best = Number(row.cells?.[column.key]?.best_ms);
+        if(!Number.isFinite(best) || best <= 0 || !minima[index]) return null;
+        return Math.max(0, best - minima[index]);
+      })
+    })),
+    best: minima
+  };
+}
+function eventStandingsLineChart(event, data, mode, meta){
+  const series = (data.series || []).filter(item =>
+    item.values.some(value => Number.isFinite(value)));
+  if(!series.length)
+    return eventStandingsChartNote('Belum ada data untuk digambarkan.');
+  const W = 860, H = 300, left = 54, right = 18, top = 20, bottom = 42;
+  const chartW = W - left - right;
+  const chartH = H - top - bottom;
+  const labels = data.labels || [];
+  const values = series.flatMap(item => item.values)
+    .filter(value => Number.isFinite(value));
+  const maxValue = Math.max(mode === 'position' ? 2 : 1, ...values);
+  const x = index => left + (labels.length === 1
+    ? chartW / 2 : (index / Math.max(1, labels.length - 1)) * chartW);
+  const y = value => mode === 'position'
+    ? top + ((value - 1) / Math.max(1, maxValue - 1)) * chartH
+    : top + (value / maxValue) * chartH;
+  let ticks;
+  if(mode === 'position'){
+    ticks = [...new Set([1, Math.ceil(maxValue / 4),
+      Math.ceil(maxValue / 2), Math.ceil((maxValue * 3) / 4), maxValue])]
+      .filter(value => value >= 1);
+  } else if(maxValue <= 6){
+    ticks = Array.from({length: Math.ceil(maxValue) + 1}, (_, index) => index);
   } else {
-    html += `<div style="overflow:auto;background:#fff;border:1px solid var(--line);border-radius:11px">
-      <table class="event-standings-table">
-        <thead><tr><th>#</th><th>Driver</th>
-          ${showClassColumn ? '<th>Kelas</th>' : ''}
-          <th class="r">Best lap</th><th>Leg</th></tr></thead>
-        <tbody>${rows.map(row => {
-          const entry = eventEntry(event, row.entry_id);
-          const legs = (row.results || []).map(item => {
-            const status = String(item.status || 'FIN').toUpperCase();
-            const text = status === 'FIN'
-              ? 'P' + Number(item.scored_position || item.position || 0) : status;
-            return `<span class="event-q-chip${item.dropped ? ' dropped' : ''}${status !== 'FIN' ? ' penalty' : ''}"
-              title="${item.dropped ? 'Hasil di-drop' : 'Leg final'}">F${Number(item.round) || 1}${esc(item.group || '')} ${esc(text)}</span>`;
-          }).join('');
-          return `<tr>
-            <td class="event-pos">${Number(row.position) || '—'}</td>
-            <td class="event-driver"><b>${esc(entry?.nick || entry?.name || row.entry_id)}
-              ${bumpFinal && row.group ? `<span class="event-tier">Final ${esc(row.group)}</span>` : ''}</b>
-              <small>${esc(entry?.name || '')}${entry?.transponder ? ' · TP ' + esc(entry.transponder) : ''}</small></td>
-            ${showClassColumn ? `<td>${esc(eventClassLabel(event, row.class_id || entry?.class_id))}</td>` : ''}
-            <td class="r">${fmtLap(row.best_lap)}</td>
-            <td><div class="event-q-chips">${legs || '—'}</div></td>
-          </tr>`;
-        }).join('')}</tbody>
-      </table></div>`;
+    ticks = [0, maxValue / 4, maxValue / 2, maxValue * 3 / 4, maxValue];
   }
-  $('eventTab-klasemen').innerHTML = html;
+  const axisLabel = value => mode === 'position'
+    ? 'P' + Math.round(value)
+    : mode === 'points' ? String(Math.round(value)) : fmtLap(value);
+  const unit = mode === 'position' ? 'Posisi'
+    : mode === 'points' ? 'Selisih poin' : 'Selisih best lap';
+  const caption = mode === 'position'
+    ? 'Posisi pada klasifikasi tiap ronde. P1 paling atas.'
+    : mode === 'points'
+      ? `Selisih poin kumulatif ke pemimpin setelah tiap ronde. Drop diterapkan. 0 = pemimpin.${meta?.excluded ? ' ' + meta.excluded + ' pembalap tidak ditampilkan karena hasilnya belum lengkap.' : ''}`
+      : 'Selisih best lap ke yang tercepat di ronde itu. 0 = tercepat.';
+  const segments = valuesList => {
+    const chunks = [];
+    let current = [];
+    valuesList.forEach((value, index) => {
+      if(!Number.isFinite(value)){
+        if(current.length) chunks.push(current);
+        current = [];
+        return;
+      }
+      current.push({x:x(index), y:y(value), value, index});
+    });
+    if(current.length) chunks.push(current);
+    return chunks;
+  };
+  const grid = ticks.map(tick => `<g>
+    <line x1="${left}" x2="${W - right}" y1="${y(tick)}" y2="${y(tick)}"
+      stroke="rgba(255,255,255,.12)" stroke-dasharray="3 6" />
+    <text x="${left - 8}" y="${y(tick) + 4}" text-anchor="end"
+      font-size="11" fill="#94a3b8">${esc(axisLabel(tick))}</text>
+  </g>`).join('');
+  const xLabels = labels.map((label, index) =>
+    `<text x="${x(index)}" y="${H - 12}" text-anchor="middle"
+      font-size="11" fill="#94a3b8">${esc(label)}</text>`).join('');
+  const lines = series.map((item, index) => {
+    const color = EVENT_CHART_COLORS[index % EVENT_CHART_COLORS.length];
+    const chunks = segments(item.values).map(chunk => chunk.length > 1
+      ? `<polyline points="${chunk.map(point =>
+          point.x.toFixed(1) + ',' + point.y.toFixed(1)).join(' ')}"
+          fill="none" stroke="${color}" stroke-width="2.4"
+          stroke-linecap="round" stroke-linejoin="round" />`
+      : '').join('');
+    const points = item.values.map((value, valueIndex) =>
+      Number.isFinite(value) ? `<circle cx="${x(valueIndex)}"
+        cy="${y(value)}" r="3.2" fill="#0b1b33" stroke="${color}"
+        stroke-width="2"><title>${esc(item.name)} · ${esc(labels[valueIndex] || '')} · ${esc(axisLabel(value))}</title></circle>` : '').join('');
+    return `<g>${chunks}${points}</g>`;
+  }).join('');
+  const legend = series.map((item, index) => `<span class="ev-std-legend-item">
+    <i style="background:${EVENT_CHART_COLORS[index % EVENT_CHART_COLORS.length]}"></i>
+    ${item.officialPosition ? `<em>P${item.officialPosition}</em>` : ''}${esc(item.name)}
+  </span>`).join('');
+  return `<div class="ev-std-linechart">
+    <div class="ev-std-chart-meta"><span>${esc(unit)}</span>
+      <span>${mode === 'position' ? '1 = terbaik' : '0 = terbaik'}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" class="ev-std-svg" role="img"
+      aria-label="${esc(caption)}">${grid}${xLabels}${lines}</svg>
+    <div class="ev-std-legend">${legend}</div>
+    <p class="ev-std-chart-note">${esc(caption)}</p>
+  </div>`;
+}
+function eventStandingsHeatmap(event, model, rows, block){
+  const columns = model.columns;
+  const mode = block.heatmapMode === 'points' ? 'points' : 'position';
+  const values = rows.flatMap(row => columns.map(column => {
+    const cell = row.cells?.[column.key];
+    const value = mode === 'position'
+      ? Number(cell?.position) : Number(cell?.points);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  })).filter(value => value !== null);
+  const max = Math.max(mode === 'position' ? 2 : 1, ...values);
+  const tileColor = cell => {
+    if(!cell) return 'rgba(255,255,255,.035)';
+    const value = mode === 'position'
+      ? Number(cell.position) : Number(cell.points);
+    if(!Number.isFinite(value)) return 'rgba(255,255,255,.035)';
+    const ratio = mode === 'position'
+      ? Math.min(1, Math.max(0, (value - 1) / Math.max(1, max - 1)))
+      : Math.min(1, Math.max(0, value / max));
+    const hue = 152 - 152 * ratio;
+    return `hsl(${hue} 64% ${40 - ratio * 6}%)`;
+  };
+  const droppedTile = 'repeating-linear-gradient(135deg, transparent 0 5px, rgba(0,0,0,.22) 5px 7px)';
+  const head = `<tr><th class="ev-std-heatname">Pembalap</th>
+    ${columns.map(column => `<th>${esc(column.shortLabel)}</th>`).join('')}</tr>`;
+  const body = rows.map((row, index) => {
+    const cells = columns.map(column => {
+      const cell = row.cells?.[column.key];
+      if(!cell) return `<td class="ev-std-heattile"><span class="empty">—</span></td>`;
+      const title = [
+        column.label,
+        cell.position ? 'P' + cell.position : null,
+        `${cell.points ?? 0} poin`,
+        cell.best_ms ? 'best ' + fmtLap(cell.best_ms) : null,
+        cell.dropped ? 'drop' : null
+      ].filter(Boolean).join(' · ');
+      return `<td class="ev-std-heattile" title="${esc(title)}"
+        style="background-color:${tileColor(cell)};${cell.dropped
+          ? 'background-image:' + droppedTile + ';outline:1px solid rgba(255,255,255,.45);' : ''}">
+        <b>${mode === 'position' ? 'P' + (cell.position || '—') : (cell.points ?? 0)}</b>
+        <small>${mode === 'position' ? (cell.points ?? 0) + ' pt' : 'P' + (cell.position || '—')}</small>
+      </td>`;
+    }).join('');
+    return `<tr><td class="ev-std-heatname">
+      <span class="dot" style="background:${EVENT_CHART_COLORS[index % EVENT_CHART_COLORS.length]}"></span>
+      <b>${esc(eventStandingsName(event, row))}</b>
+      ${row.group ? `<small>${esc(row.group)}</small>` : ''}
+    </td>${cells}</tr>`;
+  }).join('');
+  return `<div class="ev-std-heatmap">
+    <div class="ev-std-heatmap-top">
+      <div class="ev-std-toggle">
+        <button type="button" class="${mode === 'position' ? 'on' : ''}"
+          data-ev-std-heatmap="${esc(model.kind)}|position">Posisi</button>
+        <button type="button" class="${mode === 'points' ? 'on' : ''}"
+          data-ev-std-heatmap="${esc(model.kind)}|points">Poin</button>
+      </div>
+      <div class="ev-std-heatlegend"><span>Terbaik</span>
+        <i></i><span>Terburuk</span>
+        <em></em><span>drop</span></div>
+    </div>
+    <div class="ev-std-scroll">
+      <table class="ev-std-heattable"><thead>${head}</thead><tbody>${body}</tbody></table>
+    </div>
+    <p>Warna mengikuti ${mode === 'position' ? 'posisi' : 'poin'} di ronde tersebut. Coretan diagonal menandai hasil yang dibuang dari total.</p>
+  </div>`;
+}
+function eventStandingsCharts(event, model, block){
+  const columns = model.columns || [];
+  const rows = block.showAll ? model.matrix : model.matrix.slice(0, 8);
+  const tab = ['heatmap', 'position', 'points', 'pace'].includes(block.chartTab)
+    ? block.chartTab : 'heatmap';
+  const tabs = [['heatmap', 'Peta'], ['position', 'Posisi'],
+    ['points', 'Poin'], ['pace', 'Pace']];
+  let body = '';
+  if(tab === 'heatmap'){
+    body = eventStandingsHeatmap(event, model, rows, block);
+  } else if(tab === 'position'){
+    body = columns.length > 1
+      ? eventStandingsLineChart(event,
+          eventBuildPositionSeries(event, rows, columns), 'position')
+      : eventStandingsChartNote('Grafik posisi butuh minimal dua ronde. Peta hasil di atas sudah menampilkan ronde ini.');
+  } else if(tab === 'points'){
+    const data = eventBuildPointsGapSeries(event, rows, columns,
+      model.rules?.dropWorst || 0);
+    body = data
+      ? columns.length > 1
+        ? eventStandingsLineChart(event, data, 'points', {excluded:data.excluded})
+        : eventStandingsChartNote('Grafik poin butuh minimal dua ronde. Total poin ronde ini ada di tabel klasemen poin.')
+      : eventStandingsChartNote('Grafik poin butuh hasil lengkap di semua ronde untuk pembalap yang ditampilkan.');
+  } else {
+    const data = eventBuildPaceSeries(event, rows, columns);
+    body = data
+      ? columns.length > 1
+        ? eventStandingsLineChart(event, data, 'pace')
+        : eventStandingsChartNote('Grafik pace butuh minimal dua ronde. Best lap ronde ini ada di tabel per ronde.')
+      : eventStandingsChartNote('Belum ada best lap untuk digambarkan.');
+  }
+  const tabButtons = tabs.map(([id, label]) =>
+    `<button type="button" class="${tab === id ? 'on' : ''}"
+      data-ev-std-chart="${esc(model.kind)}|${id}">${label}</button>`).join('');
+  return `<section class="ev-std-chartcard">
+    <div class="ev-std-chart-head">
+      <div><span class="eyebrow">Visualisasi</span>
+        <h4>Grafik per ronde</h4></div>
+      <div class="ev-std-charttabs">${tabButtons}</div>
+    </div>
+    <div class="ev-std-chart-body">${body}</div>
+    <div class="ev-std-chart-foot">
+      <span>${model.matrix.length} pembalap · ${columns.length} ronde. Grafik memakai urutan resmi, bukan urutan tabel.</span>
+      ${model.matrix.length > 8 ? `<button type="button" class="ev-std-showall"
+        data-ev-std-showall="${esc(model.kind)}">${block.showAll
+          ? 'Tampilkan top 8' : 'Tampilkan semua (' + model.matrix.length + ')'}</button>` : ''}
+    </div>
+  </section>`;
+}
+function eventStandingsRules(model){
+  const rules = model.rules;
+  if(!rules) return '';
+  const cards = [
+    ['Poin', rules.pointsText, rules.dnqText],
+    ['Drop', rules.dropText, 'Sistem tidak membuang satu-satunya hasil.'],
+    ['Dasar urutan', rules.rankLabel, 'Dipakai untuk mengurutkan hasil tiap ronde.'],
+    ['Start', rules.startText, rules.startMode === 'staggered'
+      ? 'Waktu dihitung dari start masing-masing pembalap.'
+      : 'Semua pembalap memakai horn start yang sama.']
+  ].map(([label, value, hint]) => `<div class="ev-std-rulecard">
+    <span>${esc(label)}</span><b>${esc(value)}</b><small>${esc(hint)}</small>
+  </div>`).join('');
+  const criteria = rules.criteria.map((item, index) => `<li>
+    <i>${index + 1}</i><span><b>${esc(item.label)}</b>
+    ${item.hint ? `<small>${esc(item.hint)}</small>` : ''}</span>
+  </li>`).join('');
+  return `<details class="ev-std-rules">
+    <summary>
+      <span class="ev-std-rules-icon">?</span>
+      <span class="ev-std-rules-copy"><b>Cara penilaian & membaca tabel</b>
+        <small>${esc(rules.tiebreakText)}</small></span>
+      <span class="ev-std-chev">▾</span>
+    </summary>
+    <div class="ev-std-rules-body">
+      <div class="ev-std-rulecards">${cards}</div>
+      <div class="ev-std-tiebreak"><h5>Urutan tie-break</h5>
+        <ol>${criteria}</ol></div>
+      ${rules.bumpUp ? `<div class="ev-std-inline-note violet">
+        <b>Bump-up:</b> finalis A selalu di atas finalis B, lalu C.
+        Poin dan tie-break dihitung di dalam grup masing-masing.
+        ${rules.bumpCount ? rules.bumpCount + ' driver teratas naik ke final di atasnya.' : ''}
+      </div>` : ''}
+      ${rules.startMode === 'staggered' ? `<div class="ev-std-inline-note blue">
+        <b>Start bergiliran:</b> setiap pembalap punya jam sendiri, dimulai dari crossing pertama.
+        Total waktu dan best lap tetap bisa dibandingkan, tetapi selisih adalah selisih waktu tempuh,
+        bukan jarak fisik di lintasan.
+      </div>` : ''}
+      <div class="ev-std-rules-foot">
+        <div><h5>Arti status</h5><div class="ev-std-statusline">
+          ${eventStandingsStatusPill('FIN')}<span>finish</span>
+          ${eventStandingsStatusPill('DNF')}<span>tidak finis</span>
+          ${eventStandingsStatusPill('DNQ')}<span>tidak lolos syarat lap</span>
+          ${eventStandingsStatusPill('DNS')}<span>tidak start</span>
+        </div></div>
+        <div><h5>Cara membaca</h5><ul class="ev-std-reading">
+          <li><b>16 / 5:03.293</b> = 16 lap dalam 5 menit 3,293 detik.</li>
+          <li><b>+1.827</b> = selisih waktu; <b>+1 lap</b> = kalah satu lap.</li>
+          <li><b>drop</b> = hasil terburuk tidak dihitung ke total.</li>
+        </ul></div>
+      </div>
+    </div>
+  </details>`;
+}
+function eventStandingsBestLaps(event, classId){
+  const stageMap = new Map((event.stages || []).map(stage =>
+    [String(stage.id), stage]));
+  const stored = eventStageResultMap();
+  const best = new Map();
+  Object.keys(stored).forEach(stageId => {
+    const stage = stageMap.get(stageId);
+    if(!stage || String(stage.class_id || '') !== String(classId)) return;
+    ((stored[stageId] && stored[stageId].rows) || []).forEach(row => {
+      const ms = Number(row.best_ms);
+      const entryId = String(row.entry_id || '');
+      if(!entryId || !Number.isFinite(ms) || ms <= 0) return;
+      const current = best.get(entryId);
+      if(!current || ms < current.best_ms){
+        best.set(entryId, {entry_id: entryId, best_ms: ms,
+          stage_name: stage.name || ''});
+      }
+    });
+  });
+  return [...best.values()].sort((a, b) => a.best_ms - b.best_ms).slice(0, 10);
+}
+function eventStandingsBestLapCard(event, classId){
+  const rows = eventStandingsBestLaps(event, classId);
+  if(!rows.length) return '';
+  return `<section class="ev-std-card ev-std-best">
+    <div class="ev-std-card-head">
+      <div><div class="ev-std-title-row"><h4>Best lap Event</h4></div>
+        <p>Hanya lap valid dari Event. Practice dan Quick Race tidak dihitung.</p></div>
+      <span class="ev-std-chip-soft">Top ${rows.length}</span>
+    </div>
+    <div class="ev-std-best-grid">${rows.map((row, index) => `<div class="ev-std-best-row">
+      ${eventStandingsPosBadge(index + 1)}
+      <span class="ev-std-best-name"><b>${esc(eventStandingsName(event, row))}</b>
+        <small>${esc(row.stage_name || 'Event')}</small></span>
+      <b class="ev-std-best-time">${fmtLap(row.best_ms)}</b>
+    </div>`).join('')}</div>
+  </section>`;
+}
+function eventStandingsBlockHtml(event, model, options){
+  if(!model) return '';
+  const block = eventStandingsBlockState(model.kind);
+  const groups = model.groups || [];
+  let activeGroup = groups.find(group => group.key === block.roundKey)
+    || groups.find(group => group.hasResults) || groups[0] || null;
+  block.roundKey = activeGroup ? activeGroup.key : '';
+  const finished = eventStandingsEventFinished(event);
+  const title = model.kind === 'final' ? 'Klasemen Event'
+    : model.kind === 'qualifying'
+      ? (options?.primary ? 'Klasemen Kualifikasi' : 'Kualifikasi (TQ)')
+      : 'Klasemen Heat';
+  const subtitle = model.kind === 'final'
+    ? 'Urutan resmi dari hasil final, lengkap dengan rincian per ronde.'
+    : model.kind === 'qualifying'
+      ? 'Urutan sementara dari poin kualifikasi. Menentukan TQ dan grid final.'
+      : 'Urutan dari hasil heat terakhir, lengkap dengan rincian per ronde.';
+  const ruleChips = model.rules ? [
+    model.rules.pointsText,
+    model.rules.dropText,
+    'Dasar: ' + model.rules.rankLabel,
+    model.rules.startMode === 'staggered' ? 'Start bergiliran' : ''
+  ].filter(Boolean).map(text =>
+    `<span class="ev-std-rulechip">${esc(text)}</span>`).join('') : '';
+  const roundButtons = groups.map(group => {
+    const active = activeGroup && group.key === activeGroup.key;
+    const count = group.rows.length || group.stages.length;
+    return `<button type="button" class="ev-std-roundbtn${active ? ' on' : ''}"
+      data-ev-std-round="${esc(model.kind)}|${esc(group.key)}">
+      <i class="dot ${group.status}"></i><span>${esc(group.shortLabel)}</span>
+      <b>${count}</b></button>`;
+  }).join('');
+  let html = `<section class="ev-std-block">
+    <div class="ev-std-block-head">
+      <div>
+        <div class="ev-std-title-row"><h3>${esc(title)}</h3>
+          <span class="ev-std-state ${finished ? 'final' : 'live'}">${finished ? 'FINAL' : 'LIVE'}</span></div>
+        <p>${esc(subtitle)}</p>
+      </div>
+      <div class="ev-std-rulechips">${ruleChips}</div>
+    </div>
+    ${roundButtons ? `<div class="ev-std-rounds">${roundButtons}</div>` : ''}
+  </section>`;
+  if(activeGroup){
+    html += eventStandingsRoundCard(event, model, activeGroup, block);
+  } else {
+    html += `<section class="ev-std-card ev-std-emptyround">
+      <span class="ev-std-empty-icon">⚑</span>
+      <b>Jadwal sesi belum dibuat</b>
+      <p>Buat jadwal dari tab Setup agar ronde dan klasemen bisa ditampilkan.</p>
+    </section>`;
+  }
+  if(model.matrix.length && model.columns.length){
+    html += eventStandingsCharts(event, model, block);
+    html += eventStandingsPointsCard(event, model, block);
+  } else {
+    html += `<section class="ev-std-card ev-std-emptyround small">
+      <b>Klasemen poin belum tersedia</b>
+      <p>Hasil ronde di atas tetap bisa dibuka per sesi setelah disimpan.</p>
+    </section>`;
+  }
+  html += eventStandingsRules(model);
+  return html;
+}
+function renderEventStandings(){
+  const pane = $('eventTab-klasemen');
+  const event = DATA.eventCurrent;
+  if(!pane || !event) return;
+  if(!DATA.eventStandingsView)
+    DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
+  const view = DATA.eventStandingsView;
+  const classes = eventStandingsAvailableClasses(event);
+  let activeClassId = String(view.classId || '');
+  if(!classes.some(klass => String(klass.id) === activeClassId))
+    activeClassId = String(classes[0]?.id || '');
+  view.classId = activeClassId;
+
+  const classButtons = classes.map(klass => `<button type="button"
+    class="ev-std-class${String(klass.id) === activeClassId ? ' on' : ''}"
+    data-ev-std-class="${esc(klass.id)}"><i></i>${esc(klass.name)}</button>`).join('');
+
+  if(!classes.length){
+    pane.innerHTML = `<div class="ev-std">
+      <section class="ev-std-hero"><div class="ev-std-hero-main">
+        <div class="ev-std-eyebrow"><span class="ev-std-state waiting">MENUNGGU HASIL</span></div>
+        <h2>Klasemen Event</h2>
+        <p>Tambahkan kelas dan peserta ke Event, lalu buat jadwal dari tab Setup.</p>
+      </div><div class="ev-std-mini">
+        <div><span>Ronde</span><b>0</b></div><div><span>Pembalap</span><b>0</b></div>
+      </div></section>
+      <div class="ev-std-empty"><b>Klasemen belum tersedia</b>
+        <p>Klasemen, hasil per ronde, dan best lap tampil otomatis begitu sesi pertama disimpan.</p></div>
+    </div>`;
+    return;
+  }
+
+  const standingsRows = (DATA.eventStandings || []).filter(row =>
+    String(row.class_id) === activeClassId);
+  const standingsPhase = standingsRows.length
+    ? eventPhaseById(event, standingsRows[0].phase_id) : null;
+  const fallbackKind = standingsPhase?.kind
+    || (eventStandingsKindPhase(event, 'final') ? 'final' : null)
+    || (eventStandingsKindPhase(event, 'qualifying') ? 'qualifying' : null)
+    || eventStandingsEnabledPhases(event.format).slice(-1)[0]?.kind
+    || 'final';
+  const standingsModel = eventStandingsModel(event, activeClassId, fallbackKind);
+  const qualifyingModel = eventStandingsModel(event, activeClassId, 'qualifying');
+  const primary = standingsModel?.available ? standingsModel
+    : qualifyingModel?.available ? qualifyingModel : standingsModel;
+  const finished = !!(primary?.available &&
+    eventStandingsEventFinished(event));
+  const showQualifying = !!(primary && primary.kind !== 'qualifying'
+    && primary.available && qualifyingModel?.available);
+  const title = !primary?.available ? 'Klasemen Event'
+    : primary.kind === 'final' ? 'Klasemen Event'
+      : primary.kind === 'qualifying' ? 'Klasemen Kualifikasi'
+        : 'Klasemen Heat';
+  const subtitle = !primary?.available
+    ? 'Klasemen, hasil per ronde, dan best lap valid tampil otomatis begitu sesi pertama disimpan dari aplikasi YurLaps. Tidak perlu tombol publikasi.'
+    : primary.kind === 'final'
+      ? 'Klasemen dihitung dari hasil final. Rincian tiap ronde dan poin ada di bawah.'
+      : primary.kind === 'qualifying'
+        ? 'Klasemen Event tampil setelah hasil final tersedia. Sementara ini urutan kualifikasi yang ditampilkan.'
+        : 'Klasemen dihitung dari fase terakhir yang tersimpan. Rincian tiap ronde ada di bawah.';
+  const roundCount = primary?.groups?.length || 0;
+  const driverCount = primary?.matrix?.length || 0;
+
+  let body = '';
+  if(primary?.available){
+    body += eventStandingsBlockHtml(event, primary, {primary:true});
+  } else {
+    const hasSchedule = (event.stages || []).length > 0;
+    body += `<div class="ev-std-empty"><b>Klasemen belum tersedia</b>
+      <p>${hasSchedule
+        ? 'Simpan hasil sesi untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.'
+        : 'Jadwal sesi belum dibuat. Buat jadwal dari tab Setup terlebih dahulu.'}</p>
+      <div class="ev-std-empty-actions">
+        ${hasSchedule ? '<button type="button" class="btn" data-ev-goto-sesi>Buka tab Sesi</button>' : ''}
+      </div></div>`;
+  }
+  if(showQualifying){
+    body += `<section class="ev-std-qual">
+      <button type="button" class="ev-std-qual-head"
+        data-ev-std-qual-toggle="1" aria-expanded="${view.qualifyingOpen ? 'true' : 'false'}">
+        <span class="ev-std-qual-icon">TQ</span>
+        <span class="ev-std-qual-copy"><b>Kualifikasi (TQ)</b>
+          <small>Klasemen sementara kualifikasi dan rincian poin per ronde.</small></span>
+        <span class="ev-std-chev">${view.qualifyingOpen ? '▴' : '▾'}</span>
+      </button>
+      ${view.qualifyingOpen
+        ? `<div class="ev-std-qual-body">${eventStandingsBlockHtml(event, qualifyingModel, {primary:false})}</div>`
+        : ''}
+    </section>`;
+  }
+  body += eventStandingsBestLapCard(event, activeClassId);
+
+  pane.innerHTML = `<div class="ev-std">
+    <section class="ev-std-hero">
+      <div class="ev-std-hero-main">
+        <div class="ev-std-eyebrow">
+          <span class="ev-std-state ${!primary?.available ? 'waiting' : finished ? 'final' : 'live'}">${!primary?.available ? 'MENUNGGU HASIL' : finished ? 'FINAL' : 'LIVE'}</span>
+          <span class="ev-std-auto">Diperbarui otomatis · ${esc(event.name || 'Event')}</span>
+        </div>
+        <h2>${esc(title)}</h2>
+        <p>${esc(subtitle)}</p>
+        <div class="ev-std-classes">${classButtons}</div>
+      </div>
+      <div class="ev-std-mini">
+        <div><span>Ronde</span><b>${roundCount}</b></div>
+        <div><span>Pembalap</span><b>${driverCount}</b></div>
+      </div>
+    </section>
+    ${body}
+  </div>`;
 }
 
 /* ============================================================================
@@ -5100,6 +6270,91 @@ function handleEventClick(e){
   if(button.dataset.evResetTiming != null){ resetEventTiming(); return; }
   if(button.dataset.evGotoSesi != null){
     switchEventTab('sesi');
+    return;
+  }
+  if(button.dataset.evStdClass != null){
+    const classId = button.dataset.evStdClass || '';
+    if(String(DATA.eventStandingsView?.classId || '') === String(classId)) return;
+    eventStandingsResetBlocks();
+    DATA.eventStandingsView.classId = classId;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdRound != null){
+    const [kind, key] = eventStandingsSplit(button.dataset.evStdRound);
+    const block = eventStandingsBlockState(kind);
+    block.roundKey = key;
+    block.roundSort = null;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdRoundSort != null){
+    const [kind, key] = eventStandingsSplit(button.dataset.evStdRoundSort);
+    const block = eventStandingsBlockState(kind);
+    block.roundSort = block.roundSort?.key === key
+      ? {key, dir:block.roundSort.dir === 'asc' ? 'desc' : 'asc'}
+      : {key, dir:button.dataset.preferred === 'desc' ? 'desc' : 'asc'};
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdRoundReset != null){
+    eventStandingsBlockState(button.dataset.evStdRoundReset).roundSort = null;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdMatrixSort != null){
+    const [kind, key] = eventStandingsSplit(button.dataset.evStdMatrixSort);
+    const block = eventStandingsBlockState(kind);
+    block.matrixSort = block.matrixSort?.key === key
+      ? {key, dir:block.matrixSort.dir === 'asc' ? 'desc' : 'asc'}
+      : {key, dir:button.dataset.preferred === 'desc' ? 'desc' : 'asc'};
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdMatrixReset != null){
+    eventStandingsBlockState(button.dataset.evStdMatrixReset).matrixSort = null;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdChart != null){
+    const [kind, tab] = eventStandingsSplit(button.dataset.evStdChart);
+    eventStandingsBlockState(kind).chartTab = tab || 'heatmap';
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdHeatmap != null){
+    const [kind, mode] = eventStandingsSplit(button.dataset.evStdHeatmap);
+    eventStandingsBlockState(kind).heatmapMode = mode === 'points' ? 'points' : 'position';
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdShowall != null){
+    const block = eventStandingsBlockState(button.dataset.evStdShowall);
+    block.showAll = !block.showAll;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdQualToggle != null){
+    DATA.eventStandingsView.qualifyingOpen = !DATA.eventStandingsView.qualifyingOpen;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdOpenStage != null){
+    const stage = (event?.stages || []).find(item =>
+      String(item.id) === String(button.dataset.evStdOpenStage));
+    if(!stage) return;
+    const stored = (DATA.eventResults || []).some(result =>
+      String(result.stage_id) === String(stage.id));
+    if(stored || ['active', 'live', 'review', 'saved', 'locked', 'published']
+        .includes(String(stage.status || ''))){
+      DATA.eventTimingStage = stage.id;
+      DATA.eventTimingRenderKey = '';
+      switchEventTab('timing');
+    } else {
+      DATA.eventStageFilter = stage.class_id || 'all';
+      switchEventTab('sesi');
+      toast('Sesi belum punya hasil. Aktifkan dari tab Sesi.');
+    }
     return;
   }
   if(button.dataset.evClassFilter != null){

@@ -176,7 +176,7 @@ function appHarness(overrides={},options={}){
   return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
- context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(quick,context);
+ context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(options.source||quick,context);
  return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
@@ -538,6 +538,168 @@ test('Event format picker, bump-up controls, regulations sheet, and recovery UI 
  assert.match(css,/body > #modalRegulations/);
  assert.match(css,/#modalRegulations \.foot \{ display: none; \}/);
 });
+test('Event standings renderer mirrors classes, bump-up rounds, matrix, charts, and rules',async()=>{
+ const entry=(id,class_id,name,nick,transponder)=>({id,class_id,name,nick,transponder,status:'checked_in'});
+ const event={id:'ev-std',name:'Smoke Event',status:'running',
+  classes:[{id:'c1',name:'1/10 Buggy'},{id:'c2',name:'Truck'}],
+  entries:[entry('e1','c1','Driver One','Buggy One','101'),entry('e2','c1','Driver Two','Buggy Two','102'),
+   entry('e3','c1','Driver Three','Buggy Three','103'),entry('e4','c1','Driver Four','Buggy Four','104'),
+   entry('e5','c2','Truck One','Truck One','201'),entry('e6','c2','Truck Two','Truck Two','202')],
+  format:{phases:[
+   {id:'q-phase',kind:'qualifying',name:'Kualifikasi',enabled:true,sessions:2,
+    groups:{count:1,min:1},points:{winner:0,dnq_mode:'last'},drop:{worst:1},
+    seed:{tiebreak:['points','best_lap']},rank:'result',start_mode:'grid',stagger_gap_ms:10000},
+   {id:'f-phase',kind:'final',name:'Final',enabled:true,sessions:1,
+    groups:{count:1,min:1},points:{winner:0,dnq_mode:'last'},drop:{worst:0},
+    seed:{tiebreak:['best_finish','best_finish_time']},rank:'result',start_mode:'grid',
+    stagger_gap_ms:10000,bump_up:{enabled:true,count:1,grid:'rear'}}
+  ]},
+  stages:[
+   {id:'q1',phase_id:'q-phase',kind:'qualifying',round:1,group:'A',sequence:1,
+    class_id:'c1',name:'Kualifikasi 1',status:'saved',entry_ids:['e1','e2','e3','e4']},
+   {id:'q2',phase_id:'q-phase',kind:'qualifying',round:2,group:'A',sequence:2,
+    class_id:'c1',name:'Kualifikasi 2',status:'saved',entry_ids:['e1','e2','e3','e4']},
+   {id:'fa',phase_id:'f-phase',kind:'final',round:1,group:'A',sequence:10,
+    class_id:'c1',name:'Final A',status:'saved',entry_ids:['e1','e2','e3']},
+   {id:'fb',phase_id:'f-phase',kind:'final',round:1,group:'B',sequence:11,
+    class_id:'c1',name:'Final B',status:'saved',entry_ids:['e4']},
+   {id:'q1c2',phase_id:'q-phase',kind:'qualifying',round:1,group:'A',sequence:3,
+    class_id:'c2',name:'Kualifikasi 1',status:'saved',entry_ids:['e5','e6']},
+   {id:'fa2',phase_id:'f-phase',kind:'final',round:1,group:'A',sequence:12,
+    class_id:'c2',name:'Final A',status:'saved',entry_ids:['e5','e6']}
+  ]};
+ const round=(stage_id,round,group,position,points,best_ms,extra={})=>({
+  stage_id,round,group,position,scored_position:position,status:'FIN',points,
+  best_ms,total_ms:best_ms*10,laps:10,top3_ms:best_ms,top5_ms:best_ms,
+  consecutive_ms:best_ms,consecutive5_ms:best_ms,...extra});
+ const summary=(entry_id,class_id,phase_id,position,points,extra={})=>({
+  entry_id,class_id,phase_id,position,points,dropped:extra.dropped||0,
+  best_lap:extra.best_lap||null,total_ms:extra.total_ms||null,laps:extra.laps||16,
+  wins:extra.wins||0,best_finish:extra.best_finish||null,
+  best_finish_time:extra.best_finish_time||null,
+  results:extra.results||[]});
+ const qRows=[
+  summary('e1','c1','q-phase',2,2,{dropped:0,best_lap:18120,total_ms:303293,wins:1,
+   best_finish:1,best_finish_time:303293,results:[
+    round('q1',1,'A',1,0,18120,{dropped:false}),
+    round('q2',2,'A',2,2,18200,{dropped:false})]}),
+  summary('e2','c1','q-phase',1,0,{best_lap:18010,total_ms:301900,wins:1,
+   best_finish:1,best_finish_time:301900,results:[
+    round('q1',1,'A',2,2,18100,{dropped:false}),
+    round('q2',2,'A',1,0,18010,{dropped:false})]}),
+  summary('e3','c1','q-phase',3,3,{best_lap:18250,total_ms:305000,best_finish:3,
+   results:[round('q1',1,'A',3,3,18250,{dropped:false}),
+    round('q2',2,'A',4,4,18350,{dropped:true})]}),
+  summary('e4','c1','q-phase',4,3,{best_lap:18300,total_ms:305500,best_finish:4,
+   results:[round('q1',1,'A',4,4,18400,{dropped:true}),
+    round('q2',2,'A',3,3,18300,{dropped:false})]})
+ ];
+ const fRows=[
+  summary('e1','c1','f-phase',1,0,{best_lap:17900,total_ms:301000,wins:1,best_finish:1,
+   best_finish_time:301000,results:[round('fa',1,'A',1,0,17900)]}),
+  summary('e2','c1','f-phase',2,2,{best_lap:17950,total_ms:302000,best_finish:2,
+   best_finish_time:302000,results:[round('fa',1,'A',2,2,17950)]}),
+  summary('e3','c1','f-phase',3,3,{best_lap:18050,total_ms:303000,best_finish:3,
+   best_finish_time:303000,results:[round('fa',1,'A',3,3,18050)]}),
+  summary('e4','c1','f-phase',4,0,{best_lap:18100,total_ms:303500,wins:1,best_finish:1,
+   best_finish_time:303500,results:[round('fb',1,'B',4,0,18100)]})
+ ];
+ const q2Rows=[
+  summary('e5','c2','q-phase',1,0,{best_lap:19000,total_ms:320000,wins:1,best_finish:1,
+   results:[round('q1c2',1,'A',1,0,19000)]}),
+  summary('e6','c2','q-phase',2,2,{best_lap:19100,total_ms:322000,best_finish:2,
+   results:[round('q1c2',1,'A',2,2,19100)]})
+ ];
+ const f2Rows=[
+  summary('e5','c2','f-phase',1,0,{best_lap:18900,total_ms:318000,wins:1,best_finish:1,
+   results:[round('fa2',1,'A',1,0,18900)]}),
+  summary('e6','c2','f-phase',2,2,{best_lap:19000,total_ms:319000,best_finish:2,
+   results:[round('fa2',1,'A',2,2,19000)]})
+ ];
+ const raw=(rows,ids)=>rows.map((row,index)=>({entry_id:ids[index],position:row.position,
+  status:'FIN',best_ms:row.best_ms,total_ms:row.total_ms,laps:row.laps}));
+ const ids=rows=>rows.map(row=>row.entry_id);
+ const results=[
+  {stage_id:'q1',rows:raw(qRows.map(row=>row.results[0]),ids(qRows))},
+  {stage_id:'q2',rows:raw(qRows.map(row=>row.results[1]),ids(qRows))},
+  {stage_id:'fa',rows:raw(fRows.slice(0,3).map(row=>row.results[0]),ids(fRows.slice(0,3)))},
+  {stage_id:'fb',rows:raw([fRows[3].results[0]],[fRows[3].entry_id])},
+  {stage_id:'q1c2',rows:raw(q2Rows.map(row=>row.results[0]),ids(q2Rows))},
+  {stage_id:'fa2',rows:raw(f2Rows.map(row=>row.results[0]),ids(f2Rows))}
+ ];
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__EVENT_STANDINGS_TEST__={DATA,renderEventStandings,handleEventClick};\n})();');
+ const h=appHarness({},{source});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__EVENT_STANDINGS_TEST__;
+ Object.assign(api.DATA,{eventCurrent:event,eventStandings:[...fRows,...f2Rows],
+  eventQualifying:[...qRows,...q2Rows],eventResults:results,
+  eventStandingsView:{classId:null,qualifyingOpen:false,blocks:{}}});
+ api.renderEventStandings();
+ const click=dataset=>api.handleEventClick({target:{closest:()=>({dataset})}});
+ const pane=()=>h.nodes.get('eventTab-klasemen').innerHTML;
+ let html=pane();
+ assert.match(html,/1\/10 Buggy/);assert.match(html,/Truck/);
+ assert.match(html,/data-ev-std-class="c1"/);assert.match(html,/data-ev-std-class="c2"/);
+ assert.match(html,/Klasemen Event/);assert.match(html,/FINAL/);
+ assert.match(html,/data-ev-std-round="final\|g:A"/);
+ assert.match(html,/data-ev-std-round="final\|g:B"/);
+ assert.match(html,/Final A/);assert.match(html,/event-tier/);
+ assert.match(html,/Klasemen Poin/);assert.match(html,/ev-std-matrix/);
+ assert.match(html,/Pemimpin klasemen/);
+ assert.match(html,/data-ev-std-matrix-sort="final\|total"/);
+ assert.match(html,/data-ev-std-round-sort="final\|best"/);
+ assert.match(html,/ev-std-chartcard/);assert.match(html,/ev-std-heattable/);
+ assert.match(html,/data-ev-std-chart="final\|position"/);
+ assert.match(html,/data-ev-std-heatmap="final\|points"/);
+ assert.match(html,/Bump-up/);assert.match(html,/Best lap Event/);
+ assert.doesNotMatch(html,/undefined|NaN/);
+
+ click({evStdClass:'c2'});
+ html=pane();
+ assert.match(html,/class="ev-std-class on"[^>]*data-ev-std-class="c2"|data-ev-std-class="c2"[^>]*class="ev-std-class on"/);
+ assert.match(html,/Klasemen Poin/);assert.match(html,/Truck One/);
+ assert.doesNotMatch(html,/Buggy One/);
+
+ click({evStdClass:'c1'});
+ click({evStdQualToggle:'1'});
+ html=pane();
+ assert.match(html,/Kualifikasi \(TQ\)/);
+ assert.match(html,/data-ev-std-round="qualifying\|r:1"/);
+ assert.match(html,/data-ev-std-round="qualifying\|r:2"/);
+ assert.match(html,/ev-std-qual-body/);
+
+ click({evStdChart:'qualifying|position'});
+ html=pane();
+ assert.match(html,/ev-std-linechart/);assert.match(html,/<svg/);
+ assert.match(html,/<polyline/);assert.match(html,/ev-std-legend-item/);
+
+ click({evStdHeatmap:'qualifying|points'});
+ click({evStdChart:'qualifying|heatmap'});
+ html=pane();
+ assert.match(html,/ev-std-heatmap/);assert.match(html,/ev-std-heattile/);
+ assert.match(html,/data-ev-std-heatmap="qualifying\|position"/);
+
+ click({evStdMatrixSort:'final|total'});
+ html=pane();
+ assert.match(html,/Urutan tampilan:/);assert.match(html,/Urutan resmi/);
+ assert.match(html,/data-ev-std-matrix-reset="final"/);
+ click({evStdMatrixReset:'final'});
+ assert.doesNotMatch(pane(),/Urutan tampilan:/);
+
+ click({evStdRoundSort:'qualifying|best'});
+ assert.match(pane(),/Urutan tampilan:/);
+ click({evStdRoundReset:'qualifying'});
+ assert.doesNotMatch(pane(),/Urutan tampilan:/);
+
+ click({evStdRound:'qualifying|r:2'});
+ html=pane();
+ assert.match(html,/Kualifikasi 2/);
+ assert.match(html,/data-ev-std-open-stage="q2"/);
+ const migrated=JSON.stringify(api.DATA.eventStandingsView);
+ assert.match(migrated,/"classId":"c1"/);
+ assert.match(migrated,/"qualifyingOpen":true/);
+});
+
 test('confirm dialog replaces native Windows dialogs and restores focus',async()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  for(const id of ['modalConfirm','confirmTitle','confirmMessage','confirmMark','confirmInputField',
