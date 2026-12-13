@@ -58,7 +58,9 @@ std::optional<Event> parse_line(std::string_view line) {
         const auto hits = number<std::uint32_t>(p[5]);
         const auto duration = number<std::uint64_t>(p[6]);
         if (!ts || !type || !id || !rssi || !hits || !duration
-            || *id < 1'000'000u || *id > 9'999'999u) {
+            // AMB transponders use small decimal ids too, so only the
+            // status-message range above ten million is excluded.
+            || *id == 0u || *id > 9'999'999u) {
             return std::nullopt;
         }
         Passing event{*ts, *type, *id, *rssi, *hits, *duration, std::nullopt};

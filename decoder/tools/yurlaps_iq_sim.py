@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate unsigned 8-bit interleaved IQ for the YLP-1 decoder.
+"""Generate unsigned 8-bit interleaved IQ for the YLP-1 or RC3 decoder.
 
 The simulator is intentionally small and deterministic. It exercises carrier
 phase, noise, repeated frames, and multiple IDs without depending on SDR tools.
+With --protocol rc3 it writes AMBrc / RC Hourglass frames instead (differential
+BPSK payload), including optional status frames.
 """
 from __future__ import annotations
 
@@ -15,6 +17,10 @@ from pathlib import Path
 PREAMBLE = 0xF9A8
 POLY_A = 0x5B
 POLY_B = 0x79
+
+RC3_PREAMBLE = 0x51E4
+RC3_POLY_A = 0xEEC20F
+RC3_POLY_B = 0xEEC20D
 
 
 def parity(value: int) -> int:
@@ -62,6 +68,36 @@ def frame(identifier: int) -> list[int]:
     return [0] * 4 + [(PREAMBLE >> bit) & 1 for bit in range(15, -1, -1)] + payload_symbols(identifier) + [0, 1, 1, 0]
 
 
+def rc3_input_bits(identifier: int, status: int) -> list[int]:
+    message = 0
+    for index in range(32):
+        if index % 4 == 0:
+            bit = (status >> (7 - index // 4)) & 1
+        else:
+            bit = (identifier >> (23 - (index - 1 - index // 4))) & 1
+        message |= bit << index
+    return [(message >> (31 - index)) & 1 for index in range(32)] + [0] * 8
+
+
+def rc3_payload_symbols(identifier: int, status: int) -> list[int]:
+    """K=24 rate-1/2 encoder plus the differential chain, zero reference."""
+    history = 0
+    last = 0
+    symbols: list[int] = []
+    for bit in rc3_input_bits(identifier, status):
+        history = ((history << 1) | bit) & 0xFFFFFF
+        first = last ^ parity(history & RC3_POLY_A)
+        second = first ^ parity(history & RC3_POLY_B)
+        symbols.extend((first, second))
+        last = second
+    return symbols
+
+
+def rc3_frame(identifier: int, status: int) -> list[int]:
+    marker = [(RC3_PREAMBLE >> bit) & 1 for bit in range(15, -1, -1)]
+    return [1] * 4 + marker + rc3_payload_symbols(identifier, status) + [0] * 4
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
@@ -70,18 +106,30 @@ def main() -> int:
     parser.add_argument("--noise", type=float, default=0.04, help="RMS noise as IQ full-scale fraction")
     parser.add_argument("--phase", type=float, default=0.71)
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--protocol", choices=("ylp", "rc3"), default="ylp")
+    parser.add_argument("--status", type=lambda value: int(value, 0), default=0,
+                        help="RC3 status byte for every frame")
     args = parser.parse_args()
     ids = [int(value) for value in args.ids.split(",")]
     if any(identifier < 1 or identifier > 0xFFFFFF for identifier in ids):
         raise SystemExit("IDs must be 1..16777215")
+    if args.protocol == "rc3" and any(identifier > 0xFFFFFF for identifier in ids):
+        raise SystemExit("RC3 IDs must be 1..16777215")
     random.seed(args.seed)
     samples: list[tuple[float, float]] = []
     for _ in range(4000):
         samples.append((random.gauss(0, args.noise), random.gauss(0, args.noise)))
     for repeat in range(args.repeats):
         for identifier in ids:
-            for bit in frame(identifier):
-                sign = 1.0 if bit else -1.0
+            if args.protocol == "rc3":
+                bits = rc3_frame(identifier, args.status)
+            else:
+                bits = frame(identifier)
+            for bit in bits:
+                if args.protocol == "rc3":
+                    sign = -1.0 if bit else 1.0
+                else:
+                    sign = 1.0 if bit else -1.0
                 carrier_i = 0.8 * sign * math.cos(args.phase)
                 carrier_q = 0.8 * sign * math.sin(args.phase)
                 for _ in range(2):

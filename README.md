@@ -1,7 +1,8 @@
-# YurLaps 1.0.0
+# YurLaps 1.0.1
 
-YurLaps mencatat passing dari YurLapsDecoder YLP-1, menjalankan Practice dan
-Quick Race, menyimpan hasil lokal, lalu menyinkronkannya ke website YurLaps.
+YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
+menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
+menyinkronkannya ke website YurLaps.
 Target installer: Windows 10/11 x64. Source Python juga dapat dijalankan sebagai
 server web lokal; dukungan hardware ARM memerlukan build dan pengujian tersendiri.
 
@@ -13,7 +14,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.0.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.1.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 

@@ -227,6 +227,8 @@ int main(int argc, char** argv) {
     if (options.protocol_check) {
         // The host app looks for this exact token before it launches the decoder.
         std::cout << "YURLAPS_YLP1=1\n";
+        // Newer hosts look for this marker to enable AMB/RC Hourglass support.
+        std::cout << "YURLAPS_RC3=1\n";
         return 0;
     }
     if (options.list_devices) return yurlaps::decoder::list_rtl_devices(std::cout);

@@ -35,6 +35,12 @@ int main() {
     assert(passing && std::holds_alternative<Passing>(*passing));
     assert(std::get<Passing>(*passing).type == TransponderType::YURLAPS);
     assert(std::get<Passing>(*passing).id == 2504260u);
+    // AMB transponders can have small ids; the status range above ten
+    // million stays excluded.
+    const auto small = parse_line("P 100 YUL 42 -12.5 3 80 22.4");
+    assert(small && std::get<Passing>(*small).id == 42u);
+    assert(!parse_line("P 100 YUL 0 -12.5 3 80 22.4"));
+    assert(!parse_line("P 100 YUL 12345678 -12.5 3 80 22.4"));
     assert(!parse_line("P 100 LEGACY 2504260 -12.5 3 80 22.4"));
     assert(!parse_line("T 100 LEGACY 2504260 10"));
     assert(!parse_line("L 100 START -8.3"));

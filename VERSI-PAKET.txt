@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.0 (Electron)
-DIBUAT      : 2026-12-11
+PAKET       : 1.0.1 (Electron)
+DIBUAT      : 2026-12-13
 PATCH       : driver-wdi-simple
 
 Kenapa file ini ada?
@@ -13,6 +13,19 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.1
+---------------------
+* Decoder kini juga mendekode transponder AMBrc dan RC Hourglass dan
+  melaporkannya sebagai YUL. Tidak ada kolom protokol; YLP-1, AMB, dan RC3
+  masuk ke jalur yang sama. Status/validasi message disaring.
+* Decoder diambil dari release "decoder-v0.2.0" (DECODER_RELEASE_TAG). Tag
+  decoder dipin di workflow, jadi memperbarui decoder = tag baru + bump tag,
+  bukan mengganti isi aset release lama.
+* Sumber rujukan decoder/native/ disinkronkan lagi (termasuk src/rc3.cpp) dan
+  decoder/README.md, decoder/UPSTREAM.md, THIRD-PARTY.md mengikuti alur unduh
+  dari release.
+* tools/verifikasi_file.py memeriksa penanda decoder AMB/RC3.
 
 Yang berubah di 1.0.0
 ---------------------
@@ -41,8 +54,8 @@ Yang berubah di 1.0.0
 
 Yang tetap dari paket sebelumnya
 --------------------------------
-* Decoder dibangun di repo yang sama: job "decoder" di
-  .github/workflows/build-windows.yml.
+* Decoder diunduh dari release repo decoder yang dipin (job "decoder" di
+  .github/workflows/build-windows.yml), tidak dibangun di repo ini.
 * vendor/decoder + vendor/win ikut dibundel ke dalam paket aplikasi
   (_internal/vendor/...), jadi decoder dan alat driver terpasang bersama app.
 * app/decoder_manager.py mencari vendor/ juga di _internal/ (PyInstaller
@@ -52,13 +65,13 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.0-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.1-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.0-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.1-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.0-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.1-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

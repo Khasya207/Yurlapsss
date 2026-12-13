@@ -2,7 +2,12 @@ YurLapsDecoder.exe - komponen dan lisensi
 =========================================
 
 YurLapsDecoder.exe ditulis oleh YurLaps (kode sumber: decoder/native/ pada
-repo aplikasi ini; protokol: decoder/docs/YURLAPS-PROTOCOL-DRAFT.md).
+repo aplikasi ini, salinan dari repo Khasya207/Yurlaps-Decoder; protokol:
+decoder/docs/YURLAPS-PROTOCOL-DRAFT.md dan decoder/docs/RC3-AMB-NOTES.md).
+
+Dukungan AMB / RC Hourglass ditulis ulang di dalam decoder dari fakta protokol
+yang publik. Tidak ada kode maupun berkas lisensi OpenStint atau RC Hourglass
+yang dibundel.
 
 Paket decoder membawa pustaka pihak ketiga berikut. Masing-masing tetap
 memakai lisensinya sendiri:

@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(yurlaps_decoder_core
     src/protocol.cpp
     src/yurlaps.cpp
+    src/rc3.cpp
     src/iq.cpp
     src/passing.cpp
     src/rtl.cpp
@@ -24,8 +25,8 @@ target_compile_options(yurlaps_decoder_core PRIVATE
 if(YURLAPS_WITH_RTLSDR)
     find_path(RTLSDR_INCLUDE_DIR rtl-sdr.h REQUIRED)
     find_library(RTLSDR_LIBRARY rtlsdr REQUIRED)
-    # The RTL-SDR Blog DLL imports libusb symbols. Link its import library
-    # explicitly because the custom DLL prefix is not a CMake package target.
+    # librtlsdr imports libusb symbols on Windows; link the import library
+    # explicitly because the Blog fork is installed into a custom prefix.
     find_library(LIBUSB_LIBRARY NAMES usb-1.0 libusb-1.0 REQUIRED)
     target_compile_definitions(yurlaps_decoder_core PRIVATE YURLAPS_WITH_RTLSDR)
     target_include_directories(yurlaps_decoder_core PRIVATE ${RTLSDR_INCLUDE_DIR})
@@ -56,3 +57,7 @@ add_test(NAME iq_test COMMAND iq_test)
 add_executable(passing_test tests/passing_test.cpp)
 target_link_libraries(passing_test PRIVATE yurlaps_decoder_core)
 add_test(NAME passing_test COMMAND passing_test)
+
+add_executable(rc3_test tests/rc3_test.cpp)
+target_link_libraries(rc3_test PRIVATE yurlaps_decoder_core)
+add_test(NAME rc3_test COMMAND rc3_test)

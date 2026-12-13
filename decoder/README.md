@@ -1,17 +1,24 @@
-# Decoder YurLaps (YLP-1)
+# Decoder YurLaps (YLP-1, AMB / RC Hourglass)
 
-`YurLapsDecoder.exe` dibangun dari sumber di `native/`, ditulis khusus untuk
-protokol YLP-1 (`docs/YURLAPS-PROTOCOL-DRAFT.md`). Tidak ada kode decoder pihak lain di
-dalamnya.
+`YurLapsDecoder.exe` adalah decoder YurLaps untuk protokol YLP-1
+(`docs/YURLAPS-PROTOCOL-DRAFT.md`) yang juga mendekode transponder AMBrc dan
+RC Hourglass ("RC3", lihat `docs/RC3-AMB-NOTES.md`). Keduanya dilaporkan
+sebagai `YUL`. Tidak ada kode decoder pihak lain di dalamnya.
 
-Workflow `.github/workflows/build-windows.yml` punya job **`decoder`** yang:
+Biner **tidak dibangun di repo ini**. Sumber di `native/` adalah salinan
+sinkron dari repo `Khasya207/Yurlaps-Decoder` dan dipakai sebagai rujukan,
+sedangkan workflow mengambil biner siap pakai dari release yang dipin:
 
-1. membangun `librtlsdr` dari fork RTL-SDR Blog (perlu untuk dongle V4),
-2. membangun decoder dengan RTL-SDR dan ZeroMQ,
-3. menjalankan tes unit dan tes replay IQ sintetis,
-4. mengemas `YurLapsDecoder.exe` + DLL + lisensi ke artifact `yurlaps-decoder`,
+1. `.github/workflows/build-windows.yml` (job `decoder`) mengunduh
+   `releases/download/<DECODER_RELEASE_TAG>/YurLapsDecoder-windows-x64.zip`
+   milik `Khasya207/Yurlaps-Decoder`,
+2. isinya diverifikasi (`--protocol-check`, `NOTICES.txt`) lalu diunggah
+   sebagai artifact `yurlaps-decoder`,
+3. job `build` menaruhnya di `vendor/decoder/` sebelum aplikasi dipaketkan.
 
-lalu job `build` mengunduhnya ke `vendor/decoder/` sebelum aplikasi dibangun.
+Untuk memperbarui decoder: buat tag baru di repo decoder, lalu ubah
+`DECODER_RELEASE_TAG` di workflow aplikasi ini. Mengganti isi aset pada tag
+lama tidak terpakai sampai aplikasi dibangun ulang.
 
 ## Keluaran decoder (ZeroMQ `tcp://127.0.0.1:5556`, juga stdout)
 
@@ -20,15 +27,21 @@ P <ts_ms> YUL <id> <rssi_dbfs> <hits> <duration_us> <mer_db>
 S <ts_ms> <noise_dbfs> <dc_offset> <frames_received> <frames_processed> <jitter_p95_ms>
 ```
 
-Baris `H` (satu frame valid) hanya keluar dengan `--debug`.
+Baris `H` (satu frame valid) hanya keluar dengan `--debug`. Tidak ada kolom
+protokol; YLP-1 dan RC3 sama-sama tampil sebagai `YUL`.
 
 ## Argumen yang dipakai aplikasi
 
 `-g <gain_db>`, `-d <serial>`, `-p <port>`, `-b` (bias tee), `-D` (direct
 sampling paksa), `--quiet`, `--debug`, `--record file.iq`,
-`--list-devices`, `--protocol-check` (mencetak `YURLAPS_YLP1=1`).
+`--list-devices`, `--protocol-check`.
+
+`--protocol-check` mencetak `YURLAPS_YLP1=1`; decoder yang mendukung AMB juga
+mencetak `YURLAPS_RC3=1`. Pemeriksaan di `app/decoder_manager.py` hanya
+mewajibkan token pertama, jadi decoder lama tetap diterima.
 
 ## Rekam IQ untuk analisis
 
 `YurLapsDecoder.exe -g 28 --debug --record capture.iq` lalu putar ulang dengan
-`YurLapsDecoder.exe --iq capture.iq --debug`.
+`YurLapsDecoder.exe --iq capture.iq --debug`. Simulasi IQ tanpa hardware:
+`tools/yurlaps_iq_sim.py out.iq --protocol rc3 --ids 2504261`.

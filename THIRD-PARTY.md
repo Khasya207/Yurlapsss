@@ -1,11 +1,13 @@
 # Komponen pihak ketiga dan lisensi
 
-YurLaps membangun decoder native dari `decoder/native/` dan tidak membundel
-biner OpenStint atau RC Hourglass.
+YurLaps memakai decoder native sendiri (sumber rujukan di `decoder/native/`)
+dan tidak membundel biner pihak lain. Dukungan AMB / RC Hourglass ditulis
+ulang di decoder itu dari fakta protokol yang publik; tidak ada sumber atau
+berkas lisensi OpenStint maupun RC Hourglass yang disalin.
 
 | Komponen | Sumber | Lisensi | Penggunaan |
 |---|---|---|---|
-| **YurLapsDecoder YLP-1** | `decoder/native/` | MIT proyek YurLaps | Decoder protokol transponder YurLaps, dipanggil sebagai proses terpisah. |
+| **YurLapsDecoder YLP-1** | `decoder/native/`, biner dari release `Khasya207/Yurlaps-Decoder` | MIT proyek YurLaps | Decoder protokol YLP-1 dan AMB/RC3, dipanggil sebagai proses terpisah. |
 | **librtlsdr** (fork RTL-SDR Blog, dukungan Blog V4) | https://github.com/rtlsdrblog/rtl-sdr-blog | GPL-2.0-or-later | Backend dongle RTL-SDR yang ditautkan ke decoder. |
 | **libusb** | https://libusb.info/ | LGPL-2.1-or-later | Akses USB RTL-SDR. |
 | **ZeroMQ / libzmq** | https://zeromq.org/ | MPL-2.0 | Kanal data decoder ke engine pada `tcp://127.0.0.1:5556`. |
@@ -14,8 +16,8 @@ biner OpenStint atau RC Hourglass.
 
 ## Pemberitahuan distribusi
 
-Workflow Windows membangun `YurLapsDecoder.exe` dari `decoder/native/` dan
-membawa `librtlsdr.dll` dari fork RTL-SDR Blog. Karena librtlsdr adalah GPL,
+Workflow Windows mengunduh `YurLapsDecoder.exe` dari release decoder yang dipin
+(`DECODER_RELEASE_TAG`) dan membawa `librtlsdr.dll` dari fork RTL-SDR Blog. Karena librtlsdr adalah GPL,
 paket rilis yang membawa DLL itu harus menyediakan teks lisensi dan akses ke
 sumber sesuai GPL. Pemberitahuan paket ada di `decoder/NOTICES.txt`; workflow
 juga menyalinnya ke artifact decoder.

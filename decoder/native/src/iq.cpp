@@ -1,5 +1,6 @@
 #include "yurlaps_decoder/iq.hpp"
 
+#include "yurlaps_decoder/rc3.hpp"
 #include "yurlaps_decoder/yurlaps.hpp"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ constexpr int YURLAPS_INIT_SAMPLES = static_cast<int>(YURLAPS_INIT_SYMBOLS) * SA
 constexpr int YURLAPS_TAIL_SAMPLES = static_cast<int>(YURLAPS_TAIL_SYMBOLS) * SAMPLES_PER_SYMBOL;
 constexpr std::uint64_t QUIET_WINDOW_US = 40'000;
 constexpr float YURLAPS_MIN_PREAMBLE_SCORE = 0.62f;
+constexpr float RC3_MIN_PREAMBLE_SCORE = 0.66f;
 constexpr float QUICK_PREAMBLE_SCORE = 0.12f;
 constexpr int QUICK_PREAMBLE_SYMBOLS = 8;
 constexpr float MIN_SIGNAL_DB = -40.0f;
@@ -88,7 +90,8 @@ Candidate match_preamble(const std::vector<IqSample>& samples,
 
 bool yurlaps_init_matches(const std::vector<IqSample>& samples,
                           std::size_t frame_offset,
-                          const Candidate& candidate) {
+                          const Candidate& candidate,
+                          bool polarity_agnostic) {
     std::complex<float> init_correlation{};
     float init_energy = 0.0f;
     for (std::size_t symbol = 0; symbol < YURLAPS_INIT_SYMBOLS; ++symbol) {
@@ -106,36 +109,51 @@ bool yurlaps_init_matches(const std::vector<IqSample>& samples,
     if (init_energy < 1e-6f || marker_energy < 1e-6f) return false;
     const float alignment = std::real(init_correlation * std::conj(candidate.correlation))
         / std::sqrt(init_energy * marker_energy);
-    return alignment >= 0.25f;
+    // The absolute polarity of a differential frame depends on the init phase
+    // chosen by the manufacturer, so only its magnitude is meaningful there.
+    return polarity_agnostic ? std::fabs(alignment) >= 0.25f : alignment >= 0.25f;
 }
 
 // Full preamble scoring is deliberately expensive because it also estimates
 // carrier phase drift.  Rejecting almost all noise with a short gate keeps the
 // hot scan loop practical on a Raspberry Pi without changing the acceptance
-// threshold used for real frames.
-bool quick_preamble_gate(const std::vector<IqSample>& samples,
-                         std::size_t offset,
-                         std::uint16_t preamble) {
+// threshold used for real frames. Both markers are gated in the same pass so
+// watching for a second protocol costs one extra accumulator, not a second
+// scan.
+std::uint8_t quick_preamble_gate(const std::vector<IqSample>& samples,
+                                 std::size_t offset,
+                                 std::uint16_t first_preamble,
+                                 std::uint16_t second_preamble) {
+    std::uint8_t passed = 0;
     for (int phase = 0; phase < SAMPLES_PER_SYMBOL; ++phase) {
-        float correlation_i = 0.0f;
-        float correlation_q = 0.0f;
+        float first_i = 0.0f;
+        float first_q = 0.0f;
+        float second_i = 0.0f;
+        float second_q = 0.0f;
         float energy = 0.0f;
         for (int symbol = 0; symbol < QUICK_PREAMBLE_SYMBOLS; ++symbol) {
             const auto& sample = samples[offset + static_cast<std::size_t>(
                 symbol * SAMPLES_PER_SYMBOL + phase)];
-            const int bit = (preamble & (1u << (PREAMBLE_SYMBOLS - 1 - symbol))) ? 1 : 0;
-            const float expected = bit != 0 ? 1.0f : -1.0f;
-            correlation_i += sample.i * expected;
-            correlation_q += sample.q * expected;
+            const int shift = PREAMBLE_SYMBOLS - 1 - symbol;
+            const float first = ((first_preamble >> shift) & 1u) ? 1.0f : -1.0f;
+            const float second = ((second_preamble >> shift) & 1u) ? 1.0f : -1.0f;
+            first_i += sample.i * first;
+            first_q += sample.q * first;
+            second_i += sample.i * second;
+            second_q += sample.q * second;
             energy += sample.i * sample.i + sample.q * sample.q;
         }
-        const float score = energy > 1e-6f
-            ? (correlation_i * correlation_i + correlation_q * correlation_q)
-                / (energy * static_cast<float>(QUICK_PREAMBLE_SYMBOLS))
-            : 0.0f;
-        if (score >= QUICK_PREAMBLE_SCORE) return true;
+        const float denominator = energy * static_cast<float>(QUICK_PREAMBLE_SYMBOLS);
+        if (denominator <= 1e-6f) continue;
+        if ((first_i * first_i + first_q * first_q) / denominator >= QUICK_PREAMBLE_SCORE) {
+            passed |= 1u;
+        }
+        if ((second_i * second_i + second_q * second_q) / denominator >= QUICK_PREAMBLE_SCORE) {
+            passed |= 2u;
+        }
+        if (passed == 3u) break;
     }
-    return false;
+    return passed;
 }
 
 FrameMetrics decode_metrics(const std::vector<IqSample>& samples,
@@ -427,21 +445,42 @@ bool IqDecoder::scan() {
         Candidate best;
         std::size_t best_offset = cursor;
         bool found = false;
-        // YLP-1 has one marker and one fixed frame shape. The scanner advances
-        // by a symbol because both ADC phases are evaluated below.
+        // YLP-1 and RC3 share one frame shape (4 init, 16 marker, 80 payload,
+        // 4 tail) and differ only in the marker and the payload modulation.
+        // One pass scores both markers, so adding the second protocol costs an
+        // accumulator rather than a second scan. Offsets advance by a symbol
+        // because both ADC phases are evaluated below.
         for (std::size_t offset = cursor;
-             offset + FRAME_WINDOW_SAMPLES <= buffer_.size() && !found;
+             offset + FRAME_WINDOW_SAMPLES <= buffer_.size();
              offset += static_cast<std::size_t>(SAMPLES_PER_SYMBOL)) {
             const auto marker_offset = offset + static_cast<std::size_t>(YURLAPS_INIT_SAMPLES);
             if (marker_offset + FRAME_WINDOW_SAMPLES > buffer_.size()) continue;
-            if (!quick_preamble_gate(buffer_, marker_offset, YURLAPS_PREAMBLE)) continue;
-            const auto candidate = match_preamble(
-                buffer_, marker_offset, YURLAPS_PREAMBLE, IqProtocol::YURLAPS);
-            if (!yurlaps_init_matches(buffer_, offset, candidate)) continue;
-            if (candidate.score < YURLAPS_MIN_PREAMBLE_SCORE) continue;
-            best = candidate;
-            best_offset = marker_offset;
-            found = true;
+            const auto gate = quick_preamble_gate(
+                buffer_, marker_offset, YURLAPS_PREAMBLE, RC3_PREAMBLE);
+            if ((gate & 1u) != 0u) {
+                auto candidate = match_preamble(
+                    buffer_, marker_offset, YURLAPS_PREAMBLE, IqProtocol::YURLAPS);
+                if (candidate.score >= YURLAPS_MIN_PREAMBLE_SCORE
+                    && yurlaps_init_matches(buffer_, offset, candidate, false)) {
+                    best = candidate;
+                    best_offset = marker_offset;
+                    found = true;
+                }
+            }
+            // The two markers are close to orthogonal, so a frame clears at
+            // most one of them. Should both, the YLP-1 pair wins: our own
+            // marker is the one whose decoder is most likely to finish.
+            if ((gate & 2u) != 0u && !found) {
+                auto candidate = match_preamble(
+                    buffer_, marker_offset, RC3_PREAMBLE, IqProtocol::RCHOURGLASS);
+                if (candidate.score >= RC3_MIN_PREAMBLE_SCORE
+                    && yurlaps_init_matches(buffer_, offset, candidate, true)) {
+                    best = candidate;
+                    best_offset = marker_offset;
+                    found = true;
+                }
+            }
+            if (found) break;
         }
 
         if (!found) {
@@ -450,39 +489,102 @@ bool IqDecoder::scan() {
         }
         frame_seen = true;
         std::array<std::uint8_t, PAYLOAD_SYMBOLS> softbits{};
-        // Two phase hypotheses. A constant phase is best for small carrier
-        // offsets (the slope estimate from 16 preamble symbols is noisy). If
-        // the FEC/CRC rejects it, retry with the estimated slope, which
-        // handles transponder/SDR frequency offsets of several kHz.
-        auto metrics = decode_metrics(buffer_, best_offset, best.phase,
-            best.phase_at_preamble_center, 0.0f, best.protocol, softbits);
-        bool second_try_pending = true;
-
-        ++frames_received_;
+        const std::uint64_t preamble_sample = absolute_samples_ + best_offset;
+        const std::uint64_t preamble_timestamp = timestamp_for_sample(preamble_sample);
         const float noise_db = noise_floor_db();
         const bool noise_ready = std::isfinite(noise_db) && noise_power_window_.size() >= 256;
-        const bool signal_above_noise = noise_ready
-            ? (metrics.signal_db - noise_db >= YURLAPS_MIN_SNR_DB)
-            : (metrics.signal_db >= MIN_SIGNAL_DB);
+
+        FrameMetrics metrics{};
         std::optional<std::uint32_t> id;
-        if (signal_above_noise && metrics.mer_db >= -2.0f) {
-            if (const auto frame = decode_yurlaps(softbits)) id = frame->id;
-        }
-        if (!id && second_try_pending && signal_above_noise) {
+        std::uint8_t status = 0;
+        bool signal_above_noise = false;
+        bool decoded = false;
+
+        ++frames_received_;
+
+        if (best.protocol == IqProtocol::RCHOURGLASS) {
+            // RC3 payloads are differentially encoded, but the channel symbols
+            // are plain BPSK, so the coherent front end used for YLP-1 works
+            // unchanged. The first demodulation only establishes the SNR; the
+            // actual attempts then vary the phase hypothesis and the payload
+            // polarity.
             metrics = decode_metrics(buffer_, best_offset, best.phase,
-                best.phase_at_preamble_center, best.phase_per_symbol, best.protocol, softbits);
-            if (const auto frame = decode_yurlaps(softbits)) id = frame->id;
+                best.phase_at_preamble_center, 0.0f, best.protocol, softbits);
+            signal_above_noise = noise_ready
+                ? (metrics.signal_db - noise_db >= YURLAPS_MIN_SNR_DB)
+                : (metrics.signal_db >= MIN_SIGNAL_DB);
+            std::optional<Rc3Message> message;
+            if (signal_above_noise) {
+                // A carrier offset can rotate the payload far enough to make the
+                // plain demodulation decode into a valid but wrong codeword, so
+                // both phase hypotheses are scored and the better demodulation
+                // wins. Polarity is ambiguous per maker and is tried too.
+                FrameMetrics best_metrics{};
+                for (int slope = 0; slope < 2; ++slope) {
+                    metrics = decode_metrics(buffer_, best_offset, best.phase,
+                        best.phase_at_preamble_center,
+                        slope != 0 ? best.phase_per_symbol : 0.0f,
+                        best.protocol, softbits);
+                    // Below this the demodulation is not worth a decode; the
+                    // constant phase hypothesis has set the SNR verdict already.
+                    if (metrics.mer_db < -2.0f) continue;
+                    for (int invert = 0; invert < 2; ++invert) {
+                        if (invert) {
+                            for (auto& bit : softbits) bit = static_cast<std::uint8_t>(255 - bit);
+                        }
+                        auto decoded_message = decode_rc3(softbits);
+                        if (!decoded_message) continue;
+                        if (!message || metrics.mer_db > best_metrics.mer_db) {
+                            best_metrics = metrics;
+                            message = std::move(decoded_message);
+                        }
+                        break;
+                    }
+                }
+                if (message) metrics = best_metrics;
+            }
+            decoded = message.has_value();
+            if (message) {
+                bool report;
+                if (message->id > RC3_MAX_TRANSPONDER_ID) {
+                    // Status and time-sync frames carry no transponder id.
+                    report = (message->status & 0x07u) == 0u;
+                } else {
+                    report = amb_blacklist_.accept(
+                        preamble_timestamp, message->id, message->status);
+                }
+                if (report) {
+                    id = message->id;
+                    status = message->status;
+                }
+            }
+        } else {
+            // Two phase hypotheses. A constant phase is best for small carrier
+            // offsets (the slope estimate from 16 preamble symbols is noisy).
+            // If the FEC/CRC rejects it, retry with the estimated slope, which
+            // handles transponder/SDR frequency offsets of several kHz.
+            metrics = decode_metrics(buffer_, best_offset, best.phase,
+                best.phase_at_preamble_center, 0.0f, best.protocol, softbits);
+            signal_above_noise = noise_ready
+                ? (metrics.signal_db - noise_db >= YURLAPS_MIN_SNR_DB)
+                : (metrics.signal_db >= MIN_SIGNAL_DB);
+            if (signal_above_noise && metrics.mer_db >= -2.0f) {
+                if (const auto frame = decode_yurlaps(softbits)) id = frame->id;
+            }
+            if (!id && signal_above_noise) {
+                metrics = decode_metrics(buffer_, best_offset, best.phase,
+                    best.phase_at_preamble_center, best.phase_per_symbol, best.protocol, softbits);
+                if (const auto frame = decode_yurlaps(softbits)) id = frame->id;
+            }
+            decoded = id.has_value();
         }
-        const bool frame_processed = id.has_value();
-        if (frame_processed) ++frames_processed_;
+        if (decoded) ++frames_processed_;
 
-
-        const std::uint64_t preamble_sample = absolute_samples_ + best_offset;
         if (signal_above_noise && id) {
-            if (hit_callback_) hit_callback_({preamble_sample, timestamp_for_sample(preamble_sample),
-                                               IqProtocol::YURLAPS, *id, metrics.signal_db,
-                                               metrics.mer_db, 0});
-            add_hit({preamble_sample, timestamp_for_sample(preamble_sample), IqProtocol::YURLAPS,
+            if (hit_callback_) hit_callback_({preamble_sample, preamble_timestamp,
+                                               best.protocol, *id, metrics.signal_db,
+                                               metrics.mer_db, status});
+            add_hit({preamble_sample, preamble_timestamp, best.protocol,
                      *id, metrics.signal_db, 1, 0, metrics.mer_db});
         }
         cursor = best_offset + static_cast<std::size_t>(FRAME_BODY_SAMPLES);

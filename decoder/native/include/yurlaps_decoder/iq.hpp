@@ -10,10 +10,13 @@
 #include <vector>
 
 #include "yurlaps_decoder/passing.hpp"
+#include "yurlaps_decoder/rc3.hpp"
 
 namespace yurlaps::decoder {
 
-enum class IqProtocol { YURLAPS };
+// Every protocol is reported downstream as a YUL transponder; the enum only
+// selects the demodulator.
+enum class IqProtocol { YURLAPS, RCHOURGLASS };
 
 struct IqSample {
     float i{};
@@ -56,8 +59,8 @@ struct IqStatus {
 
 using StatusCallback = std::function<void(const IqStatus&)>;
 
-// YLP-1 baseband detector for the 5 MHz loop carrier. No external decoder
-// library is linked.
+// Baseband detector for the 5 MHz loop carrier, YLP-1 and AMB/RC3 (RC Hourglass).
+// No external decoder library is linked.
 class IqDecoder {
 public:
     explicit IqDecoder(double sample_rate = 2'500'000.0);
@@ -107,6 +110,7 @@ private:
         std::vector<HitSample> hits;
     };
     std::unordered_map<std::uint64_t, Pending> pending_;
+    AmbBlacklist amb_blacklist_;
 
     void feed_samples(const std::vector<IqSample>& samples,
                       std::optional<std::uint64_t> host_timestamp_us);
