@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
 
+from app.cloud import CloudService
 from app.cloud_events import merge_remote_event, remote_event_id, sync_events
 from app.club import ClubStore
+from app.race_upload import UploadError
 
 
 CLUB = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -174,6 +177,53 @@ class EventSyncTests(unittest.TestCase):
                               "document": remote_document}
         self.assertEqual(sync_events(self.store, CLUB, client), 1)
         self.assertEqual(client.remote[rid]["revision"], 8)
+
+
+USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+class EventFlyerUploadTests(unittest.TestCase):
+    def test_uploads_a_local_event_id_to_the_users_storage_folder(self):
+        uploads = []
+
+        class StorageClient:
+            def upload_bytes(self, path, data, content_type):
+                uploads.append((path, data, content_type))
+                return {}
+
+            def public_storage_url(self, path):
+                return "https://example.test/storage/v1/object/public/" + path
+
+        with tempfile.TemporaryDirectory() as temp:
+            service = CloudService(
+                temp, client_factory=lambda *args: StorageClient())
+            service.state = {
+                "project_url": service.url,
+                "user_id": USER,
+                "selected_club": CLUB,
+                "access_token": "access",
+                "refresh_token": "refresh",
+                "expires_at": time.time() + 3600,
+            }
+            url = service.upload_event_flyer(
+                "event-local", b"png-bytes", "image/png")
+
+        self.assertEqual(len(uploads), 1)
+        path, data, content_type = uploads[0]
+        self.assertTrue(path.startswith(
+            f"avatars/{USER}/event-{CLUB}-event-local-flyer-"), path)
+        self.assertTrue(path.endswith(".png"), path)
+        self.assertEqual(data, b"png-bytes")
+        self.assertEqual(content_type, "image/png")
+        self.assertEqual(
+            url, "https://example.test/storage/v1/object/public/" + path)
+
+    def test_requires_a_logged_in_session(self):
+        with tempfile.TemporaryDirectory() as temp:
+            service = CloudService(temp)
+            with self.assertRaises(UploadError) as raised:
+                service.upload_event_flyer("event-local", b"x", "image/png")
+        self.assertEqual(raised.exception.status, 401)
 
 
 if __name__ == "__main__":

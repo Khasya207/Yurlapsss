@@ -133,6 +133,35 @@ class SupabaseRaceClient:
         except (OSError, ValueError) as exc:
             raise UploadError("Tidak dapat menghubungi Supabase") from exc
 
+    def upload_bytes(self, path: str, data: bytes, content_type: str):
+        """Upload one public image to Supabase Storage under the user's folder."""
+        headers = {
+            "apikey": self.key,
+            "Authorization": "Bearer " + self.token,
+            "Content-Type": content_type,
+            "x-upsert": "false",
+        }
+        request = urllib.request.Request(
+            self.url + "/storage/v1/object/" + urllib.parse.quote(path, safe="/"),
+            data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                raw = response.read()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:200]
+            except Exception:
+                pass
+            raise UploadError(f"Upload gambar gagal ({exc.code}) {detail}".strip(),
+                              exc.code) from exc
+        except (OSError, ValueError) as exc:
+            raise UploadError("Tidak dapat menghubungi Supabase") from exc
+
+    def public_storage_url(self, path: str) -> str:
+        return self.url + "/storage/v1/object/public/" + urllib.parse.quote(path, safe="/")
+
     def upload(self, payload: dict) -> str:
         receipt = self._request("/rest/v1/rpc/desktop_upload_race", "POST", {"p_payload": payload})
         if not isinstance(receipt, dict) or receipt.get("id") != payload["id"] or receipt.get("club_id") != payload["club_id"]:

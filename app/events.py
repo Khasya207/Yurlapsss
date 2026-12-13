@@ -953,6 +953,10 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
     else:
         registration_closed_at = None
 
+    flyer_url = _text(raw.get("flyer_url"), "Flyer Event", maxlen=2048) or None
+    if flyer_url and not flyer_url.startswith("https://"):
+        raise EventError("Flyer Event harus memakai HTTPS")
+
     results_state = raw.get("results_state")
     if results_state not in (None, "", "live", "final"):
         raise EventError("Status hasil Event tidak valid")
@@ -974,6 +978,7 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
         "date": _text(raw.get("date") or datetime.date.today().isoformat(),
                      "Tanggal Event", maxlen=20),
         "status": status,
+        "flyer_url": flyer_url,
         "track": track,
         "championship_id": None,
         "classes": classes,

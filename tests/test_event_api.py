@@ -6,6 +6,7 @@ history must stay untouched.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import tempfile
@@ -126,6 +127,31 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(detail["event"]["name"], "Club Race")
         self.assertEqual(detail["results"], [])
         self.assertEqual(detail["standings"], [])
+
+    def test_flyer_endpoint_accepts_a_body_above_the_small_json_limit(self):
+        # A 5 MB flyer becomes ~6.7 MB of base64.  The generic 1 MB JSON cap
+        # must not silently discard upload requests.
+        blob = base64.b64encode(b"\0" * 1_100_000).decode("ascii")
+        status, result = self.post("/api/event/flyer", {
+            "event_id": "missing-event",
+            "content_type": "image/png",
+            "data": blob,
+        })
+        self.assertEqual(status, 404, result)
+        self.assertEqual(result["error"], "Event tidak ditemukan")
+
+    def test_event_flyer_url_round_trips_through_save(self):
+        event = self.event()
+        event["flyer_url"] = "https://example.test/flyer.jpg"
+        status, saved = self.post("/api/event/save", {"event": event})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["event"]["flyer_url"],
+                         "https://example.test/flyer.jpg")
+
+        status, detail = self.get("/api/event?id=event-1")
+        self.assertEqual(status, 200, detail)
+        self.assertEqual(detail["event"]["flyer_url"],
+                         "https://example.test/flyer.jpg")
 
     def test_generate_start_and_save_never_enter_quick_race(self):
         event = self.save_and_generate()

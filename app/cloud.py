@@ -292,6 +292,25 @@ class CloudService:
                      website=self.website)
         return state  # tokens never leave the Python process
 
+    def upload_event_flyer(self, event_id: str, blob: bytes, content_type: str) -> str:
+        """Store one Event flyer in the public avatars bucket under this user."""
+        with self.state_lock:
+            uid = self.state.get("user_id")
+            club_id = self.state.get("selected_club")
+        if not uid or not club_id or not self.state.get("refresh_token"):
+            raise UploadError("Login melalui website untuk mengunggah flyer", 401)
+        extension = {"image/jpeg": "jpg", "image/png": "png",
+                     "image/webp": "webp"}.get(content_type, "jpg")
+        uid = str(uuid.UUID(str(uid)))
+        club_id = str(uuid.UUID(str(club_id)))
+        safe_event = "".join(ch for ch in str(event_id)
+                             if ch.isalnum() or ch in "-_")[:80] or "event"
+        client = self._client()
+        path = (f"{uid}/event-{club_id}-{safe_event}-"
+                f"flyer-{int(time.time())}-{uuid.uuid4().hex[:6]}.{extension}")
+        client.upload_bytes("avatars/" + path, blob, content_type)
+        return client.public_storage_url("avatars/" + path)
+
     def sync_once(self):
         with self.operation:
             self.last_attempt = time.time()

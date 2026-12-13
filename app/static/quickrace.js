@@ -3013,6 +3013,47 @@ async function newEvent(){
   }
 }
 
+function readFileBase64(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+    reader.onerror = () => reject(new Error('Gagal membaca file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadEventFlyer(file){
+  const event = DATA.eventCurrent;
+  if(!file || !event) return;
+  if(!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)){
+    toast('Flyer harus JPG, PNG, atau WebP');
+    return;
+  }
+  if(file.size > 5 * 1024 * 1024){
+    toast('Ukuran flyer maksimal 5 MB');
+    return;
+  }
+  DATA.eventBusy = true;
+  updateEventHeader();
+  try {
+    const raw = await readFileBase64(file);
+    const result = await api('/api/event/flyer', {
+      event_id: event.id,
+      content_type: file.type,
+      data: raw,
+    });
+    event.flyer_url = result.url;
+    markEventDirty();
+    renderEventSetup();
+    toast('Flyer diunggah. Simpan setup untuk menerapkan.');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    updateEventHeader();
+  }
+}
+
 function eventPresetOptions(phase){
   const rows = DATA.preset || [];
   const known = rows.some(item => String(item.id) === String(phase.preset_id));
@@ -3144,6 +3185,18 @@ function renderEventSetup(){
                   ${(DATA.track || []).map(item => `<option value="${esc(item.id)}"${String(item.id) === String(track.local_id) ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}
                 </select></label>
               <div class="ev-readonly span2"><span>Lokasi</span><b>${esc(locationText)}</b></div>
+              <div class="ev-field span2"><span>Flyer Event ${evHelp('Flyer portrait tampil di halaman publik Event. File diunggah ke website saat Event disinkronkan.')}</span>
+                <div class="ev-flyer-row">
+                  <div class="ev-flyer-preview">${event.flyer_url
+                    ? `<img src="${esc(event.flyer_url)}" alt="Flyer Event">`
+                    : 'Belum ada flyer'}</div>
+                  <div class="ev-flyer-controls">
+                    <input type="file" id="eventFlyerInput" accept="image/jpeg,image/png,image/webp" ${lock ? 'disabled' : ''}>
+                    <small class="ev-hint">Portrait 3:4. JPG, PNG, atau WebP. Maksimal 5 MB.</small>
+                    ${event.flyer_url && !lock ? '<button class="btn sm" type="button" data-ev-flyer-remove>Hapus flyer</button>' : ''}
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -6070,6 +6123,10 @@ function handleEventEdit(e){
   if(!field || !field.matches) return;
   const event = DATA.eventCurrent;
   if(!event) return;
+  if(field.id === 'eventFlyerInput'){
+    uploadEventFlyer(field.files?.[0]);
+    return;
+  }
   const fromInput = e.type === 'input';
   /* Select/checkbox fire both input and change; handle them once. */
   if(fromInput && field.matches('select, input[type="checkbox"], input[type="radio"]'))
@@ -6128,6 +6185,13 @@ function handleEventClick(e){
   const button = e.target.closest('button, [data-event-open]');
   if(!button) return;
   if(button.dataset.evSave != null){ saveEventDraft(false); return; }
+  if(button.dataset.evFlyerRemove != null){
+    event.flyer_url = null;
+    markEventDirty();
+    renderEventSetup();
+    toast('Flyer dihapus. Simpan setup untuk menerapkan.');
+    return;
+  }
   if(button.dataset.evRevert != null){ revertEventDraft(); return; }
   if(button.dataset.evTemplate != null){
     applyEventTemplate(button.dataset.evTemplate);

@@ -42,6 +42,17 @@ def _static_dir() -> Path:
     return base if base.is_dir() else here
 
 
+# JSON requests stay small.  Endpoints that carry one base64 image or audio
+# file need enough room for a 5 MB file plus base64 overhead.
+BODY_JSON_LIMIT = 1_000_000
+BODY_UPLOAD_LIMIT = 8 * 1024 * 1024
+UPLOAD_BODY_PATHS = frozenset({"/api/event/flyer", "/api/sound/horn/upload"})
+
+
+def _body_limit(path: str) -> int:
+    return BODY_UPLOAD_LIMIT if path in UPLOAD_BODY_PATHS else BODY_JSON_LIMIT
+
+
 STATIC_DIR = _static_dir()
 
 
@@ -709,12 +720,12 @@ def make_handler(ctx: AppContext):
         def _err(self, code: int, msg: str) -> None:
             self._json({"ok": False, "error": msg}, code)
 
-        def _body_json(self) -> dict:
+        def _body_json(self, limit: int = BODY_JSON_LIMIT) -> dict:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 return {}
-            if length <= 0 or length > 1_000_000:
+            if length <= 0 or length > limit:
                 return {}
             try:
                 return json.loads(self.rfile.read(length).decode("utf-8"))
@@ -1094,7 +1105,7 @@ def make_handler(ctx: AppContext):
                 return self._err(403, "Origin tidak diizinkan")
             if path.startswith("/api/cloud/") and not self._cloud_local():
                 return self._err(403, "Akun hanya dapat dikelola di komputer YurLaps")
-            data = self._body_json()
+            data = self._body_json(_body_limit(path))
             if not isinstance(data, dict):
                 return self._err(400, "Badan permintaan harus objek JSON")
 
@@ -1211,6 +1222,40 @@ def make_handler(ctx: AppContext):
                 if not ctx.club.delete_local_guest(str(data.get("id") or "")):
                     return self._err(403, "Hanya tamu lokal yang dapat dihapus")
                 return self._json({"ok": True, "members": ctx.club.members()})
+
+            if path == "/api/event/flyer":
+                if not self._cloud_local():
+                    return self._err(403, "Flyer hanya dapat diunggah di komputer YurLaps")
+                event_id = str(data.get("event_id") or "")
+                content_type = str(data.get("content_type") or "").lower()
+                if not event_id:
+                    return self._err(400, "id Event wajib diisi")
+                if content_type not in ("image/jpeg", "image/png", "image/webp"):
+                    return self._err(400, "Flyer harus JPG, PNG, atau WebP")
+                raw = data.get("data")
+                if not isinstance(raw, str) or not raw:
+                    return self._err(400, "File flyer tidak ditemukan")
+                try:
+                    blob = base64.b64decode(raw, validate=True)
+                except (ValueError, TypeError):
+                    return self._err(400, "Data flyer tidak valid")
+                if len(blob) > 5 * 1024 * 1024:
+                    return self._err(413, "Ukuran flyer maksimal 5 MB")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                state = ctx.cloud.state
+                if not state.get("refresh_token"):
+                    return self._err(401, "Login melalui website untuk mengunggah flyer")
+                selected = str(state.get("selected_club") or "")
+                event_club = str(event.get("club_id") or "")
+                if not selected or (event_club and event_club != selected):
+                    return self._err(403, "Event bukan milik club yang dipilih")
+                try:
+                    url = ctx.cloud.upload_event_flyer(event_id, blob, content_type)
+                except (UploadError, ValueError, OSError) as exc:
+                    return self._err(409, str(exc))
+                return self._json({"ok": True, "url": url})
 
             if path == "/api/event/save":
                 from .events import (EventError, advance_phase, normalize_event,
