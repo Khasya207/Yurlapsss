@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -295,8 +295,10 @@ class ClubStore:
                           "province": "TEXT NOT NULL DEFAULT ''",
                           "city": "TEXT NOT NULL DEFAULT ''",
                           "postal_code": "TEXT NOT NULL DEFAULT ''",
+                          "track_id": "TEXT",
                           "active": "INTEGER NOT NULL DEFAULT 0", "remote_revision": "INTEGER DEFAULT 0",
                           "mutation_id": "TEXT", "deleted": "INTEGER DEFAULT 0", "sync_error": "TEXT"},
+                "rc_class": {"source": "TEXT NOT NULL DEFAULT 'local'"},
                 "race": {"club_id": "TEXT", "result_json": "TEXT"},
                 "preset": {"remote_revision": "INTEGER DEFAULT 0", "mutation_id": "TEXT",
                            "deleted": "INTEGER DEFAULT 0", "sync_error": "TEXT", "synced": "INTEGER DEFAULT 0",
@@ -452,12 +454,26 @@ class ClubStore:
         address = str(location.get("address") or data.get("address") or data.get("addr") or "").strip()[:240]
 
         if tid and self.track(tid):
+            existing = self.track(tid) or {}
+            if existing.get("track_id"):
+                # Website-authored master data. The desktop owns timing fields
+                # (loop width, minimum lap time, active selection) but never
+                # renames or relocates a canonical track.
+                nama = existing.get("name") or nama
+                address = existing.get("addr") or ""
+                country_code = existing.get("country_code") or ""
+                province = existing.get("province") or ""
+                city = existing.get("city") or ""
+                postal_code = existing.get("postal_code") or ""
+                note = existing.get("note") or ""
+            else:
+                note = data.get("note") or ""
             self._conn.execute(
                 "UPDATE track SET name=?, addr=?, country_code=?, province=?, city=?, postal_code=?,"
                 " width_m=?, note=?, min_lap_ms=?, active=?, synced=0,"
                 " updated_at=? WHERE id=?",
                 (nama, address, country_code, province, city, postal_code,
-                 lebar, data.get("note") or "", min_lap_ms, active, now, tid))
+                 lebar, note, min_lap_ms, active, now, tid))
         else:
             tid = tid or str(uuid.uuid4())
             self._conn.execute(
@@ -487,7 +503,10 @@ class ClubStore:
 
     @locked
     def delete_track(self, track_id: str) -> bool:
-        was_active = self._conn.execute("SELECT active FROM track WHERE id=?", (track_id,)).fetchone()
+        existing = self._conn.execute("SELECT active, track_id FROM track WHERE id=?", (track_id,)).fetchone()
+        if existing and existing["track_id"]:
+            raise ValueError("Track dari website tidak dapat dihapus di aplikasi; arsipkan dari website")
+        was_active = existing
         cur = self._conn.execute("UPDATE track SET deleted=1, active=0, synced=0, mutation_id=?, "
                                  "sync_error=NULL WHERE id=?", (str(uuid.uuid4()), track_id))
         if was_active and was_active[0]:
@@ -1038,6 +1057,9 @@ class ClubStore:
         if len(name) > 80:
             raise ValueError("Nama kelas terlalu panjang")
         class_id = str(data.get("id") or "cls-" + uuid.uuid4().hex)
+        existing = self._conn.execute("SELECT source FROM rc_class WHERE id=?", (class_id,)).fetchone()
+        if existing and existing["source"] == "cloud":
+            raise ValueError("Kelas dari website hanya dapat diubah di website")
         key = self._class_key(name, data.get("key"))
         duplicate = self._conn.execute(
             "SELECT id FROM rc_class WHERE name=? COLLATE NOCASE AND id<>?",
@@ -1085,6 +1107,9 @@ class ClubStore:
     @locked
     def delete_class(self, class_id: str) -> bool:
         class_id = str(class_id)
+        existing = self._conn.execute("SELECT source FROM rc_class WHERE id=?", (class_id,)).fetchone()
+        if existing and existing["source"] == "cloud":
+            raise ValueError("Kelas dari website hanya dapat diarsipkan di website")
         for event in self.events():
             if any(str(item.get("id")) == class_id
                    for item in (event.get("classes") or [])):

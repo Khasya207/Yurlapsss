@@ -843,9 +843,9 @@
     <div class="page" id="view-class" style="display:none">
       <div class="head">
         <div><h1>Class</h1>
-          <div class="lead">Kelas resmi milik club. Satu class_id dipakai Event, garage, dan rekor per track.</div></div>
+          <div class="lead">Katalog kelas club dikelola di website. Aplikasi memakai class_id yang sama untuk Event, garage, dan rekor per track.</div></div>
         <div class="right">
-          <button class="btn primary" id="btnClassAdd" type="button">+ Tambah class</button>
+          <a class="btn primary" id="btnClassAdd" href="https://www.yurlaps.com" target="_blank" rel="noopener">Kelola di website</a>
         </div>
       </div>
 
@@ -1184,7 +1184,8 @@
 <div class="modal" id="modalTrack" hidden>
   <div class="dlg">
     <h2 id="trkTitle">Tambah track</h2>
-    <div class="sub">Track melekat pada club dan disinkronkan ke website.</div>
+    <div class="sub">Nama dan lokasi track kanonis diatur di website. Aplikasi mengatur timing.</div>
+    <div class="note" id="trkSourceNote" hidden style="margin:-4px 0 12px">Track ini berasal dari website. Nama dan lokasi hanya bisa diubah di website; di sini Anda mengatur lebar loop, minimum lap time, dan track aktif.</div>
     <div class="field"><label>Nama track</label>
       <input id="trkName" placeholder="Contoh: Sirkuit Medan RC · Layout C"></div>
     <div class="field"><label>Alamat / lokasi</label>

@@ -21,7 +21,7 @@ import urllib.error
 
 from .club import ClubStore
 from .cloud_credentials import CredentialStore
-from .cloud_entities import sync_entities, conflicts
+from .cloud_entities import sync_entities, conflicts, refresh_classes
 from .cloud_events import sync_events
 from .member_sync import _read_all, refresh_members, refresh_visiting_drivers
 from .race_upload import SupabaseRaceClient, UploadError, upload_pending, upload_pending_practice, upload_pending_deletions
@@ -367,6 +367,13 @@ class CloudService:
                             except Exception as exc:
                                 # Entity/member refresh must not hide successful
                                 # race/practice uploads from the operator.
+                                errors.append(str(exc))
+                            try:
+                                # Class authoring lives on the website. Pull it
+                                # separately so a missing RPC never blocks track
+                                # and member sync.
+                                refresh_classes(store, club["id"], client)
+                            except Exception as exc:
                                 errors.append(str(exc))
                             try:
                                 sync_events(store, club["id"], client)

@@ -105,7 +105,7 @@ async function api(path, body){
    STATE LOKAL UI
    ========================================================================== */
 const DATA = {
-  club:null, ringkasan:{}, track:[], member:[], preset:[], classes:[],
+  club:null, cloud:null, ringkasan:{}, track:[], member:[], preset:[], classes:[],
   activeEvent:null, events:[], eventFormats:{}, eventCurrent:null,
   eventResults:[], eventStandings:[], eventQualifying:[], eventDirty:false,
   eventStageLaps:{}, eventStageLapsPending:{},
@@ -312,15 +312,27 @@ function sedangJalan(){
 /* ============================================================================
    MUAT DATA
    ========================================================================== */
+function masterWebsiteUrl(){
+  const base = String((DATA.cloud && DATA.cloud.website) || 'https://www.yurlaps.com')
+    .replace(/\/+$/, '');
+  const clubId = DATA.club && DATA.club.club_id;
+  return base + (clubId ? '/club/' + encodeURIComponent(clubId) : '/community');
+}
+function applyMasterLinks(){
+  const link = $('btnClassAdd');
+  if(link) link.href = masterWebsiteUrl();
+}
 async function muatAwal(){
   const b = await api('/api/club/bootstrap');
   DATA.club = b.club || {};
+  DATA.cloud = b.cloud || {};
   DATA.ringkasan = b.ringkasan || {};
   DATA.track = b.tracks || [];
   DATA.member = b.members || [];
   DATA.classes = b.classes || [];
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
+  applyMasterLinks();
   sesi = b.race;
   state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
   const c = sesi.cfg || {};
@@ -1384,17 +1396,19 @@ function renderTrackPage(){
   wrap.innerHTML = DATA.track.map(t => `
     <div class="trackrow${t.active?' active':''}" data-id="${t.id}">
       <span class="ico"><svg viewBox="0 0 24 24"><path d="M5 5c-4 0-4 14 0 14h4c4 0 2-6 6-6h3c5 0 5-8 0-8z"/></svg></span>
-      <span class="who"><b>${esc(t.name)} ${t.active?'<span class="badge-sync ya">Aktif</span>':''} ${t.synced
+      <span class="who"><b>${esc(t.name)} ${t.active?'<span class="badge-sync ya">Aktif</span>':''} ${t.track_id
+        ? '<span class="badge-sync ya">website</span>'
+        : '<span class="badge-sync belum">lokal</span>'} ${t.synced
         ? '<span class="badge-sync ya">tersinkron</span>'
         : '<span class="badge-sync belum">belum sinkron</span>'}</b>
         <span>${esc(trackLocation(t))}${t.loop_width_m ? ' · lebar loop ' + t.loop_width_m + ' m' : ' · lebar loop belum diisi'} · min lap ${Number(t.min_lap_ms||1500)/1000} detik</span>
         <span class="track-records">${trackRecordChips(t)}</span></span>
       <span class="rec"><b>${fmtLap(t.best_ms)}</b>${esc(t.holder || '—')}</span>
       <span class="act">
-        <button class="btn sm" data-act="activate" ${t.active?'disabled':''}>Aktifkan</button><button class="btn sm" data-act="edit">Edit</button>
-        <button class="btn sm icon danger" data-act="del" title="Hapus">×</button>
+        <button class="btn sm" data-act="activate" ${t.active?'disabled':''}>Aktifkan</button><button class="btn sm" data-act="edit">${t.track_id ? 'Atur timing' : 'Edit'}</button>
+        ${t.track_id ? '' : '<button class="btn sm icon danger" data-act="del" title="Hapus">×</button>'}
       </span>
-    </div>`).join('') || '<div class="empty"><b>Belum ada track</b>Tekan “Tambah track”.</div>';
+    </div>`).join('') || '<div class="empty"><b>Belum ada track</b>Tambahkan track dari website, lalu atur timing di sini.</div>';
 
   wrap.querySelectorAll('.trackrow').forEach(row => {
     const id = row.dataset.id;
@@ -1428,7 +1442,14 @@ function bukaTrack(id){
   if(sesi&&sesi.status!=='idle'){toast('Reset sesi sebelum mengubah track');return;}
   editTrackId = id || null;
   const t = id ? DATA.track.find(x => x.id === id) : null;
-  $('trkTitle').textContent = t ? 'Edit track' : 'Tambah track';
+  const canonical = !!(t && t.track_id);
+  ['trkName','trkAddr','trkCountry','trkProvince','trkCity','trkPostal','trkNote'].forEach(field => {
+    const node = $(field);
+    if(node) node.disabled = canonical;
+  });
+  const sourceNote = $('trkSourceNote');
+  if(sourceNote) sourceNote.hidden = !canonical;
+  $('trkTitle').textContent = t ? (canonical ? 'Atur timing track' : 'Edit track') : 'Tambah track';
   $('trkName').value = t ? t.name : '';
   $('trkAddr').value = t ? (t.addr || '') : '';
   $('trkCountry').value = t ? (t.country_code || '') : (DATA.club?.country_code || 'ID');
@@ -1473,10 +1494,11 @@ $('trkSave').onclick = async () => {
     }
   }catch(e){ return gagal(e); }
   const baru = !editTrackId;
+  const timing = !baru && !!$('trkName').disabled;
   $('modalTrack').hidden = true;
   editTrackId = null;
   renderTrackPage(); renderTrackSelect(); renderAll();
-  toast(baru ? 'Track ditambahkan' : 'Track diperbarui');
+  toast(baru ? 'Track ditambahkan' : (timing ? 'Pengaturan timing track disimpan' : 'Track diperbarui'));
 };
 $('btnTrackAdd').onclick = () => bukaTrack(null);
 $('btnTrackSync').onclick = async () => {
@@ -2176,12 +2198,14 @@ async function muatUlangData(){
   const previousActive = DATA.activeEvent;
   const b = await api('/api/club/bootstrap');
   DATA.club = b.club || {};
+  DATA.cloud = b.cloud || {};
   DATA.ringkasan = b.ringkasan || {};
   DATA.track = b.tracks || [];
   DATA.member = b.members || [];
   DATA.classes = b.classes || [];
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
+  applyMasterLinks();
   sesi = b.race;
   if(!DATA.track.some(t => t.id === state.trackId)){
     state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
@@ -5980,23 +6004,16 @@ function renderClassPage(){
   list.innerHTML = rows.map(item => {
     const meta = [item.scale, item.surface, item.drive, item.power,
       item.motor, item.ruleset].filter(Boolean).join(' · ');
+    const source = item.source === 'cloud'
+      ? '<span class="badge-sync ya">website</span>'
+      : '<span class="badge-sync belum">lokal lama</span>';
     return `<div class="class-row ${item.active === false ? 'off' : ''}">
       <span class="class-mark">${esc((item.name || 'C').slice(0,2).toUpperCase())}</span>
-      <div class="class-copy"><b>${esc(item.name || 'Class')}</b>
+      <div class="class-copy"><b>${esc(item.name || 'Class')} ${source}</b>
         <span>${esc(meta || 'Tanpa detail teknis')}</span>
         <small>${esc(item.key || item.id || '')} · urutan ${Number(item.sort_order) || 0}${item.active === false ? ' · nonaktif' : ''}</small></div>
-      <div class="class-actions">
-        <button class="btn sm" type="button" data-class-edit="${esc(item.id)}">Edit</button>
-        <button class="btn sm danger" type="button" data-class-delete="${esc(item.id)}">Hapus</button>
-      </div>
     </div>`;
-  }).join('') || '<div class="empty"><b>Belum ada class</b>Tekan “Tambah class”.</div>';
-  list.querySelectorAll('[data-class-edit]').forEach(button => {
-    button.onclick = () => openClassModal(button.dataset.classEdit);
-  });
-  list.querySelectorAll('[data-class-delete]').forEach(button => {
-    button.onclick = () => deleteClassById(button.dataset.classDelete);
-  });
+  }).join('') || '<div class="empty"><b>Belum ada class</b>Buat katalog kelas dari dashboard club di website.</div>';
 }
 function openClassModal(classId){
   const item = (DATA.classes || []).find(row =>
@@ -6456,7 +6473,6 @@ $('modalRegulations').addEventListener('click', event => {
   if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
 });
 $('eventDelete').onclick = () => deleteCurrentEvent();
-$('btnClassAdd').onclick = () => openClassModal(null);
 $('clsCancel').onclick = () => closeClassModal();
 $('classForm').onsubmit = saveClassForm;
 $('genAll').onchange = () => {

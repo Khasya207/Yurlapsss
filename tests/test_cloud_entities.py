@@ -4,14 +4,14 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from app.club import ClubStore
-from app.cloud_entities import sync_entities, conflicts, resolve, remote_id
+from app.cloud_entities import sync_entities, conflicts, resolve, remote_id, refresh_classes
 
 CLUB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 class Remote:
-    def __init__(self):self.rows={'track':{},'preset':{}};self.fail=False;self.during=None
+    def __init__(self):self.rows={'track':{},'preset':{}};self.classes=[];self.fail=False;self.during=None
     def _request(self,path,method='GET',body=None):
         if self.fail:raise OSError('offline')
-        if body:
+        if body and 'p_kind' in body:
             kind=body['p_kind'];rid=body['p_id'];old=self.rows[kind].get(rid)
             if old and old['last_mutation_id']==body['p_mutation_id']:return {'record':dict(old)}
             if old and old['revision']!=body['p_base_revision']:return {'conflict':True,'current':dict(old)}
@@ -21,6 +21,8 @@ class Remote:
             if self.during:
                 callback=self.during;self.during=None;callback()
             return {'record':dict(row)}
+        if '/rpc/list_club_classes' in path:
+            return list(self.classes)
         kind='track' if '/club_tracks?' in path else 'preset'
         return list(self.rows[kind].values())
 
@@ -90,3 +92,51 @@ class EntitySyncTest(unittest.TestCase):
         self.assertEqual(local['lap_finish_mode'],'current_lap')
         self.assertEqual(local['cd'],5)
         self.assertEqual(local['rank'],'result')
+    def test_class_pull_is_read_only_and_legacy_key_collision_is_archived(self):
+        legacy=self.store.save_class({'name':'Open','scale':'1/10'})
+        rid=str(uuid.uuid4())
+        self.remote.classes=[{'id':rid,'key':'open','name':'Open Website',
+            'scale':'1/10','surface':'','drive':'','power':'','motor':'',
+            'ruleset':'','active':True,'sort_order':2}]
+        refresh_classes(self.store,CLUB,self.remote)
+        rows={row['id']:row for row in self.store.classes(include_inactive=True)}
+        self.assertEqual(rows[rid]['name'],'Open Website')
+        self.assertEqual(rows[rid]['source'],'cloud')
+        self.assertFalse(rows[legacy['id']]['active'])
+        self.assertTrue(rows[legacy['id']]['key'].startswith('open--legacy-'))
+        with self.assertRaisesRegex(ValueError,'website'):
+            self.store.save_class({'id':rid,'name':'Changed locally'})
+        with self.assertRaisesRegex(ValueError,'website'):
+            self.store.delete_class(rid)
+    def test_archiving_active_mirror_selects_another_track(self):
+        first=self.store.save_track({'name':'Alpha','active':True})
+        second=self.store.save_track({'name':'Beta'})
+        sync_entities(self.store,CLUB,self.remote)
+        remote=self.remote.rows['track'][first['id']]
+        remote.update(deleted_at='deleted',is_active=False,revision=remote['revision']+1)
+        sync_entities(self.store,CLUB,self.remote)
+        self.assertEqual(self.store._conn.execute(
+            'SELECT deleted FROM track WHERE id=?',(first['id'],)).fetchone()[0],1)
+        self.assertTrue(self.store.track(second['id'])['active'])
+    def test_canonical_track_keeps_website_master_fields_and_cannot_be_deleted(self):
+        rid=str(uuid.uuid4())
+        self.remote.rows['track'][rid]={
+            'id':rid,'club_id':CLUB,'revision':1,'name':'Website Track',
+            'address':'Medan, Sumatera Utara','track_id':rid,
+            'country_code':'ID','province':'Sumatera Utara','city':'Medan',
+            'postal_code':'','note':'Website description','loop_width_m':0.3,
+            'min_lap_ms':1500,'is_active':True,'best_ms':None,'holder':None,
+            'deleted_at':None,'last_mutation_id':None}
+        sync_entities(self.store,CLUB,self.remote)
+        local=self.store.track(rid)
+        self.assertEqual(local['track_id'],rid)
+        self.assertEqual(local['name'],'Website Track')
+        self.store.save_track({'id':rid,'name':'Local rename','addr':'Local address',
+            'loop_width_m':0.5,'min_lap_ms':9000,'active':False})
+        local=self.store.track(rid)
+        self.assertEqual(local['name'],'Website Track')
+        self.assertEqual(local['addr'],'Medan, Sumatera Utara')
+        self.assertEqual(local['loop_width_m'],0.5)
+        self.assertEqual(local['min_lap_ms'],9000)
+        with self.assertRaisesRegex(ValueError,'website'):
+            self.store.delete_track(rid)

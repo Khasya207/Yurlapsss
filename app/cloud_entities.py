@@ -10,7 +10,7 @@ KINDS = {
     "track": ("club_tracks", {"name": "name", "addr": "address", "width_m": "width_m",
                              "loop_width_m": "loop_width_m", "note": "note", "best_ms": "best_ms", "holder": "holder",
                              "country_code": "country_code", "province": "province", "city": "city",
-                             "postal_code": "postal_code",
+                             "postal_code": "postal_code", "track_id": "track_id",
                              "min_lap_ms": "min_lap_ms", "active": "is_active"}),
     "preset": ("club_presets", {"name": "name", "target": "target", "value": "value",
                                 "rank": "rank", "start_mode": "start_mode", "cd": "cd", "sound": "sound",
@@ -103,6 +103,71 @@ def _install(conn, kind, local_id, row):
                  f"ON CONFLICT(id) DO UPDATE SET {','.join(k+'=excluded.'+k for k in fields)}", [local_id] + values)
 
 
+def refresh_classes(store, club_id, client):
+    """Pull the website-authored class catalog into the local read-only cache.
+
+    The desktop app no longer authors classes. It only runs this pull. Classes
+    that already existed locally are kept for historical Event/garage
+    references; when the website uses the same key, the legacy row is archived
+    and its key is suffixed so both rows can coexist without breaking ids.
+    """
+    try:
+        rows = client._request("/rest/v1/rpc/list_club_classes", "POST",
+                               {"p_club_id": club_id})
+    except Exception as exc:
+        # Rollout compatibility: until the website migration is installed the
+        # RPC is missing. Track/member sync must keep working.
+        if getattr(exc, "status", None) == 404:
+            return 0
+        raise
+    if not isinstance(rows, list):
+        raise ValueError("Respons daftar kelas tidak valid")
+    club_id = str(uuid.UUID(club_id))
+    conn = store._conn
+    with store.lock, conn:
+        current = conn.execute("SELECT club_id FROM club WHERE id=1").fetchone()
+        if not current or current[0] != club_id:
+            raise ValueError("Klub aktif telah berubah")
+        now = time.time()
+        for row in rows:
+            remote = str(row.get("id") or "").strip()
+            name = str(row.get("name") or "").strip()
+            if not remote or not name:
+                raise ValueError("Data kelas dari server tidak lengkap")
+            key = str(row.get("key") or "").strip() or "kelas"
+            conflict = conn.execute(
+                "SELECT id,key FROM rc_class WHERE key=? COLLATE NOCASE AND id<>?",
+                (key, remote)).fetchone()
+            if conflict:
+                legacy_key = f"{conflict['key']}--legacy-{str(conflict['id'])[-6:]}"
+                conn.execute("UPDATE rc_class SET key=?, active=0 WHERE id=?",
+                             (legacy_key, conflict["id"]))
+            try:
+                sort_order = int(row.get("sort_order") or 0)
+            except (TypeError, ValueError, OverflowError):
+                sort_order = 0
+            conn.execute(
+                "INSERT INTO rc_class (id,key,name,scale,surface,drive,power,motor,"
+                " ruleset,scope,club_id,active,sort_order,updated_at,source)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'cloud')"
+                " ON CONFLICT(id) DO UPDATE SET key=excluded.key,name=excluded.name,"
+                " scale=excluded.scale,surface=excluded.surface,drive=excluded.drive,"
+                " power=excluded.power,motor=excluded.motor,ruleset=excluded.ruleset,"
+                " scope='club',club_id=excluded.club_id,active=excluded.active,"
+                " sort_order=excluded.sort_order,updated_at=excluded.updated_at,"
+                " source='cloud'",
+                (remote, key, name[:80],
+                 str(row.get("scale") or "").strip()[:40],
+                 str(row.get("surface") or "").strip()[:40],
+                 str(row.get("drive") or "").strip()[:40],
+                 str(row.get("power") or "").strip()[:40],
+                 str(row.get("motor") or "").strip()[:60],
+                 str(row.get("ruleset") or "").strip()[:80],
+                 "club", club_id, 1 if row.get("active", True) else 0,
+                 sort_order, now))
+    return len(rows)
+
+
 def sync_entities(store, club_id, client):
     """CAS writes, durable mutation IDs, then pull. Dirty local changes are never overwritten."""
     for kind, (table, mapping) in KINDS.items():
@@ -148,6 +213,13 @@ def sync_entities(store, club_id, client):
             for rid, old in local.items():
                 if rid not in seen and old["synced"] and old["remote_revision"]:
                     conn.execute(f"UPDATE {kind} SET deleted=1 WHERE id=?", (old["id"],))
+            if kind == "track" and not conn.execute(
+                    "SELECT 1 FROM track WHERE deleted=0 AND active=1").fetchone():
+                # The website can archive the mirror that was the active timing
+                # track. Keep the desktop usable by selecting another local track.
+                conn.execute("UPDATE track SET active=1 WHERE id=("
+                             "SELECT id FROM track WHERE deleted=0 "
+                             "ORDER BY name COLLATE NOCASE LIMIT 1)")
             conn.commit()
         except Exception:
             conn.rollback()
