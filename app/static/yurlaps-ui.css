@@ -1404,8 +1404,14 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 }
 .class-copy { min-width: 0; flex: 1; line-height: 1.4; }
 .class-copy b { display: block; color: var(--ink); font-size: 14px; }
+.class-copy b .badge-sync {
+  display: inline-block; margin-left: 5px; vertical-align: 1px;
+}
 .class-copy span { display: block; color: var(--muted); font-size: 12px; }
-.class-copy small { display: block; color: var(--muted2); font-size: 10.5px; }
+.class-copy small {
+  display: block; color: var(--muted2); font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
 .class-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .track-records { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .rec-chip {

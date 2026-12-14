@@ -112,7 +112,6 @@ const DATA = {
   eventTab:'setup', eventClassFilter:null, eventBusy:false,
   eventStandingsView:{classId:null, qualifyingOpen:false, blocks:{}},
   eventStageFilter:'all', eventTimingStage:null, eventStageSelected:null,
-  classCatalogOpen:false, classDraft:null, classEditingId:null,
   eventCheckin:null, eventTimingRenderKey:'', eventCheckinPollAt:0,
   eventTimingPollAt:0, eventStageSelecting:false, eventEntryEdit:null,
   eventEntryMode:'member', eventTimingNotice:null
@@ -142,7 +141,7 @@ function clearError(){
    restore focus to the button that opened them.
    ------------------------------------------------------------------------- */
 const MODAL_IDS = ['modalPeserta','modalSetting','modalSave','modalLap','modalTrack',
-  'modalClass','modalGenerate','modalRegulations','modalEntry','modalSesi',
+  'modalGenerate','modalRegulations','modalEntry','modalSesi',
   'modalLogin','modalFinish','modalUpdates','modalConfirm'];
 function modalOpen(){
   return MODAL_IDS.some(id => {
@@ -1403,7 +1402,7 @@ function renderTrackPage(){
         : '<span class="badge-sync belum">belum sinkron</span>'}</b>
         <span>${esc(trackLocation(t))}${t.loop_width_m ? ' · lebar loop ' + t.loop_width_m + ' m' : ' · lebar loop belum diisi'} · min lap ${Number(t.min_lap_ms||1500)/1000} detik</span>
         <span class="track-records">${trackRecordChips(t)}</span></span>
-      <span class="rec"><b>${fmtLap(t.best_ms)}</b>${esc(t.holder || '—')}</span>
+      ${t.best_ms ? `<span class="rec"><b>${fmtLap(t.best_ms)}</b>${esc(t.holder || '—')}</span>` : ''}
       <span class="act">
         <button class="btn sm" data-act="activate" ${t.active?'disabled':''}>Aktifkan</button><button class="btn sm" data-act="edit">${t.track_id ? 'Atur timing' : 'Edit'}</button>
         ${t.track_id ? '' : '<button class="btn sm icon danger" data-act="del" title="Hapus">×</button>'}
@@ -1449,7 +1448,7 @@ function bukaTrack(id){
   });
   const sourceNote = $('trkSourceNote');
   if(sourceNote) sourceNote.hidden = !canonical;
-  $('trkTitle').textContent = t ? (canonical ? 'Atur timing track' : 'Edit track') : 'Tambah track';
+  $('trkTitle').textContent = t ? (canonical ? 'Atur timing track' : 'Edit track') : 'Tambah track lokal';
   $('trkName').value = t ? t.name : '';
   $('trkAddr').value = t ? (t.addr || '') : '';
   $('trkCountry').value = t ? (t.country_code || '') : (DATA.club?.country_code || 'ID');
@@ -6015,80 +6014,6 @@ function renderClassPage(){
     </div>`;
   }).join('') || '<div class="empty"><b>Belum ada class</b>Buat katalog kelas dari dashboard club di website.</div>';
 }
-function openClassModal(classId){
-  const item = (DATA.classes || []).find(row =>
-    String(row.id) === String(classId));
-  DATA.classEditingId = item ? item.id : null;
-  $('classTitle').textContent = item ? 'Edit class' : 'Tambah class';
-  $('clsName').value = item?.name || '';
-  $('clsScale').value = item?.scale || '';
-  $('clsSurface').value = item?.surface || '';
-  $('clsDrive').value = item?.drive || '';
-  $('clsPower').value = item?.power || '';
-  $('clsMotor').value = item?.motor || '';
-  $('clsRules').value = item?.ruleset || '';
-  $('clsSort').value = Number(item?.sort_order) || 0;
-  $('modalClass').hidden = false;
-  setTimeout(() => $('clsName').focus(), 20);
-}
-function closeClassModal(){
-  $('modalClass').hidden = true;
-  DATA.classEditingId = null;
-}
-async function saveClassForm(event){
-  event.preventDefault();
-  const body = {
-    name:$('clsName').value.trim(),
-    scale:$('clsScale').value.trim(),
-    surface:$('clsSurface').value.trim(),
-    drive:$('clsDrive').value.trim(),
-    power:$('clsPower').value.trim(),
-    motor:$('clsMotor').value.trim(),
-    ruleset:$('clsRules').value.trim(),
-    sort_order:Number($('clsSort').value) || 0
-  };
-  if(!body.name){ toast('Nama class wajib diisi'); return; }
-  if(DATA.classEditingId) body.id = DATA.classEditingId;
-  try {
-    const data = await api('/api/class', {class:body});
-    DATA.classes = data.classes || [];
-    closeClassModal();
-    renderClassPage();
-    renderClassSelect();
-    if(DATA.eventCurrent){
-      let changed = false;
-      (DATA.eventCurrent.classes || []).forEach(klass => {
-        const source = DATA.classes.find(item =>
-          String(item.id) === String(klass.id));
-        if(source && source.name !== klass.name){
-          klass.name = source.name;
-          changed = true;
-        }
-      });
-      if(changed) markEventDirty();
-    }
-    renderAll();
-    toast('Class disimpan');
-  } catch(e) {
-    gagal(e);
-  }
-}
-async function deleteClassById(classId){
-  const item = (DATA.classes || []).find(row =>
-    String(row.id) === String(classId));
-  if(!item) return;
-  if(!(await uiConfirm('Hapus class ' + (item.name || '') + '? Class yang sudah dipakai Event atau garage tidak dapat dihapus.',{title:'Hapus class?',okLabel:'Hapus',danger:true}))) return;
-  try {
-    const data = await api('/api/class/delete', {class_id:classId});
-    DATA.classes = data.classes || [];
-    renderClassPage();
-    renderClassSelect();
-    renderAll();
-    toast('Class dihapus');
-  } catch(e) {
-    gagal(e);
-  }
-}
 
 /* ============================================================================
    EVENT LIVE BAR
@@ -6473,8 +6398,6 @@ $('modalRegulations').addEventListener('click', event => {
   if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
 });
 $('eventDelete').onclick = () => deleteCurrentEvent();
-$('clsCancel').onclick = () => closeClassModal();
-$('classForm').onsubmit = saveClassForm;
 $('genAll').onchange = () => {
   const checked = $('genAll').checked;
   $('genClasses').querySelectorAll('input[data-gen-class]').forEach(box => {

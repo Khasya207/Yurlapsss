@@ -433,10 +433,12 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
   .map(v=>html.indexOf(`data-view="${v}"`));
  assert.ok(order.every(i=>i>=0),'semua menu utama ada');
  assert.deepEqual([...order].sort((a,b)=>a-b),order,'Class berada tepat setelah Track');
- for(const id of ['view-class','btnClassAdd','modalClass','classForm','classList',
+ for(const id of ['view-class','btnClassAdd','classList',
    'eventTab-setup','eventTab-peserta','eventTab-sesi','eventTab-timing','eventTab-klasemen',
    'modalGenerate','genClasses','modalEntry','entryForm','entryMode','entryCar'])
   assert.match(html,new RegExp(`id="${id}"`));
+ // Class authoring lives on the website; the desktop catalog is read-only.
+ assert.doesNotMatch(html,/id="(modalClass|classForm|clsName)"/);
  for(const tab of ['setup','peserta','sesi','timing','klasemen'])
   assert.match(html,new RegExp(`data-etab="${tab}"`));
  assert.doesNotMatch(html,/data-etab="(babak|driver|stages|standings)"/);
@@ -743,7 +745,7 @@ test('confirm dialog replaces native Windows dialogs and restores focus',async()
 });
 test('club refresh respects every modal and the shell exposes safe recovery',()=>{
  assert.match(quick,/function modalOpen\(/);
- assert.match(quick,/MODAL_IDS[\s\S]*'modalClass'[\s\S]*'modalConfirm'/);
+ assert.match(quick,/MODAL_IDS[\s\S]*'modalTrack'[\s\S]*'modalConfirm'/);
  assert.match(quick,/if\(clubRefreshBusy\|\|modalOpen\(\)\)return;/);
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  assert.match(html,/id="menuReload"/);
