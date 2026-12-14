@@ -106,7 +106,7 @@ async function api(path, body){
    ========================================================================== */
 const DATA = {
   club:null, cloud:null, ringkasan:{}, track:[], member:[], preset:[], classes:[],
-  activeEvent:null, events:[], eventFormats:{}, eventCurrent:null,
+  activeEvent:null, events:[], archivedEvents:[], eventFormats:{}, eventCurrent:null,
   eventResults:[], eventStandings:[], eventQualifying:[], eventDirty:false,
   eventStageLaps:{}, eventStageLapsPending:{},
   eventTab:'setup', eventClassFilter:null, eventBusy:false,
@@ -820,7 +820,7 @@ function practiceDetail(item, tp){
   $('sesiTitle').textContent=d.name+' · Practice';
   $('sesiSub').textContent=`${item.track_name||'Track'} · ${fmtTgl(item.started_at)}${item.ended_at?' – '+fmtTgl(item.ended_at):' · sesi aktif'} · ${item.sync==='terkirim'?'tersinkron':item.ended_at?'menunggu sinkronisasi':'mencatat latihan'}`;
   const passes=d.passings.length?d.passings:d.lapTimes.map((ms,i)=>({seq:i+1,lap_ms:ms}));
-  $('sesiBody').innerHTML=`<div class="practice-detail-banner"><b>${esc(d.fullName)} · TP ${esc(d.tp)}</b><span>Privasi dikelola pemilik akun di website. Practice tidak masuk rekor race track.</span></div>
+  $('sesiBody').innerHTML=`<div class="practice-detail-banner"><b>${esc(d.fullName)} · TP ${esc(d.tp)}</b><span>Practice hanya terlihat oleh pemilik akun. Practice tidak masuk rekor race track.</span></div>
     <div class="metrics practice-metrics">${[['Laps',d.laps],['Total time',fmtLap(d.total)],['Best lap',fmtLap(d.best)],['Top3 avg',fmtLap(d.top3)],['Top3 consecutive',fmtLap(d.cons)],['P80 avg',fmtLap(d.p80)],['Consistency',d.consistency==null?'—':d.consistency.toFixed(1)+'%'],['Top speed',speed(d.topSpeed)]].map(([label,value])=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`).join('')}</div>
     <h3>Detail setiap lap</h3><div class="report-table"><table><thead><tr><th>Lap</th><th>Waktu lap</th><th>Selisih best</th><th>Waktu passing</th><th>RSSI · dB</th><th>Hit</th><th>Passing · µs</th><th>Speed</th></tr></thead><tbody>${passes.map((p,i)=>`<tr><td>${p.origin?'Start':p.seq??i+1}</td><td class="${p.lap_ms===d.best?'best':'num'}">${fmtLap(p.lap_ms)}</td><td class="num">${p.lap_ms!=null&&d.best!=null?'+'+((p.lap_ms-d.best)/1000).toFixed(3):'—'}</td><td class="num">${p.at?esc(fmtTgl(p.at)):p.decoder_timecode!=null?numeric(p.decoder_timecode)+' ms':'—'}</td><td class="num">${numeric(p.rssi,1)}</td><td class="num">${numeric(p.hit_count)}</td><td class="num">${numeric(p.pass_duration_us)}</td><td class="num">${speed(p.speed_kmh)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Passing pertama membuka clock. Menunggu lap pertama.</td></tr>'}</tbody></table></div>`;
   $('sesiPdf').style.display='none';$('modalSesi').hidden=false;
@@ -1929,7 +1929,7 @@ function bukaSave(){
   const totalLap = kal.reduce((s,p) => s + p.n_lap, 0);
   $('saveName').value = nomorSesiBaru();
   $('saveSub').textContent = 'Sesi dihentikan (' + (sesi.alasan_selesai || 'operator') + '). '
-    + 'Sesi akan masuk ke History Race.';
+    + 'Sesi akan masuk ke Hasil Quick Race.';
   $('saveTrack').textContent = (trackAktif() || {}).name || '—';
   $('saveTrack').title = (trackAktif() || {}).name || '';
   $('saveSum').textContent = kal.length + ' pembalap · ' + totalLap + ' lap';
@@ -2465,6 +2465,18 @@ function eventUid(prefix){
   return prefix ? prefix + '-' + id : id;
 }
 function cloneEvent(value){ return JSON.parse(JSON.stringify(value == null ? null : value)); }
+function eventFinal(event){
+  return !!(event && (event.published_at
+    || String(event.results_state || '') === 'final'));
+}
+function eventLocked(event){
+  return !!(event && (eventFinal(event) || event.archived_at));
+}
+function eventLockedMessage(event){
+  return event?.archived_at
+    ? 'Event diarsipkan. Pulihkan dulu untuk mengubah.'
+    : 'Event sudah final dan tidak dapat diubah.';
+}
 function eventStatusLabel(status){ return EVENT_STATUS_LABEL[status] || status || 'Draft'; }
 function eventStageLabel(status){ return EVENT_STAGE_LABEL[status] || status || '—'; }
 function eventEntryLabel(status){ return EVENT_ENTRY_LABEL[status] || status || '—'; }
@@ -2598,7 +2610,7 @@ function eventFormatPreview(event){
   return `<div class="ev-preview-grid">${rows}</div>`;
 }
 function eventTemplateCards(event){
-  const locked = !!event.published_at || (event.stages || []).length > 0
+  const locked = eventLocked(event) || (event.stages || []).length > 0
     || DATA.activeEvent?.event_id === event.id;
   const descriptions = {
     '3q3f':'3 ronde kualifikasi + 3 leg final. Pilihan aman untuk lomba club.',
@@ -2621,7 +2633,7 @@ async function applyEventTemplate(templateId){
   const event = DATA.eventCurrent;
   const template = DATA.eventFormats?.[templateId];
   if(!event || !template) return;
-  if(event.published_at || (event.stages || []).length
+  if(eventLocked(event) || (event.stages || []).length
       || DATA.activeEvent?.event_id === event.id){
     toast('Format terkunci karena jadwal sudah dibuat. Buat Event baru untuk format lain.');
     return;
@@ -2747,10 +2759,10 @@ function updateEventHeader(){
   ].filter(Boolean);
   const meta = $('eventMeta');
   if(meta) meta.textContent = parts.join(' · ');
-  const status = event.published_at ? 'completed' : (event.status || 'draft');
+  const status = eventFinal(event) ? 'completed' : (event.status || 'draft');
   const badge = $('eventStatus');
   if(badge){
-    badge.textContent = eventStatusLabel(status);
+    badge.textContent = (event.archived_at ? 'Diarsip · ' : '') + eventStatusLabel(status);
     badge.className = 'event-status ' + status;
   }
   const stageCount = $('eventStageCount');
@@ -2759,10 +2771,11 @@ function updateEventHeader(){
   if(entryCount) entryCount.textContent = eventActiveEntries(event).length;
   const results = DATA.eventResults || [];
   const generate = $('eventGenerate');
+  const archived = !!event.archived_at;
   if(generate){
     const active = DATA.activeEvent?.event_id === event.id;
-    const blocked = !!event.published_at || DATA.eventBusy || active || results.length > 0;
-    generate.style.display = event.published_at ? 'none' : '';
+    const blocked = eventLocked(event) || DATA.eventBusy || active || results.length > 0;
+    generate.style.display = archived ? 'none' : '';
     generate.textContent = (event.stages || []).length ? 'Buat ulang jadwal' : 'Buat jadwal';
     generate.disabled = blocked;
     generate.title = results.length
@@ -2772,8 +2785,14 @@ function updateEventHeader(){
   }
   const remove = $('eventDelete');
   if(remove){
-    remove.style.display = event.published_at ? 'none' : '';
-    remove.disabled = DATA.eventBusy || DATA.activeEvent?.event_id === event.id;
+    remove.textContent = archived ? 'Pulihkan Event' : 'Arsipkan Event';
+    remove.className = archived ? 'btn' : 'btn danger';
+    remove.disabled = DATA.eventBusy
+      || (!archived && (DATA.activeEvent?.event_id === event.id
+                        || String(event.status || '') === 'running'));
+    remove.title = archived
+      ? 'Tampilkan lagi Event ini di daftar dan website'
+      : 'Sembunyikan Event dari daftar aktif dan website tanpa menghapus datanya';
   }
 }
 function renderEventBadge(){
@@ -2806,12 +2825,63 @@ function renderEventDetail(){
   renderEventTabs();
   renderEventTabContent();
 }
+function eventCardMarkup(item, activeId, archived){
+  const classes = (item.classes || []).map(c => c.name).filter(Boolean).join(', ');
+  const active = !archived && String(item.id) === String(activeId);
+  const status = eventFinal(item) ? 'completed' : (item.status || 'draft');
+  return `<article class="event-card${active ? ' active' : ''}${archived ? ' archived' : ''}" data-event-open="${esc(item.id)}" role="button" tabindex="0">
+    <div class="event-card-main">
+      <div class="event-card-eyebrow">
+        <span class="event-status ${esc(status)}">${esc(eventStatusLabel(status))}</span>
+        ${archived ? '<span class="event-status completed">Diarsip</span>' : ''}
+        <span class="note">${esc(item.date || '')}</span>
+        ${active ? '<span class="event-status live">Sesi aktif</span>' : ''}
+      </div>
+      <h3>${esc(item.name || 'Event')}</h3>
+      <div class="event-sub">${esc(item.track || 'Track belum dipilih')}${classes ? ' · ' + esc(classes) : ''}</div>
+      <div class="event-format">${esc(item.format || 'Format belum diatur')}</div>
+    </div>
+    <div class="event-card-side">
+      <div class="event-card-stats">
+        <div><span>Peserta</span><b>${item.entry_count || 0}</b></div>
+        <div><span>Sesi</span><b>${item.saved_stages || 0}/${item.stage_count || 0}</b></div>
+      </div>
+      <div class="event-card-actions">
+        ${archived ? `<button class="btn sm" type="button" data-event-restore="${esc(item.id)}">Pulihkan</button>` : ''}
+        <button class="btn sm" type="button">Buka</button>
+      </div>
+    </div>
+  </article>`;
+}
+function bindEventCards(box){
+  if(!box) return;
+  box.querySelectorAll('[data-event-restore]').forEach(node => {
+    node.onclick = event => {
+      event.stopPropagation();
+      restoreArchivedEvent(node.dataset.eventRestore).catch(gagal);
+    };
+  });
+  box.querySelectorAll('[data-event-open]').forEach(node => {
+    node.onclick = event => {
+      if(event.target.closest('[data-event-restore]')) return;
+      openEvent(node.dataset.eventOpen).catch(gagal);
+    };
+    node.onkeydown = event => {
+      if(event.target.closest('[data-event-restore]')) return;
+      if(event.key === 'Enter' || event.key === ' '){
+        event.preventDefault();
+        openEvent(node.dataset.eventOpen).catch(gagal);
+      }
+    };
+  });
+}
 function renderEventList(){
   const events = DATA.events || [];
+  const archived = DATA.archivedEvents || [];
   const activeId = DATA.activeEvent?.event_id || '';
   const counts = {draft:0, registration:0, scheduled:0, running:0, completed:0};
   events.forEach(item => {
-    const status = item.published_at ? 'completed' : item.status;
+    const status = eventFinal(item) ? 'completed' : item.status;
     if(counts[status] != null) counts[status] += 1;
   });
   const summary = $('eventListSummary');
@@ -2825,53 +2895,29 @@ function renderEventList(){
       + (DATA.activeEvent ? `<span class="chip warn"><b>Live</b> ${esc(DATA.activeEvent.event_name || 'Event')}</span>` : '');
   }
   const box = $('eventList');
-  if(!box) return;
-  if(!events.length){
-    box.innerHTML = '<div class="event-empty-soft"><b style="display:block;color:var(--ink);margin-bottom:4px">Belum ada Event</b>'
-      + 'Buat Event pertama, pilih track dan kelas, lalu susun format lomba. '
-      + 'Hasil Quick Race dan Practice tidak masuk ke Event.</div>';
-    return;
+  if(box){
+    box.innerHTML = events.length
+      ? events.map(item => eventCardMarkup(item, activeId, false)).join('')
+      : '<div class="event-empty-soft"><b style="display:block;color:var(--ink);margin-bottom:4px">Belum ada Event</b>'
+        + 'Buat Event pertama, pilih track dan kelas, lalu susun format lomba. '
+        + 'Hasil Quick Race dan Practice tidak masuk ke Event.</div>';
+    bindEventCards(box);
   }
-  box.innerHTML = events.map(item => {
-    const classes = (item.classes || []).map(c => c.name).filter(Boolean).join(', ');
-    const active = String(item.id) === String(activeId);
-    const status = item.published_at ? 'completed' : (item.status || 'draft');
-    return `<article class="event-card ${active ? 'active' : ''}" data-event-open="${esc(item.id)}" role="button" tabindex="0">
-      <div class="event-card-main">
-        <div class="event-card-eyebrow">
-          <span class="event-status ${esc(status)}">${esc(eventStatusLabel(status))}</span>
-          <span class="note">${esc(item.date || '')}</span>
-          ${active ? '<span class="event-status live">Sesi aktif</span>' : ''}
-        </div>
-        <h3>${esc(item.name || 'Event')}</h3>
-        <div class="event-sub">${esc(item.track || 'Track belum dipilih')}${classes ? ' · ' + esc(classes) : ''}</div>
-        <div class="event-format">${esc(item.format || 'Format belum diatur')}</div>
-      </div>
-      <div class="event-card-side">
-        <div class="event-card-stats">
-          <div><span>Peserta</span><b>${item.entry_count || 0}</b></div>
-          <div><span>Sesi</span><b>${item.saved_stages || 0}/${item.stage_count || 0}</b></div>
-        </div>
-        <button class="btn sm" type="button" data-event-open="${esc(item.id)}">Buka</button>
-      </div>
-    </article>`;
-  }).join('');
-  box.querySelectorAll('[data-event-open]').forEach(node => {
-    node.onclick = event => {
-      const target = event.target.closest('[data-event-open]');
-      if(target) openEvent(target.dataset.eventOpen).catch(gagal);
-    };
-    node.onkeydown = event => {
-      if(event.key === 'Enter' || event.key === ' '){
-        event.preventDefault();
-        openEvent(node.dataset.eventOpen).catch(gagal);
-      }
-    };
-  });
+  const archiveWrap = $('eventArchiveWrap');
+  if(archiveWrap) archiveWrap.hidden = !archived.length;
+  const archiveCount = $('eventArchiveCount');
+  if(archiveCount) archiveCount.textContent = archived.length;
+  const archiveBox = $('eventArchivedList');
+  if(archiveBox){
+    archiveBox.innerHTML = archived.map(item =>
+      eventCardMarkup(item, activeId, true)).join('');
+    bindEventCards(archiveBox);
+  }
 }
 async function muatEventList(){
   const data = await api('/api/event/list');
   DATA.events = data.events || [];
+  DATA.archivedEvents = data.archived_events || [];
   renderEventList();
   renderEventBadge();
 }
@@ -3152,7 +3198,7 @@ function eventTiebreakBuilder(phase, index){
 function renderEventSetup(){
   const event = DATA.eventCurrent;
   if(!event) return;
-  const lock = !!event.published_at;
+  const lock = eventLocked(event);
   const track = event.track || {};
   const location = track.location || {};
   const locationText = [location.address, location.city, location.province,
@@ -3160,7 +3206,7 @@ function renderEventSetup(){
   const classes = event.classes || [];
   const phases = event.format?.phases || [];
   const warnings = [];
-  if(event.published_at) warnings.push('Event sudah dipublikasikan. Setup dan peserta dikunci.');
+  if(eventLocked(event)) warnings.push(eventLockedMessage(event) + ' Setup dan peserta dikunci.');
   if(DATA.activeEvent?.event_id === event.id)
     warnings.push('Timing Event sedang berjalan. Setup tidak dapat disimpan sampai sesi selesai.');
   if(!track.local_id) warnings.push('Pilih track agar lokasi dan rekor Event benar.');
@@ -3532,7 +3578,7 @@ function renderEventConflicts(event){
 function renderEventPeserta(){
   const event = DATA.eventCurrent;
   if(!event) return;
-  const lock = !!event.published_at;
+  const lock = eventLocked(event);
   const classes = event.classes || [];
   const entries = eventActiveEntries(event);
   const online = !!event.settings?.online_registration && !lock;
@@ -4101,7 +4147,7 @@ function renderGenerateModal(){
 function openGenerateModal(){
   const event = DATA.eventCurrent;
   if(!event) return;
-  if(event.published_at){ toast('Event sudah dipublikasikan'); return; }
+  if(eventLocked(event)){ toast(eventLockedMessage(event)); return; }
   if((DATA.eventResults || []).length){
     toast('Reset hasil sesi terlebih dahulu sebelum membuat ulang jadwal');
     return;
@@ -4207,7 +4253,7 @@ async function generateCheckinAll(){
 async function saveEventDraft(silent){
   const event = DATA.eventCurrent;
   if(!event || DATA.eventBusy) return false;
-  if(event.published_at){ if(!silent) toast('Event sudah dipublikasikan'); return false; }
+  if(eventLocked(event)){ if(!silent) toast(eventLockedMessage(event)); return false; }
   DATA.eventBusy = true;
   try {
     const data = await api('/api/event/save', {event:cloneEvent(event)});
@@ -4241,16 +4287,40 @@ async function revertEventDraft(){
   await reloadCurrentEvent(true);
   toast('Perubahan dibatalkan');
 }
-async function deleteCurrentEvent(){
-  const event = DATA.eventCurrent;
-  if(!event || DATA.eventBusy) return;
-  if(!(await uiConfirm('Hapus Event ' + (event.name || '') + '? Hasil Event juga dihapus dan tidak dapat dikembalikan.',{title:'Hapus Event?',okLabel:'Hapus Event',danger:true}))) return;
+async function restoreArchivedEvent(eventId){
+  if(!eventId || DATA.eventBusy) return;
   DATA.eventBusy = true;
   try {
-    await api('/api/event/delete', {event_id:event.id});
+    await api('/api/event/archive', {event_id:eventId, archived:false});
+    await muatEventList();
+    if(String(DATA.eventCurrent?.id) === String(eventId)){
+      await reloadCurrentEvent(true);
+    }
+    toast('Event dipulihkan');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    if(DATA.eventCurrent) updateEventHeader();
+  }
+}
+
+async function archiveCurrentEvent(){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  if(event.archived_at) return restoreArchivedEvent(event.id);
+  if(DATA.activeEvent?.event_id === event.id
+      || String(event.status || '') === 'running'){
+    toast('Event yang sedang berjalan tidak dapat diarsipkan');
+    return;
+  }
+  if(!(await uiConfirm('Arsipkan Event ' + (event.name || '') + '? Hasil Event, medali, dan rekor Event disembunyikan dari website. Data tetap tersimpan dan dapat dipulihkan.',{title:'Arsipkan Event?',okLabel:'Arsipkan',danger:true}))) return;
+  DATA.eventBusy = true;
+  try {
+    await api('/api/event/archive', {event_id:event.id, archived:true});
     await muatEventList();
     closeEventDetail(true);
-    toast('Event dihapus');
+    toast('Event diarsipkan');
   } catch(e) {
     gagal(e);
   } finally {
@@ -4277,7 +4347,7 @@ function eventTimingStage(){
 }
 function eventTimingCanReset(stage){
   const event = DATA.eventCurrent;
-  if(!event || !stage || event.published_at) return false;
+  if(!event || !stage || eventLocked(event)) return false;
   if(!['review','saved'].includes(String(stage.status))) return false;
   if((event.stages || []).some(item =>
     String(item.id) !== String(stage.id) && item.status === 'live')) return false;
@@ -6403,7 +6473,7 @@ $('regPrint').onclick = () => {
 $('modalRegulations').addEventListener('click', event => {
   if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
 });
-$('eventDelete').onclick = () => deleteCurrentEvent();
+$('eventDelete').onclick = () => archiveCurrentEvent();
 $('genAll').onchange = () => {
   const checked = $('genAll').checked;
   $('genClasses').querySelectorAll('input[data-gen-class]').forEach(box => {

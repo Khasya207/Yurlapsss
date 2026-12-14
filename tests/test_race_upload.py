@@ -97,15 +97,15 @@ class RaceUploadTest(unittest.TestCase):
             upload_pending(self.store, CLUB, USER, client)
         self.assertEqual(self.store.race("r1")["sync"], "belum")
 
-    def test_practice_payload_preserves_driver_account_and_privacy(self):
+    def test_practice_payload_preserves_driver_account_and_owner_only_contract(self):
         session = {"id": "practice-1", "track_id": "track-1", "track_name": "A",
-                   "started_at": 100, "ended_at": 200, "visibility": "private"}
+                   "started_at": 100, "ended_at": 200}
         driver = {"driver_id": USER, "transponder": 42, "driver": "Budi",
                   "nickname": "Budi", "class": "Mod", "laps_ms": [1000, 1100],
                   "best_ms": 1000}
         payload = practice_payload(session, CLUB, USER, driver)
         self.assertEqual(payload["user_id"], USER)
-        self.assertEqual(payload["visibility"], "private")
+        self.assertNotIn("visibility", payload)
         self.assertEqual(payload["laps"][0]["lap_ms"], [1000, 1100])
         payload = practice_payload(session, CLUB, USER, dict(driver, driver_id="u-local"))
         self.assertIsNone(payload["user_id"])

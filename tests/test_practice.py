@@ -125,7 +125,7 @@ class PracticeRecorderTest(unittest.TestCase):
         self.assertEqual(attempts[0]["id"], attempts[1]["id"])
         self.assertEqual(recorder.snapshot()["pending_persistence"], 0)
 
-    def test_snapshot_is_detached_from_recorder_and_privacy_website_only(self):
+    def test_snapshot_is_detached_from_recorder(self):
         recorder = self.recorder()
         recorder.record(123, 1000, now=0)
         recorder.record(123, 3000, now=1)
@@ -133,8 +133,6 @@ class PracticeRecorderTest(unittest.TestCase):
         snapshot["session"]["drivers"][0]["name"] = "changed"
         snapshot["active_sessions"][0]["laps"]["123"].append(1)
         self.assertEqual(recorder.snapshot()["session"]["laps"]["123"], [2000])
-        with self.assertRaises(ValueError):
-            recorder.set_visibility("public")
 
     def test_statistics_use_all_valid_laps(self):
         stats = practice_stats([2000, 3000, 4000, 8000])

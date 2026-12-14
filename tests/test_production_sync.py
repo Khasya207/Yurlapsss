@@ -90,13 +90,13 @@ class ProductionSyncTest(unittest.TestCase):
         self.assertEqual(upload_pending_practice(self.store, CLUB, USER, client), 1)
         self.assertEqual(client.payloads[0]["summary"]["lap_count"], 2)
 
-    def test_practice_payload_contains_full_details_and_private_initial_visibility(self):
+    def test_practice_payload_contains_full_details_and_stays_owner_only(self):
         self.practice()
         session = self.ctx.practice.snapshot()["active_sessions"][0]
         payload = practice_payload(session, CLUB, USER, session["drivers"][0])
         self.assertIsNone(payload["ended_at"])
         self.assertEqual(payload["user_id"], USER)
-        self.assertEqual(payload["visibility"], "private")
+        self.assertNotIn("visibility", payload)
         self.assertEqual(payload["summary"]["best_ms"], 3000)
         self.assertEqual(payload["summary"]["top_speed_kmh"], 12)
         self.assertEqual(payload["laps"][0]["passings"][-1]["hit_count"], 8)

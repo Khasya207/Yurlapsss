@@ -591,7 +591,7 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 409, refused)
         self.assertIn("sedang berjalan", refused["error"])
 
-    def test_published_event_cannot_be_deleted(self):
+    def test_published_event_is_archived_and_restored(self):
         fmt = default_format("3q3f")
         fmt["phases"] = [fmt["phases"][0]]
         fmt["phases"][0]["sessions"] = 1
@@ -609,10 +609,27 @@ class EventApiTests(unittest.TestCase):
         status, published = self.post("/api/event/publish",
                                       {"event_id": "event-1"})
         self.assertEqual(status, 200, published)
-        status, refused = self.post("/api/event/delete",
+        status, archived = self.post("/api/event/delete",
                                     {"event_id": "event-1"})
-        self.assertEqual(status, 409, refused)
-        self.assertIn("dipublikasikan", refused["error"])
+        self.assertEqual(status, 200, archived)
+        self.assertTrue(archived["archived"])
+        status, listing = self.get("/api/event/list")
+        self.assertEqual(status, 200, listing)
+        self.assertEqual(listing["events"], [])
+        self.assertEqual([item["id"] for item in listing["archived_events"]],
+                         ["event-1"])
+        self.assertIsNotNone(self.store.event("event-1")["archived_at"])
+
+        status, restored = self.post("/api/event/archive",
+                                     {"event_id": "event-1",
+                                      "archived": False})
+        self.assertEqual(status, 200, restored)
+        self.assertFalse(restored["archived"])
+        status, listing = self.get("/api/event/list")
+        self.assertEqual([item["id"] for item in listing["events"]],
+                         ["event-1"])
+        self.assertEqual(listing["archived_events"], [])
+        self.assertIsNone(self.store.event("event-1")["archived_at"])
 
     def test_invalid_group_size_blocks_generation(self):
         status, saved = self.post("/api/event/save", {"event": self.event(min_size=4)})

@@ -479,7 +479,7 @@
     </button>
     <button class="tab" data-view="history">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> History Race
+        <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Hasil Quick Race
       <span class="n" id="histBadge">0</span>
     </button>
     <button class="tab" data-view="member">
@@ -666,6 +666,13 @@
         </div>
         <div class="event-list-summary" id="eventListSummary"></div>
         <div id="eventList" class="event-list"></div>
+        <div id="eventArchiveWrap" class="event-archive" hidden>
+          <div class="event-list-summary">
+            <span class="chip"><b id="eventArchiveCount">0</b> Event diarsip</span>
+            <span class="note">Hasil Event yang diarsip tidak muncul di website dan tidak dihitung ke rekor.</span>
+          </div>
+          <div id="eventArchivedList" class="event-list"></div>
+        </div>
       </div>
 
       <div id="eventDetailPane" hidden>
@@ -679,7 +686,7 @@
             <span class="event-status" id="eventStatus">Draft</span>
             <button class="btn" id="eventRegulations" type="button" aria-haspopup="dialog">Regulasi</button>
             <button class="btn" id="eventGenerate" type="button">Buat jadwal</button>
-            <button class="btn danger" id="eventDelete" type="button">Hapus Event</button>
+            <button class="btn danger" id="eventDelete" type="button">Arsipkan Event</button>
           </div>
         </div>
         <div class="event-tabs" role="tablist" aria-label="Bagian Event">
@@ -719,10 +726,10 @@
       </div>
     </div>
 
-    <!-- ==================== HISTORY RACE ==================== -->
+    <!-- ==================== HASIL QUICK RACE ==================== -->
     <div class="page" id="view-history" style="display:none">
       <div class="head">
-        <div><h1>History Race</h1>
+        <div><h1>Hasil Quick Race</h1>
           <div class="lead">Hasil yang disimpan otomatis disinkronkan saat koneksi tersedia.</div></div>
         <div class="right">
           <select id="histFilter" style="border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:12.5px;background:#fff"></select>
@@ -1141,7 +1148,7 @@
 <div class="modal" id="modalSave" hidden>
   <div class="dlg">
     <h2>Simpan race?</h2>
-    <div class="sub" id="saveSub">Sesi masuk ke History Race dan otomatis menunggu sinkronisasi.</div>
+    <div class="sub" id="saveSub">Sesi masuk ke Hasil Quick Race dan otomatis menunggu sinkronisasi.</div>
     <div class="field"><label>Nama sesi</label><input id="saveName"></div>
     <div class="two">
       <div class="field"><label>Track</label><div id="saveTrack" class="mono" style="padding:9px 0;font-size:12.5px;color:var(--ink)"></div></div>
@@ -1153,14 +1160,14 @@
     <div class="field" style="margin:0 0 12px">
       <label>Setelah disimpan</label>
       <div class="note" id="saveSync">
-        Sesi disimpan ke History Race di perangkat ini dan masuk antrean sinkronisasi.
+        Sesi disimpan ke Hasil Quick Race di perangkat ini dan masuk antrean sinkronisasi.
         Saat offline data tetap aman di perangkat, lalu otomatis terkirim saat online dan club terhubung.
       </div>
     </div>
     <div class="foot">
       <button class="btn" id="saveCancel">Tutup</button>
       <button class="btn danger" id="saveDrop">Buang sesi</button>
-      <button class="btn primary" id="saveOk">Simpan ke History</button>
+      <button class="btn primary" id="saveOk">Simpan hasil</button>
     </div>
   </div>
 </div>

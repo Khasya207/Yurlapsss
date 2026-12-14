@@ -97,6 +97,17 @@ def _copy(value):
     return copy.deepcopy(value)
 
 
+def event_results_final(event: dict) -> bool:
+    """A published snapshot or an automatic final result is immutable."""
+    return (bool(event.get("published_at"))
+            or str(event.get("results_state") or "") == "final")
+
+
+def event_read_only(event: dict) -> bool:
+    """Final Event documents and archived Events cannot be edited."""
+    return event_results_final(event) or bool(event.get("archived_at"))
+
+
 def _text(value, label, *, maxlen=120):
     text = str(value or "").strip()
     if len(text) > maxlen:
@@ -1091,6 +1102,8 @@ def event_summary(document: dict) -> dict:
         "saved_stages": sum(1 for stage in stages
                             if stage.get("status") in ("saved", "locked", "published")),
         "published_at": document.get("published_at"),
+        "results_state": document.get("results_state"),
+        "archived_at": document.get("archived_at"),
         "format": summary,
         "revision": document.get("revision") or 0,
     }
@@ -2067,8 +2080,8 @@ def entry_needs_approval(entry: dict) -> bool:
 
 def can_reset_stage(event: dict, stage_id: str) -> tuple:
     """Return ``(allowed, reason)`` for the race-day reset button."""
-    if event.get("published_at"):
-        return False, "Event sudah dipublikasikan"
+    if event_read_only(event):
+        return False, "Event sudah dipublikasikan atau final"
     stage = find_stage(event, stage_id)
     status = str(stage.get("status") or "")
     if status == "locked":
@@ -2093,8 +2106,8 @@ def can_edit_stage_entries(event: dict, event_stage: dict, *,
     override.  A Final is never manually editable: its field always comes from
     the completed qualification.
     """
-    if event.get("published_at"):
-        return False, "Event sudah dipublikasikan"
+    if event_read_only(event):
+        return False, "Event sudah dipublikasikan atau final"
     if str(event_stage.get("status") or "") not in ("planned", "ready"):
         return False, "Peserta hanya dapat diubah sebelum sesi dimulai"
     if _later_round_started(event, event_stage):
@@ -2127,8 +2140,8 @@ def start_stage(event: dict, stage_id: str) -> dict:
     The caller is responsible for feeding the selected entries to RaceEngine.
     This function only changes the Event document.
     """
-    if event.get("published_at"):
-        raise EventError("Event sudah dipublikasikan")
+    if event_read_only(event):
+        raise EventError("Event sudah dipublikasikan atau final")
     stage = find_stage(event, stage_id)
     if stage.get("status") not in ("planned", "ready", "active"):
         raise EventError("Sesi tidak siap dimulai")
@@ -2191,8 +2204,8 @@ def start_stage(event: dict, stage_id: str) -> dict:
 
 def activate_stage(event: dict, stage_id: str) -> dict:
     """Select one stage for the Timing tab without starting the race."""
-    if event.get("published_at"):
-        raise EventError("Event sudah dipublikasikan")
+    if event_read_only(event):
+        raise EventError("Event sudah dipublikasikan atau final")
     stage = find_stage(event, stage_id)
     if str(stage.get("status") or "") not in ("planned", "ready", "active"):
         raise EventError("Sesi ini tidak dapat diaktifkan")
@@ -2268,8 +2281,8 @@ def reset_stage(event: dict, stage_id: str, *, force: bool = False) -> dict:
     must reject stale or hand-crafted requests too.
     """
     stage = find_stage(event, stage_id)
-    if event.get("published_at"):
-        raise EventError("Event sudah dipublikasikan")
+    if event_read_only(event):
+        raise EventError("Event sudah dipublikasikan atau final")
     if str(stage.get("status") or "") == "locked":
         raise EventError("Sesi sudah terkunci karena sesi setelahnya dimulai")
     if _later_round_started(event, stage):
@@ -2373,8 +2386,8 @@ def cancel_stage(event: dict, stage_id: str) -> dict:
     unlock earlier stages: once a later round started, its predecessors stay
     locked exactly as they do after a normal save.
     """
-    if event.get("published_at"):
-        raise EventError("Event sudah dipublikasikan")
+    if event_read_only(event):
+        raise EventError("Event sudah dipublikasikan atau final")
     stage = find_stage(event, stage_id)
     if str(stage.get("status") or "") not in ("live", "review"):
         raise EventError("Sesi tidak sedang berjalan")

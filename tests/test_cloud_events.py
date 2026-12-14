@@ -20,6 +20,7 @@ CLUB = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 class FakeClient:
     def __init__(self, remote=None):
         self.remote = remote or {}
+        self.tombstones = []
         self.calls = []
         self.conflict_next = None
 
@@ -27,6 +28,17 @@ class FakeClient:
         self.calls.append((path, method, payload))
         if path.startswith("/rest/v1/club_events?"):
             return list(self.remote.values())
+        if path.startswith("/rest/v1/club_event_tombstones?"):
+            return list(self.tombstones)
+        if path == "/rest/v1/rpc/set_club_event_archive":
+            rid = payload["p_event_id"]
+            current = dict(self.remote[rid])
+            archived = bool(payload["p_archived"])
+            current["archived_at"] = "2026-12-14T00:00:00+00:00" if archived else None
+            current["archived_by"] = "user-1" if archived else None
+            self.remote[rid] = current
+            return {key: current.get(key) for key in (
+                "id", "club_id", "revision", "archived_at", "archived_by")}
         if path == "/rest/v1/rpc/save_club_event":
             if self.conflict_next is not None:
                 current = self.conflict_next
@@ -177,6 +189,54 @@ class EventSyncTests(unittest.TestCase):
                               "document": remote_document}
         self.assertEqual(sync_events(self.store, CLUB, client), 1)
         self.assertEqual(client.remote[rid]["revision"], 8)
+
+    def test_local_archive_and_restore_reach_the_cloud(self):
+        client = FakeClient()
+        sync_events(self.store, CLUB, client)
+        rid = remote_event_id(CLUB, "event-local")
+        self.assertTrue(self.store.archive_event(
+            "event-local", True, archived_by="user-1"))
+        self.assertEqual(sync_events(self.store, CLUB, client), 0)
+        self.assertTrue(client.remote[rid]["archived_at"])
+        self.assertEqual(self._row()["archive_dirty"], 0)
+
+        self.assertTrue(self.store.archive_event("event-local", False))
+        sync_events(self.store, CLUB, client)
+        self.assertIsNone(client.remote[rid]["archived_at"])
+        self.assertIsNone(self._row()["archived_at"])
+        self.assertEqual(self._row()["archive_dirty"], 0)
+
+    def test_remote_archive_is_adopted_without_overwriting_the_document(self):
+        client = FakeClient()
+        sync_events(self.store, CLUB, client)
+        rid = remote_event_id(CLUB, "event-local")
+        client.remote[rid] = {
+            **client.remote[rid],
+            "archived_at": "2026-12-14T00:00:00+00:00",
+            "archived_by": "user-2",
+        }
+        sync_events(self.store, CLUB, client)
+        local = self.store.event("event-local")
+        self.assertIsNotNone(local["archived_at"])
+        self.assertEqual(local["archived_by"], "user-2")
+        self.assertEqual(local["name"], "Series")
+
+        # A stale local edit must not overwrite the immutable archived snapshot.
+        changed = dict(local)
+        changed["name"] = "Local-only edit"
+        self.store.save_event(changed)
+        sync_events(self.store, CLUB, client)
+        self.assertEqual(client.remote[rid]["document"]["name"], "Series")
+
+    def test_tombstone_removes_the_local_copy(self):
+        client = FakeClient()
+        sync_events(self.store, CLUB, client)
+        rid = remote_event_id(CLUB, "event-local")
+        client.tombstones.append({"event_id": rid, "club_id": CLUB})
+        sync_events(self.store, CLUB, client)
+        self.assertIsNone(self.store.event("event-local"))
+        self.assertIsNone(self.store._conn.execute(
+            "SELECT 1 FROM event_meet WHERE id='event-local'").fetchone())
 
 
 USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

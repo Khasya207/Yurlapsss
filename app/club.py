@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -185,7 +185,6 @@ CREATE TABLE IF NOT EXISTS practice_session (
     track_name  TEXT NOT NULL DEFAULT '',
     started_at  REAL NOT NULL,
     ended_at    REAL,
-    visibility  TEXT NOT NULL DEFAULT 'private',
     sync        TEXT NOT NULL DEFAULT 'belum',
     result_json TEXT NOT NULL DEFAULT '{}'
 );
@@ -205,7 +204,10 @@ CREATE TABLE IF NOT EXISTS event_meet (
     updated_at REAL NOT NULL,
     remote_revision INTEGER NOT NULL DEFAULT 0,
     synced_revision INTEGER NOT NULL DEFAULT 0,
-    sync_error TEXT
+    sync_error TEXT,
+    archived_at REAL,
+    archived_by TEXT,
+    archive_dirty INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_event_meet_club ON event_meet(club_id, updated_at);
 
@@ -313,12 +315,15 @@ class ClubStore:
                            "transponder_details": "TEXT DEFAULT '[]'"},
                 "practice_session": {"club_id": "TEXT", "track_id": "TEXT",
                            "track_name": "TEXT NOT NULL DEFAULT ''", "started_at": "REAL",
-                           "ended_at": "REAL", "visibility": "TEXT NOT NULL DEFAULT 'private'",
+                           "ended_at": "REAL",
                            "sync": "TEXT NOT NULL DEFAULT 'belum'", "result_json": "TEXT NOT NULL DEFAULT '{}'",
                            "revision": "INTEGER NOT NULL DEFAULT 1"},
                 "event_meet": {"remote_revision": "INTEGER NOT NULL DEFAULT 0",
                                "synced_revision": "INTEGER NOT NULL DEFAULT 0",
-                               "sync_error": "TEXT"},
+                               "sync_error": "TEXT",
+                               "archived_at": "REAL",
+                               "archived_by": "TEXT",
+                               "archive_dirty": "INTEGER NOT NULL DEFAULT 0"},
             }
             for table, columns in additions.items():
                 present = {r[1] for r in conn.execute("PRAGMA table_info(" + table + ")")}
@@ -595,12 +600,17 @@ class ClubStore:
                       driver.get("best_ms"),
                       driver.get("nick") or driver.get("name"))
         for row in self._conn.execute(
-                "SELECT document_json FROM event_meet"):
+                "SELECT document_json, archived_at FROM event_meet"):
+            if row["archived_at"] is not None:
+                continue
             try:
                 document = json.loads(row["document_json"] or "{}")
             except (TypeError, ValueError):
                 continue
-            if not isinstance(document, dict) or not document.get("published_at"):
+            if not isinstance(document, dict):
+                continue
+            if not (document.get("published_at")
+                    or str(document.get("results_state") or "") == "final"):
                 continue
             event_track = document.get("track") if isinstance(document.get("track"), dict) else {}
             if str(event_track.get("local_id") or "") != str(track_id):
@@ -645,6 +655,8 @@ class ClubStore:
         doc["format"] = normalize_format(doc.get("format"))
         doc.setdefault("schema_version", 1)
         doc.setdefault("championship_id", None)
+        for key in ("archived_at", "archived_by", "archived", "archive_dirty"):
+            doc.pop(key, None)
         now = time.time()
         row = self._conn.execute(
             "SELECT document_json FROM event_meet WHERE id=?", (event_id,)
@@ -674,9 +686,16 @@ class ClubStore:
         return self.event(event_id) or doc
 
     @locked
-    def events(self, limit: int = 200) -> list[dict]:
+    def events(self, limit: int = 200, *,
+               archived: Optional[bool] = None) -> list[dict]:
+        where = ""
+        if archived is True:
+            where = " WHERE archived_at IS NOT NULL"
+        elif archived is False:
+            where = " WHERE archived_at IS NULL"
         rows = self._conn.execute(
-            "SELECT document_json FROM event_meet ORDER BY updated_at DESC LIMIT ?",
+            "SELECT document_json, archived_at, archived_by, archive_dirty"
+            " FROM event_meet" + where + " ORDER BY updated_at DESC LIMIT ?",
             (int(limit),),
         ).fetchall()
         output = []
@@ -686,13 +705,17 @@ class ClubStore:
             except (TypeError, ValueError):
                 continue
             if isinstance(doc, dict):
+                doc["archived_at"] = row["archived_at"]
+                doc["archived_by"] = row["archived_by"]
+                doc["archive_dirty"] = bool(row["archive_dirty"])
                 output.append(doc)
         return output
 
     @locked
     def event(self, event_id: str) -> Optional[dict]:
         row = self._conn.execute(
-            "SELECT document_json FROM event_meet WHERE id=?", (str(event_id),)
+            "SELECT document_json, archived_at, archived_by, archive_dirty"
+            " FROM event_meet WHERE id=?", (str(event_id),)
         ).fetchone()
         if not row:
             return None
@@ -700,7 +723,38 @@ class ClubStore:
             doc = json.loads(row["document_json"] or "{}")
         except (TypeError, ValueError):
             return None
+        if isinstance(doc, dict):
+            doc["archived_at"] = row["archived_at"]
+            doc["archived_by"] = row["archived_by"]
+            doc["archive_dirty"] = bool(row["archive_dirty"])
         return doc if isinstance(doc, dict) else None
+
+    @locked
+    def archive_event(self, event_id: str, archived: bool = True,
+                      archived_by: Optional[str] = None) -> bool:
+        """Archive or restore an Event; documents stay immutable."""
+        event_id = str(event_id)
+        row = self._conn.execute(
+            "SELECT document_json FROM event_meet WHERE id=?", (event_id,)
+        ).fetchone()
+        if not row:
+            return False
+        now = time.time()
+        self._conn.execute(
+            "UPDATE event_meet SET archived_at=?, archived_by=?, archive_dirty=1,"
+            " updated_at=? WHERE id=?",
+            (now if archived else None,
+             str(archived_by or "") if archived else None, now, event_id))
+        self._conn.commit()
+        try:
+            document = json.loads(row["document_json"] or "{}")
+        except (TypeError, ValueError):
+            document = {}
+        track = document.get("track") if isinstance(document, dict) else None
+        track_id = str((track or {}).get("local_id") or "")
+        if track_id:
+            self.recompute_track_records(track_id)
+        return True
 
     @locked
     def delete_event(self, event_id: str) -> bool:
@@ -1201,6 +1255,7 @@ class ClubStore:
         data.pop("revision", None)
         data.pop("result_json", None)
         data.pop("sync", None)
+        data.pop("visibility", None)
         data.setdefault("schema_version", 1)
         encoded = json.dumps(data, ensure_ascii=False, sort_keys=True)
         old = self._conn.execute("SELECT result_json FROM practice_session WHERE id=?", (sid,)).fetchone()
@@ -1208,14 +1263,13 @@ class ClubStore:
             return sid
         self._conn.execute(
             "INSERT INTO practice_session"
-            "(id,club_id,track_id,track_name,started_at,ended_at,visibility,sync,result_json)"
-            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+            "(id,club_id,track_id,track_name,started_at,ended_at,sync,result_json)"
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "track_name=excluded.track_name, ended_at=excluded.ended_at, "
             "sync='belum', result_json=excluded.result_json, revision=practice_session.revision+1",
             (sid, club_id or self.club().get("club_id"), data.get("track_id"),
              data.get("track_name") or "", float(data.get("started_at") or time.time()),
-             data.get("ended_at"), data.get("visibility") if data.get("visibility") in ("private", "public") else "private",
-             "belum", encoded),
+             data.get("ended_at"), "belum", encoded),
         )
         self._conn.commit()
         return sid
@@ -1234,6 +1288,7 @@ class ClubStore:
             except (TypeError, ValueError):
                 payload = {}
             value.update(payload)
+            value.pop("visibility", None)
             value["sync"] = row["sync"]
             out.append(value)
         return out
@@ -1259,22 +1314,8 @@ class ClubStore:
         self._conn.commit()
         return cur.rowcount > 0
 
-    @locked
-    def set_practice_visibility(self, sid: str, visibility: str) -> bool:
-        if visibility not in ("private", "public"):
-            raise ValueError("visibility harus private atau public")
-        row = self._conn.execute("SELECT result_json FROM practice_session WHERE id=?", (sid,)).fetchone()
-        if not row:
-            return False
-        try:
-            payload = json.loads(row["result_json"] or "{}")
-        except (TypeError, ValueError):
-            payload = {}
-        payload["visibility"] = visibility
-        cur = self._conn.execute("UPDATE practice_session SET visibility=?, sync='belum', result_json=? WHERE id=?",
-                                 (visibility, json.dumps(payload, ensure_ascii=False), sid))
-        self._conn.commit()
-        return cur.rowcount > 0
+    # Practice is personal owner-only history. There is no public/private
+    # toggle to sync; deleting a local copy leaves the owner's cloud history.
 
     # -- race ------------------------------------------------------------
     @locked

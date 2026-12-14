@@ -7,6 +7,7 @@ registrations back into editable Events.  Quick Race history is never touched.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 
 from .member_sync import _read_all
@@ -24,6 +25,7 @@ def remote_event_id(club_id: str, local_id: str) -> str:
 
 def _editable(document: dict) -> bool:
     return (not document.get("published_at")
+            and not document.get("archived_at")
             and str(document.get("status") or "") in EDITABLE_STATUSES)
 
 
@@ -268,6 +270,31 @@ def _set_error(store, local_id: str, value) -> None:
     store._conn.commit()
 
 
+def _remote_archive(client, event_id: str, archived: bool) -> dict:
+    result = client._request("/rest/v1/rpc/set_club_event_archive", "POST", {
+        "p_event_id": event_id,
+        "p_archived": bool(archived),
+    })
+    if not isinstance(result, dict) or str(result.get("id") or "") != str(event_id):
+        raise ValueError("Konfirmasi arsip Event tidak valid")
+    return result
+
+
+def _set_local_archive(store, local_id: str, *, archived: bool,
+                       archived_by=None, dirty: int = 0) -> None:
+    store._conn.execute(
+        "UPDATE event_meet SET archived_at=?, archived_by=?, archive_dirty=?"
+        " WHERE id=?",
+        (time.time() if archived else None, archived_by if archived else None,
+         int(dirty), local_id))
+    store._conn.commit()
+
+
+def _event_track_id(document: dict) -> str:
+    track = document.get("track") if isinstance(document.get("track"), dict) else {}
+    return str(track.get("local_id") or "")
+
+
 def sync_events(store, club_id: str, client) -> int:
     """Push dirty local Events, pull registrations, and merge conflicts."""
     club_id = str(uuid.UUID(club_id))
@@ -276,10 +303,19 @@ def sync_events(store, club_id: str, client) -> int:
     if not rows:
         return 0
     remote_rows = _read_all(client, "club_events", {
-        "select": "id,club_id,revision,updated_at,document",
+        "select": "id,club_id,revision,updated_at,document,archived_at,archived_by",
         "club_id": "eq." + club_id, "order": "updated_at.asc"})
     remote = {str(row.get("id")): row for row in remote_rows
               if str(row.get("club_id")) == club_id}
+    try:
+        tombstone_rows = _read_all(client, "club_event_tombstones", {
+            "select": "event_id,club_id", "club_id": "eq." + club_id})
+    except Exception:
+        # A pre-archive backend has no tombstone table. The next sync after the
+        # hosted migration retries; local Events must stay available offline.
+        tombstone_rows = []
+    tombstones = {str(row.get("event_id")) for row in tombstone_rows
+                  if str(row.get("club_id") or club_id) == club_id}
     pushed = 0
     for row in rows:
         local_id = str(row["id"])
@@ -292,10 +328,52 @@ def sync_events(store, club_id: str, client) -> int:
         if document.get("club_id") not in (None, "", club_id):
             continue
         rid = remote_event_id(club_id, local_id)
+        if rid in tombstones:
+            track_id = _event_track_id(document)
+            store.delete_event(local_id)
+            if track_id:
+                store.recompute_track_records(track_id)
+            continue
         remote_row = remote.get(rid)
         remote_revision = int(remote_row.get("revision") or 0) if remote_row else 0
+        local_archived = row["archived_at"] is not None
+        archive_dirty = bool(row["archive_dirty"])
+        remote_archived = bool(remote_row and remote_row.get("archived_at"))
 
-        if remote_row and isinstance(remote_row.get("document"), dict):
+        if archive_dirty and remote_row and remote_archived != local_archived:
+            result = _remote_archive(client, rid, local_archived)
+            remote_revision = int(result.get("revision") or remote_revision)
+            _set_local_archive(store, local_id, archived=local_archived,
+                               archived_by=row["archived_by"], dirty=0)
+            store._conn.execute(
+                "UPDATE event_meet SET remote_revision=? WHERE id=?",
+                (remote_revision, local_id))
+            store._conn.commit()
+            archive_dirty = False
+            remote_archived = local_archived
+            remote_row = dict(remote_row or {})
+            remote_row["revision"] = remote_revision
+            remote_row["archived_at"] = (time.time() if local_archived else None)
+        elif not archive_dirty and remote_row and remote_archived != local_archived:
+            # Another app instance archived or restored this Event. The cloud
+            # row is authoritative once the local archive intent is clean.
+            _set_local_archive(
+                store, local_id, archived=remote_archived,
+                archived_by=remote_row.get("archived_by"), dirty=0)
+            local_archived = remote_archived
+            track_id = _event_track_id(document)
+            if track_id:
+                store.recompute_track_records(track_id)
+
+        if remote_row and remote_archived:
+            if int(row["remote_revision"] or 0) != remote_revision:
+                store._conn.execute(
+                    "UPDATE event_meet SET remote_revision=? WHERE id=?",
+                    (remote_revision, local_id))
+                store._conn.commit()
+            continue
+
+        if remote_row and isinstance(remote_row.get("document"), dict) and not local_archived:
             merged, changed = merge_remote_event(store, document, remote_row["document"])
             if changed:
                 document = store.save_event(merged)
@@ -310,6 +388,10 @@ def sync_events(store, club_id: str, client) -> int:
                     "UPDATE event_meet SET remote_revision=? WHERE id=?",
                     (remote_revision, local_id))
                 store._conn.commit()
+            continue
+        if local_archived and remote_row:
+            # Archived documents are immutable; only the archive RPC above may
+            # change them. A stale local revision must not overwrite the cloud.
             continue
 
         payload = _cloud_document(store, club_id, document)
@@ -347,5 +429,16 @@ def sync_events(store, club_id: str, client) -> int:
             " sync_error=NULL WHERE id=?",
             (int(record["revision"]), local_revision, local_id))
         store._conn.commit()
+        if archive_dirty or local_archived:
+            if local_archived:
+                archive = _remote_archive(client, rid, True)
+                store._conn.execute(
+                    "UPDATE event_meet SET archive_dirty=0, remote_revision=?"
+                    " WHERE id=?",
+                    (int(archive.get("revision") or record["revision"]), local_id))
+            else:
+                store._conn.execute(
+                    "UPDATE event_meet SET archive_dirty=0 WHERE id=?", (local_id,))
+            store._conn.commit()
         pushed += 1
     return pushed

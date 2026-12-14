@@ -33,6 +33,21 @@ from .engine import Engine
 from .net import lan_urls
 from .race_upload import UploadError
 
+
+def _event_locked(event) -> bool:
+    """Return True when an Event document must not be mutated."""
+    if not isinstance(event, dict):
+        return False
+    from .events import event_read_only
+    return event_read_only(event) or bool(event.get("archived_at"))
+
+
+def _event_lock_message(event) -> str:
+    if isinstance(event, dict) and event.get("archived_at"):
+        return "Event diarsipkan. Pulihkan dulu untuk mengubah."
+    return "Event sudah dipublikasikan atau final"
+
+
 def _static_dir() -> Path:
     """Folder UI web. Saat dibundel PyInstaller, file UI ada di _internal/app/static."""
     here = Path(__file__).parent / "static"
@@ -462,7 +477,7 @@ class AppContext:
         the normal readiness promotion reopen the next valid session.
         """
         from .events import promote_ready_stages, refresh_event_status
-        for event in self.club.events():
+        for event in self.club.events(archived=False):
             changed = False
             for stage in event.get("stages") or []:
                 status = str(stage.get("status") or "")
@@ -1026,7 +1041,10 @@ def make_handler(ctx: AppContext):
                     limit = 200
                 return self._json({
                     "ok": True,
-                    "events": [event_summary(doc) for doc in ctx.club.events(limit)],
+                    "events": [event_summary(doc) for doc in
+                               ctx.club.events(limit, archived=False)],
+                    "archived_events": [event_summary(doc) for doc in
+                                        ctx.club.events(limit, archived=True)],
                 })
 
             if path == "/api/event":
@@ -1268,8 +1286,8 @@ def make_handler(ctx: AppContext):
                 if not payload.get("id"):
                     payload["id"] = str(uuid.uuid4())
                 existing = ctx.club.event(payload["id"])
-                if existing and existing.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(existing):
+                    return self._err(409, _event_lock_message(existing))
                 active_event = getattr(ctx, "active_event", None) or {}
                 if active_event.get("event_id") == str(payload["id"]):
                     return self._err(409, "Selesaikan sesi Event yang sedang berjalan")
@@ -1447,22 +1465,29 @@ def make_handler(ctx: AppContext):
                 return self._json({"ok": True, "event": saved,
                                    "schedule_cleared": schedule_cleared})
 
-            if path == "/api/event/delete":
+            if path in ("/api/event/archive", "/api/event/delete"):
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 if not event_id:
                     return self._err(400, "id Event wajib diisi")
-                active = getattr(ctx, "active_event", None) or {}
-                if active.get("event_id") == event_id:
-                    return self._err(409, "Selesaikan sesi Event yang sedang berjalan")
+                archived = data.get("archived")
+                archived = True if archived is None else bool(archived)
                 existing = ctx.club.event(event_id)
-                if existing and existing.get("published_at"):
-                    return self._err(409, "Event yang sudah dipublikasikan tidak dapat dihapus")
-                if not ctx.club.delete_event(event_id):
+                if not existing:
+                    return self._err(404, "Event tidak ditemukan")
+                active = getattr(ctx, "active_event", None) or {}
+                if archived and active.get("event_id") == event_id:
+                    return self._err(409, "Selesaikan sesi Event yang sedang berjalan")
+                if archived and str(existing.get("status") or "") == "running":
+                    return self._err(409, "Event yang sedang berjalan tidak dapat diarsipkan")
+                if not ctx.club.archive_event(event_id, archived):
                     return self._err(404, "Event tidak ditemukan")
                 selected = getattr(ctx, "event_stage", None) or {}
-                if selected.get("event_id") == event_id:
+                if archived and selected.get("event_id") == event_id:
                     ctx.event_stage = None
-                return self._json({"ok": True, "deleted": event_id})
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
+                return self._json({"ok": True, "event_id": event_id,
+                                   "archived": archived})
 
             if path == "/api/event/generate-stage":
                 from .events import (EventError, _renumber_stages, build_stages,
@@ -1476,8 +1501,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 requested = data.get("class_ids")
                 if requested in (None, "", "all"):
                     selected = [str(item.get("id")) for item in (event.get("classes") or [])]
@@ -1546,8 +1571,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 results = ctx.club.event_stage_results(event_id)
                 by_stage = {str(result.get("stage_id")): result.get("rows") or []
                             for result in results}
@@ -1579,8 +1604,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 try:
                     stage = find_stage(event, stage_id)
                 except EventError as exc:
@@ -1655,8 +1680,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 other = getattr(ctx, "event_stage", None) or {}
                 if other and (str(other.get("event_id")) != event_id
                               or str(other.get("stage_id")) != stage_id):
@@ -1691,8 +1716,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 try:
                     deactivate_stage(event, stage_id)
                     _project_event_public(ctx.club, event)
@@ -1721,8 +1746,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 active = getattr(ctx, "active_event", None) or {}
                 if active.get("event_id") == event_id:
                     return self._err(409, "Stop timing sebelum mengubah check-in")
@@ -1783,16 +1808,16 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 if action not in ("open", "close"):
                     return self._err(400, "Aksi registrasi harus open atau close")
                 if str(event.get("status") or "") in ("running", "completed"):
                     return self._err(409, "Pendaftaran tidak dapat diubah saat Event berjalan")
                 event.setdefault("settings", {})
                 if action == "open":
-                    if event.get("published_at"):
-                        return self._err(409, "Event sudah dipublikasikan")
+                    if _event_locked(event):
+                        return self._err(409, _event_lock_message(event))
                     event["settings"]["online_registration"] = True
                     event["status"] = "registration"
                     event["registration_closed_at"] = None
@@ -1813,8 +1838,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 active = getattr(ctx, "active_event", None) or {}
                 if active.get("event_id") == event_id:
                     return self._err(409, "Selesaikan sesi Event sebelum mengubah peserta")
@@ -1898,8 +1923,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 active = getattr(ctx, "active_event", None) or {}
                 if active.get("event_id") == event_id:
                     return self._err(409, "Selesaikan sesi Event sebelum mengubah peserta")
@@ -1955,8 +1980,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 active = getattr(ctx, "active_event", None) or {}
                 if active.get("event_id") == event_id:
                     return self._err(409, "Selesaikan sesi Event sebelum mengubah peserta")
@@ -2071,8 +2096,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 if getattr(ctx, "active_event", None):
                     return self._err(409, "Masih ada timing Event yang berjalan")
                 if ctx.race.status != "idle":
@@ -2151,8 +2176,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 selected = getattr(ctx, "event_stage", None) or {}
                 if (str(selected.get("event_id")) != event_id
                         or str(selected.get("stage_id")) != stage_id):
@@ -2233,8 +2258,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 ctx.sync_active_event_stage()
                 try:
                     stage = find_stage(event, stage_id)
@@ -2365,8 +2390,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 active = getattr(ctx, "active_event", None) or {}
                 active_match = (active.get("event_id") == event_id
                                 and active.get("stage_id") == stage_id)
@@ -2411,8 +2436,11 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                # An automatic final still needs this explicit publish step to
+                # freeze the snapshot for the website. Only an archived Event
+                # or an already published snapshot is rejected here.
+                if event.get("archived_at") or event.get("published_at"):
+                    return self._err(409, _event_lock_message(event))
                 results = ctx.club.event_stage_results(event_id)
                 by_stage = {str(result.get("stage_id")): result.get("rows") or []
                             for result in results}
@@ -2450,8 +2478,8 @@ def make_handler(ctx: AppContext):
                 event = ctx.club.event(event_id)
                 if not event:
                     return self._err(404, "Event tidak ditemukan")
-                if event.get("published_at"):
-                    return self._err(409, "Event sudah dipublikasikan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
                 try:
                     stage = find_stage(event, stage_id)
                     later = [str(item.get("id")) for item in (event.get("stages") or [])
@@ -2585,9 +2613,6 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 ctx.tick()
                 return self._json({"ok": True, "race": snap})
-
-            if path == "/api/practice/visibility":
-                return self._err(409, "Privasi practice diatur dari dashboard website pemilik akun")
 
             if path == "/api/practice/close":
                 if not self._cloud_local():

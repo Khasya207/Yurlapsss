@@ -148,7 +148,7 @@ class PracticeRecorder:
                     "loop_width_m": self._track.get("loop_width_m"),
                     "min_lap_ms": self.min_lap_ms, "started_at": at,
                     "ended_at": None, "last_passing_at": at,
-                    "last_decoder_ts": decoder_ts, "visibility": "private",
+                    "last_decoder_ts": decoder_ts,
                     "driver": self._identity(transponder, copy.deepcopy(member)),
                 }
                 self._sessions[key] = session
@@ -227,11 +227,8 @@ class PracticeRecorder:
                     "id": self.session_id, "track_id": self.track_id,
                     "track_name": self.track_name, "started_at": self.started_at,
                     "laps": {str(d["transponder"]): list(d["laps_ms"]) for d in drivers},
-                    "drivers": drivers, "visibility": "private",
+                    "drivers": drivers,
                 } if self.session_id else None,
                 "history": copy.deepcopy(self.history),
                 "pending_persistence": len(self._pending_close),
             }
-
-    def set_visibility(self, visibility):
-        raise ValueError("Privasi practice diatur dari dashboard website pemilik akun")

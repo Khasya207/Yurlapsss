@@ -227,7 +227,6 @@ def practice_payload(session: dict, club_id: str, user_id: str, driver: dict) ->
         "user_id": linked_id,
         "track_id": session.get("track_id"), "track_name": session.get("track_name") or "",
         "started_at": started, "ended_at": ended,
-        "visibility": "private",  # Initial privacy; subsequent uploads preserve the website owner's choice.
         "laps": [{"transponder": driver.get("transponder"), "driver": driver.get("driver"),
                   "nickname": driver.get("nickname"), "class": driver.get("class"),
                   "laps": list(driver.get("laps_ms") or []),

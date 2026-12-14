@@ -478,6 +478,20 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  assert.doesNotMatch(quick,/Babak Event|babak selesai|batalkan babak/i);
 });
 
+test('Event archive list and restore controls stay local to the app',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['eventArchiveWrap','eventArchivedList','eventArchiveCount','eventDelete'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/Hasil Event yang diarsip tidak muncul di website dan tidak dihitung ke rekor/);
+ assert.match(html,/Arsipkan Event/);
+ assert.match(quick,/DATA\.archivedEvents/);
+ assert.match(quick,/data-event-restore/);
+ assert.match(quick,/function eventCardMarkup/);
+ assert.match(quick,/\/api\/event\/archive/);
+ assert.match(quick,/Pulihkan Event/);
+ assert.doesNotMatch(quick,/updatePracticeVisibility|practice.*visibility/i);
+});
+
 test('Event format picker, bump-up controls, regulations sheet, and recovery UI are wired',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  const css=fs.readFileSync(path.join(root,'yurlaps-ui.css'),'utf8');

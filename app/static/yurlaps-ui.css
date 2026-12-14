@@ -931,6 +931,9 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .event-card .event-sub { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
 .event-card .event-format { margin-top: 8px; color: #35576b; font-size: 12px; }
 .event-card-side { display: flex; align-items: center; gap: 16px; }
+.event-card-actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+.event-card.archived { background: #f8fafb; border-style: dashed; }
+.event-archive { margin-top: 24px; padding-top: 6px; border-top: 1px solid var(--line, #e3e9ee); }
 .event-card-stats { display: flex; gap: 16px; text-align: right; }
 .event-card-stats span { display: block; font-size: 10px; color: var(--muted2); text-transform: uppercase; letter-spacing: .45px; }
 .event-card-stats b { display: block; font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
