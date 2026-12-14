@@ -312,9 +312,15 @@ function sedangJalan(){
    MUAT DATA
    ========================================================================== */
 function masterWebsiteUrl(){
-  const base = String((DATA.cloud && DATA.cloud.website) || 'https://www.yurlaps.com')
+  const base = String((DATA.cloud && DATA.cloud.website) || '')
     .replace(/\/+$/, '');
   const clubId = DATA.club && DATA.club.club_id;
+  if(!base){
+    // The HTML link owns the public fallback; this file must not call the
+    // internet directly, so never embed a domain here.
+    const link = $('btnClassAdd');
+    return link ? link.getAttribute('href') : '/community';
+  }
   return base + (clubId ? '/club/' + encodeURIComponent(clubId) : '/community');
 }
 function applyMasterLinks(){
