@@ -316,12 +316,53 @@ test('warning strip persists until the reviewed snapshot and opens the correctio
  assert.match(h.nodes.get('warnText').textContent,/1 lap perlu diperiksa/);
  h.nodes.get('warnOpen').onclick();
  assert.equal(h.nodes.get('modalLap').hidden,false);
- assert.match(h.nodes.get('lapRows').innerHTML,/data-lap-plus="3"/);
- assert.match(h.nodes.get('lapRows').innerHTML,/Lap benar/);
+ const rows=h.nodes.get('lapRows').innerHTML;
+ assert.match(rows,/data-lap-plus="3"/);
+ assert.match(rows,/Lap benar/);
+ assert.ok(rows.indexOf('L1<')<rows.indexOf('L5<'),'laps stay chronological');
+ assert.match(rows,/focus-row/);
+ assert.match(rows,/Pecah/);
+ assert.match(rows,/Gabung/);
+ assert.match(h.nodes.get('lapState').innerHTML,/Koreksi sebelum disimpan/);
+ assert.equal(h.nodes.get('lapNext').textContent,'Tinjau berikutnya (1)');
  h.getRace().warnings[0].reviewed=true;
  const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll,'race poll interval');
  await poll.fn();await settle();
  assert.equal(h.nodes.get('warnStrip').hidden,true);
+});
+test('saved Quick Race closes correction and points the operator to read-only History',async()=>{
+ const h=appHarness({status:'done',can_correct:false,can_reset:true,saved_id:'saved',
+  klasemen:[lapRow()]});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('warnStrip').hidden,true);
+ assert.equal(h.nodes.get('lockStrip').hidden,false);
+ assert.match(h.nodes.get('lockText').textContent,/tersimpan & terkunci/);
+ assert.equal(h.nodes.get('btnLapCorrect').disabled,true);
+ assert.match(h.nodes.get('btnLapCorrect').title,/terkunci/);
+ assert.equal(h.nodes.get('lockHistory').hidden,false);
+});
+test('lap review queue moves focus across warnings and resets focus when the driver changes',async()=>{
+ const warnings=[
+  {uid:'u1',name:'One',no:1,index:1,lap:2,lap_id:'2',kind:'short',
+   lap_ms:5000,median_ms:10000,reviewed:false},
+  {uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
+   lap_ms:30000,median_ms:10000,reviewed:false},
+  {uid:'u2',name:'Two',no:2,index:0,lap:1,lap_id:'9',kind:'long',
+   lap_ms:40000,median_ms:10000,reviewed:false}];
+ const h=appHarness({status:'live',can_correct:true,warnings,
+  klasemen:[lapRow(),{...lapRow(),uid:'u2',no:2,name:'Two',nick:'Two',transponder:22,pos:2}]});
+ for(let i=0;i<12;i++)await settle();
+ h.nodes.get('warnOpen').onclick();
+ assert.equal(h.nodes.get('lapNext').textContent,'Tinjau berikutnya (3)');
+ assert.match(h.nodes.get('lapRows').innerHTML,/focus-row" data-lap-index="1"/);
+ h.nodes.get('lapNext').onclick();
+ assert.match(h.nodes.get('lapRows').innerHTML,/focus-row" data-lap-index="3"/);
+ h.nodes.get('lapNext').onclick();
+ assert.equal(h.nodes.get('lapDriver').value,'u2');
+ assert.match(h.nodes.get('lapRows').innerHTML,/focus-row" data-lap-index="0"/);
+ h.nodes.get('lapDriver').value='u1';
+ h.nodes.get('lapDriver').onchange();
+ assert.match(h.nodes.get('lapRows').innerHTML,/focus-row" data-lap-index="1"/);
 });
 test('correction modal sends plus/minus/review and the detail panel closes explicitly',async()=>{
  const row=lapRow();
@@ -411,7 +452,21 @@ test('lap correction and manual finalization are present in both timing consoles
  assert.match(quick,/data-ev-finalize/);
  assert.match(quick,/function finalizeEvent\(/);
  assert.match(quick,/Simpan tanpa meninjau lap/);
+ assert.match(quick,/data-ev-save-race[^>]*>Simpan sesi</);
  assert.match(quick,/Finalisasi Event/);
+});
+test('Event stage cards explain when each session can still be corrected',()=>{
+ const p=pure(['eventStageCorrectionText','eventFinal']);
+ const event={stages:[],results_state:'live'};
+ assert.equal(p.eventStageCorrectionText(event,{status:'saved'}).tone,'open');
+ assert.match(p.eventStageCorrectionText(event,{status:'saved'}).text,/sesi berikutnya/);
+ assert.equal(p.eventStageCorrectionText(event,{status:'locked'}).tone,'locked');
+ assert.match(p.eventStageCorrectionText(event,{status:'locked'}).text,/Terkunci/);
+ assert.match(p.eventStageCorrectionText({...event,published_at:1},{status:'published'}).text,/Event final/);
+ assert.match(quick,/ev-stage-correction/);
+ const css=fs.readFileSync(path.join(root,'yurlaps-ui.css'),'utf8');
+ assert.match(css,/\.ev-stage-correction\.open/);
+ assert.match(css,/\.ev-stage-correction\.locked/);
 });
 test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',

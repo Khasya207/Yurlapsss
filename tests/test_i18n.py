@@ -41,6 +41,15 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(translate("4 pembalap", "en"), "4 drivers")
         self.assertEqual(translate("Best sesi 1:02.334", "en"),
                          "Session best 1:02.334")
+        self.assertEqual(translate("Tinjau berikutnya (3)", "en"),
+                         "Review next (3)")
+        self.assertEqual(translate("Tersimpan & terkunci: Final #2", "en"),
+                         "Saved & locked: Final #2")
+        self.assertEqual(translate("Pecah → 0:10.000 estimasi + 0:05.000 nyata",
+                                   "en"),
+                         "Split → 0:10.000 estimated + 0:05.000 real")
+        self.assertEqual(translate("Hasil final & terkunci", "en"),
+                         "Final result & locked")
         self.assertEqual(translate("beep_on_lap harus true/false", "en"),
                          "beep_on_lap must be true/false")
         self.assertEqual(translate("Belum diterjemahkan", "en"),

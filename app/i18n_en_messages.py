@@ -136,14 +136,114 @@ EXACT = {
     # Lap corrections and warnings
     "Lap diperiksa": "Lap reviewed",
     "Lap ditandai benar": "Lap marked correct",
+    "Lap benar": "Lap correct",
+    "gabungan": "merged",
+    "terlalu panjang": "too long",
+    "terlalu pendek": "too short",
+    "nyata": "real",
     "Semua lap pada driver ini ditandai benar":
         "All laps for this driver are marked correct",
     "Tandai semua lap benar": "Mark all laps correct",
     "Tambah satu lap estimasi": "Add one estimated lap",
     "Hapus/gabung lintasan ini": "Remove/merge this crossing",
     "Undo koreksi": "Undo correction",
-    "Reset start": "Reset start",
     "Pratinjau tindakan": "Action preview",
+    "Pecah": "Split",
+    "Gabung": "Merge",
+    "Pecah lap ini menjadi estimasi dan sisa nyata":
+        "Split this lap into an estimate and the real remainder",
+    "Gabungkan lap ini ke lap berikutnya":
+        "Merge this lap into the next lap",
+    "Hapus lap terakhir": "Delete the last lap",
+    "Pecah tidak tersedia": "Split is not available",
+    "Hapus → lap terakhir dihapus": "Delete → the last lap is removed",
+    "Tinjau berikutnya": "Review next",
+    "Tinjau sekarang": "Review now",
+    "Tetap simpan": "Save anyway",
+    "Simpan & kunci": "Save & lock",
+    "Simpan & kunci hasil?": "Save & lock results?",
+    "Hasil akan dikunci.": "The results will be locked.",
+    "Setelah disimpan, lap tidak bisa dikoreksi lagi.":
+        "Once saved, laps can no longer be corrected.",
+    "Penjelasan koreksi": "Correction details",
+    "Tindakan lain": "Other actions",
+    "Lihat History": "Open History",
+    "Koreksi ditutup": "Correction closed",
+    "Koreksi langsung": "Live correction",
+    "Koreksi sebelum disimpan": "Correct before saving",
+    "Hasil tersimpan · masih bisa dikoreksi":
+        "Result saved · corrections still open",
+    "Koreksi dibuka sampai sesi berikutnya di kelas ini dimulai. Finalisasi Event mengunci semua hasil.":
+        "Corrections stay open until the next session in this class starts. Finalizing the Event locks every result.",
+    "Perubahan langsung memperbarui klasemen sesi Event. Hasil Event belum final sampai Finalisasi Event.":
+        "Changes update the Event session standings immediately. Event results are not final until the Event is finalized.",
+    "Perubahan langsung memperbarui klasemen. Menyimpan hasil mengunci sesi ini secara permanen.":
+        "Changes update the standings immediately. Saving the result locks this session permanently.",
+    "Sesi ini tidak dapat dikoreksi.": "This session cannot be corrected.",
+    "Semua lap sudah ditinjau": "Every lap has been reviewed",
+    "Lap dipecah menjadi dua": "Lap split into two",
+    "Lap digabung ke lap berikutnya": "Lap merged into the next lap",
+    "Lap terakhir dihapus": "The last lap was removed",
+    "Driver direset (DNS)": "Driver reset (DNS)",
+    "Reset start driver (DNS)": "Reset driver start (DNS)",
+    "Reset hasil driver (DNS)": "Reset driver result (DNS)",
+    "Hasil sudah disimpan & terkunci": "The result is saved & locked",
+    "Hasil sudah disimpan & terkunci.": "The result is saved & locked.",
+    "Sesi sudah dibuang": "The session has been discarded",
+    "Sesi sudah dibuang. Tidak ada hasil yang disimpan.":
+        "The session was discarded. No result was saved.",
+    "Sesi tersimpan & terkunci. Tekan Reset untuk race berikutnya.":
+        "Session saved & locked. Press Reset for the next race.",
+    "Hasil tersimpan & terkunci. Lap tidak bisa dikoreksi lagi.":
+        "Result saved & locked. Laps can no longer be corrected.",
+    "Race masih berjalan. Menyimpan sekarang akan menghentikan sesi dan mengunci hasil.":
+        "The race is still running. Saving now stops the session and locks the result.",
+    "Sesi sudah dihentikan. Menyimpan sekarang akan mengunci hasil.":
+        "The session has stopped. Saving now locks the result.",
+    "Belum ada lap tercatat. Tetap simpan sesi kosong dan kunci hasil?":
+        "No laps recorded. Save an empty session and lock the result anyway?",
+    "Tinjau dulu, atau tetap simpan dan kunci hasil.":
+        "Review them first, or save anyway and lock the result.",
+    "Hasil masuk History Quick Race dan antrean sinkronisasi. Data tetap aman saat offline, lalu terkirim otomatis saat online dan club terhubung.":
+        "The result enters Quick Race History and the sync queue. Data stays safe offline, then uploads automatically when online and the club is connected.",
+    "Belum ada lap pada sesi ini.": "There are no laps in this session yet.",
+    "Arsip · koreksi ditutup": "Archived · corrections closed",
+    "Event final · koreksi ditutup": "Event final · corrections closed",
+    "Bisa dikoreksi sampai sesi berikutnya dimulai":
+        "Can be corrected until the next session starts",
+    "Terkunci · sesi berikutnya sudah dimulai":
+        "Locked · the next session has started",
+    "Terkunci · Event sudah final": "Locked · the Event is final",
+    "Koreksi lap tersedia sebelum disimpan":
+        "Lap correction is available before saving",
+    "Siap dijalankan": "Ready to run",
+    "Belum ada hasil": "No result yet",
+    "Semua sesi sudah tersimpan, tetapi Event belum final. Koreksi lap masih dibuka sampai Finalisasi Event. Finalisasi mengunci hasil untuk website dan menutup semua koreksi.":
+        "Every session is saved, but the Event is not final yet. Lap corrections stay open until the Event is finalized. Finalizing locks the results for the website and closes every correction.",
+    "Hasil sesi sudah tersimpan dan dikunci oleh Finalisasi Event.":
+        "The session result is saved and locked by Event finalization.",
+    "Hasil sesi sudah tersimpan dan terkunci karena sesi berikutnya sudah dimulai.":
+        "The session result is saved and locked because the next session has started.",
+    "Koreksi lap dibuka sampai sesi berikutnya di kelas ini dimulai; Finalisasi Event menutup semua koreksi.":
+        "Lap corrections stay open until the next session in this class starts; finalizing the Event closes every correction.",
+    "Race selesai otomatis. Periksa klasemen, lalu tekan Simpan sesi.":
+        "The race finished automatically. Check the standings, then press Save session.",
+    "Hasil sesi sudah dihentikan. Simpan sesi atau reset sesi.":
+        "The session has stopped. Save the session or reset it.",
+    "Simpan sesi atau reset sesi.": "Save the session or reset it.",
+    "Simpan sesi untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.":
+        "Save the session to see the Event standings. Qualifying results are only used for the final grid.",
+    "Timing dihentikan. Simpan sesi atau reset sesi.":
+        "Timing stopped. Save the session or reset it.",
+    "Timing sesi dihentikan. Simpan sesi atau reset sesi.":
+        "Session timing stopped. Save the session or reset it.",
+    "Sesi disimpan · koreksi masih dibuka sampai sesi berikutnya":
+        "Session saved · corrections stay open until the next session",
+    "Kunci hasil untuk website dan tutup semua koreksi. Event final tidak dapat diubah lagi.":
+        "Lock the results for the website and close every correction. A final Event can no longer be changed.",
+    "Hasil final & terkunci": "Final result & locked",
+    "History bersifat baca-saja. Lap tidak bisa dikoreksi di sini.":
+        "History is read-only. Laps cannot be corrected here.",
     "Lap perlu diperiksa sebelum disimpan":
         "lap needs review before saving",
     "lap perlu diperiksa sebelum disimpan":

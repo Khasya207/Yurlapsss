@@ -1685,6 +1685,19 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .ev-stage-state.review { color: #805400; background: var(--warn-l); }
 .ev-stage-state.saved, .ev-stage-state.locked, .ev-stage-state.published { color: #08764d; background: var(--ok-l); }
 .ev-stage-meta { color: var(--muted); font-size: 10.5px; }
+.ev-stage-correction {
+  display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 6px;
+  background: #f6f9fb; border: 1px solid #e4edf2; color: #61798a;
+  font-size: 9.5px; font-weight: 700;
+}
+.ev-stage-correction::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: #94a9b6; flex: none;
+}
+.ev-stage-correction.open { background: #eefaf3; border-color: #c4e8d7; color: #0b6b43; }
+.ev-stage-correction.open::before { background: #12b76a; }
+.ev-stage-correction.locked { background: #fff7e8; border-color: #efd9ad; color: #7a5410; }
+.ev-stage-correction.locked::before { background: #c98a16; }
+.ev-stage-correction.muted { color: var(--muted); }
 .ev-stage-driver {
   display: inline-flex; align-items: center; max-width: 100%; padding: 2px 6px;
   border: 1px solid #dfeaf0; border-radius: 5px; background: #f8fbfc;

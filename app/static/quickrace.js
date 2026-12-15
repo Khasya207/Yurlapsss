@@ -532,12 +532,25 @@ function renderWarnings(){
   const strip=$('warnStrip');
   if(!strip)return;
   const open=unresolvedWarnings();
-  strip.hidden=!open.length;
-  if(!open.length)return;
-  const names=[...new Set(open.map(w=>w.name))];
-  $('warnText').textContent=open.length+' lap perlu diperiksa'
-    +(names.length?' · '+names.slice(0,3).join(', ')+(names.length>3?'…':'')+'':'')
-    +' — periksa, lalu tandai “Lap benar” atau koreksi.';
+  const canCorrect=!!(sesi&&sesi.can_correct);
+  strip.hidden=!open.length||!canCorrect;
+  if(open.length&&canCorrect){
+    const names=[...new Set(open.map(w=>w.name))];
+    $('warnText').textContent=open.length+' lap perlu diperiksa'
+      +(names.length?' · '+names.slice(0,3).join(', ')+(names.length>3?'…':'')+'':'')
+      +' — periksa, lalu tandai “Lap benar” atau koreksi.';
+  }
+  const lock=$('lockStrip');
+  if(!lock)return;
+  const saved=!!(sesi&&sesi.saved_id);
+  const discarded=!!(sesi&&sesi.discarded);
+  lock.hidden=!(saved||discarded);
+  if(lock.hidden)return;
+  $('lockText').textContent=saved
+    ? 'Hasil tersimpan & terkunci. Lap tidak bisa dikoreksi lagi.'
+    : 'Sesi dibuang. Tidak ada hasil yang disimpan.';
+  const history=$('lockHistory');
+  if(history) history.hidden=!saved;
 }
 
 /* ============================================================================
@@ -781,7 +794,7 @@ function renderDetail(){
   }).reverse().map(({ms,i,passing:v,meta:m})=>{
     const best=p.best_ms!=null&&Math.round(ms)===Math.round(p.best_ms);
     const delta=p.best_ms==null?'—':best?'Best':`+${((ms-p.best_ms)/1000).toFixed(3)}`;
-    return `<tr><td>L${i+1}</td><td class="${best?'best':'num'}">${fmtLap(ms)}</td><td class="num delta">${delta}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabung</span>':'real'}</td><td>${signalCell(v)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`;
+    return `<tr><td>L${i+1}</td><td class="${best?'best':'num'}">${fmtLap(ms)}</td><td class="num delta">${delta}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabungan</span>':'nyata'}</td><td>${signalCell(v)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`;
   }).join('')+'</tbody></table></div>':'<div class="note">Belum ada lap untuk driver ini.</div>';
   $('dGraph').innerHTML=lapChartHtml(p);
 }
@@ -952,7 +965,7 @@ function bukaFinish(){
   if(DATA.activeEvent){
     const a = DATA.activeEvent;
     uiConfirm('Stop timing sesi ' + (a.stage_name || 'Event')
-      + '? Hasil belum masuk Event sampai tombol Simpan hasil sesi ditekan.', {
+      + '? Hasil belum masuk Event sampai tombol Simpan sesi ditekan.', {
         title:'Stop timing Event?', okLabel:'Stop timing'
       }).then(ok => { if(ok) stopActiveEventTiming(); });
     return;
@@ -1027,8 +1040,12 @@ function renderTombol(){
   const lapBtn=$('btnLapCorrect');
   if(lapBtn){
     const hasLaps=((sesi&&sesi.klasemen)||[]).some(p=>(p.laps||[]).length);
+    const canCorrect=!!(sesi&&sesi.can_correct);
     lapBtn.style.display=!eventRace&&hasLaps?'':'none';
-    lapBtn.disabled=eventRace||!hasLaps;
+    lapBtn.disabled=eventRace||!hasLaps||!canCorrect;
+    lapBtn.title=canCorrect?'Koreksi lap sesi ini'
+      :(sesi&&sesi.saved_id?'Hasil sudah disimpan & terkunci'
+      :(sesi&&sesi.discarded?'Sesi sudah dibuang':'Koreksi lap tidak tersedia'));
   }
   ['btnPeserta','selTrack','selPreset','gearBtnTop','accountClub','btnTrackAdd'].forEach(id=>$(id).disabled=locked);
   $('menuLogout').disabled=locked;
@@ -1043,7 +1060,11 @@ function renderTombol(){
   $('qrLead').textContent=paused?'Timing dilanjutkan tanpa menunggu status decoder.'
     :st==='live'?'Sesi berjalan. Lap tercatat dari decoder.'
     :st==='countdown'?'Countdown berjalan. Leaderboard tetap terlihat.'
-    :st==='done'?sesi.can_reset?(sesi.saved_id?'Sesi tersimpan.':'Sesi dibuang.')+' Tekan Reset untuk menyiapkan race berikutnya.':'Sesi selesai. Pilih Simpan / buang sesi sebelum Reset.'
+    :st==='done'?(sesi.saved_id
+      ?'Sesi tersimpan & terkunci. Tekan Reset untuk race berikutnya.'
+      :sesi.discarded
+        ?'Sesi dibuang. Tekan Reset untuk race berikutnya.'
+        :'Sesi selesai. Pilih Simpan / buang sesi sebelum Reset.')
     :!trackAktif()?'Buat dan aktifkan track di menu Track.'
     :!state.presetId?'Buat preset melalui tombol gear sebelum memulai.'
     :state.peserta.length?'Siap. Tekan Start untuk memulai countdown.':'Pilih peserta, lalu Start.';
@@ -1949,15 +1970,19 @@ async function bukaSesi(id){
     const res = await api('/api/races/' + encodeURIComponent(id));
     r = res.race;
   }catch(e){ return gagal(e); }
-  $('sesiTitle').textContent = r.name;
+  $('sesiTitle').innerHTML = esc(r.name)
+    + ' <span class="event-status completed" style="margin-left:8px;vertical-align:middle">Final</span>';
   $('sesiPdf').style.display='';
   const durasi = r.end_decoder_ts != null && r.start_decoder_ts != null ? Math.max(0,r.end_decoder_ts-r.start_decoder_ts) : 0;
   $('sesiSub').textContent = `${r.track_name || '—'} · ${fmtTgl(r.started_at)} · durasi ${fmtClock(durasi)}`
     + ` · ${r.drivers.length} pembalap · ${r.drivers.reduce((s,d) => s + d.laps.length, 0)} lap`
-    + ` · ${r.sync === 'terkirim' ? 'tersinkron' : 'menunggu sinkronisasi'}`;
+    + ` · ${r.sync === 'terkirim' ? 'tersinkron' : 'menunggu sinkronisasi'}`
+    + ' · hasil final';
   reportRaceId = id;
   const ds=r.drivers, count=Math.max(0,...ds.map(d=>d.laps.length));
-  $('sesiBody').innerHTML = `<p class="note">Acuan GO decoder: ${r.start_decoder_ts ?? 'tidak tersedia (arsip lama)'} ms · ${esc(r.finish_reason || '')}. Data lokal.</p>
+  $('sesiBody').innerHTML = `<div class="final-note"><b>Hasil final &amp; terkunci</b>
+    History bersifat baca-saja. Lap tidak bisa dikoreksi di sini.</div>
+    <p class="note">Acuan GO decoder: ${r.start_decoder_ts ?? 'tidak tersedia (arsip lama)'} ms · ${esc(r.finish_reason || '')}. Data lokal.</p>
     <h3>Results</h3><div class="report-table"><table><thead><tr><th>Pos</th><th>Chg</th><th>Driver</th><th>Gap ∑</th><th>Gap Δ</th><th>Laps</th><th>Total</th><th>Best lap</th><th>Top3 avg</th><th>Top5 avg</th><th>Top3 consecutive</th><th>Top5 consecutive</th><th>P80 avg</th><th>Consistency</th><th>Top speed</th></tr></thead><tbody>`
     + ds.map((d,i)=>`<tr>${resultCells(d,i)}</tr>`).join('')+'</tbody></table></div>'
     + '<h3 style="margin-top:24px">Lap times</h3><div class="report-table"><table><thead><tr><th>Lap</th>'
@@ -1980,9 +2005,11 @@ function nomorSesiBaru(){
 function bukaSave(){
   const kal = (sesi && sesi.klasemen) || [];
   const totalLap = kal.reduce((s,p) => s + p.n_lap, 0);
+  const running = ['live','paused'].includes(sesi && sesi.status);
   $('saveName').value = nomorSesiBaru();
-  $('saveSub').textContent = 'Sesi dihentikan (' + (sesi.alasan_selesai || 'operator') + '). '
-    + 'Sesi akan masuk ke Hasil Quick Race.';
+  $('saveSub').textContent = running
+    ? 'Race masih berjalan. Menyimpan sekarang akan menghentikan sesi dan mengunci hasil.'
+    : 'Sesi sudah dihentikan. Menyimpan sekarang akan mengunci hasil.';
   $('saveTrack').textContent = (trackAktif() || {}).name || '—';
   $('saveTrack').title = (trackAktif() || {}).name || '';
   $('saveSum').textContent = kal.length + ' pembalap · ' + totalLap + ' lap';
@@ -1993,8 +2020,16 @@ function bukaSave(){
   const open=unresolvedWarnings();
   $('saveWarning').hidden=!open.length;
   $('saveWarning').innerHTML=open.length
-    ? `<b>${open.length} lap belum ditinjau.</b> Periksa warning sebelum menyimpan; lap estimasi tidak dihitung untuk best/top3/top5/consecutive.`
+    ? `<b>${open.length} lap belum ditinjau.</b> Tinjau dulu, atau tetap simpan dan kunci hasil.
+       <button type="button" class="btn sm" id="saveReview">Tinjau sekarang</button>`
     : '';
+  $('saveOk').textContent=open.length?'Tetap simpan':'Simpan & kunci';
+  if(open.length){
+    $('saveReview').onclick=()=>{
+      $('modalSave').hidden=true;
+      openLapModal(open[0].uid);
+    };
+  }
   $('modalSave').hidden = false;
 }
 $('saveCancel').onclick = () => { $('modalSave').hidden = true; };
@@ -2012,18 +2047,18 @@ $('saveDrop').onclick = async () => {
 $('saveOk').onclick = async () => {
   const kal = (sesi && sesi.klasemen) || [];
   if(!kal.reduce((s,p) => s + p.n_lap, 0)
-     && !(await uiConfirm('Belum ada lap tercatat. Tetap simpan sesi kosong?', {
-       title:'Simpan sesi kosong?', okLabel:'Simpan'
+     && !(await uiConfirm('Belum ada lap tercatat. Tetap simpan sesi kosong dan kunci hasil?', {
+       title:'Simpan sesi kosong?', okLabel:'Simpan & kunci'
      }))) return;
   try{
     const r = await api('/api/race/save', { nama: $('saveName').value.trim() });
-    toast('Tersimpan: ' + r.tersimpan.nama);
+    toast('Tersimpan & terkunci: ' + r.tersimpan.nama);
   }catch(e){ return gagal(e); }
   $('modalSave').hidden = true;
   await segarkanSesi();
   renderAll();
   await renderHistory();
-  toast('Sesi tersimpan dan masuk antrean sinkronisasi. Tekan Reset untuk race berikutnya.');
+  toast('Sesi tersimpan & terkunci. Tekan Reset untuk race berikutnya.');
 };
 
 /* ============================================================================
@@ -2032,6 +2067,7 @@ $('saveOk').onclick = async () => {
 let lapModalUid=null;
 let lapModalMode='live';
 let lapModalStageId=null;
+let lapFocus=null;
 function median(values){
   const a=(values||[]).filter(v=>Number.isFinite(Number(v))).map(Number).sort((x,y)=>x-y);
   if(!a.length)return null;
@@ -2054,19 +2090,28 @@ function lapModalContext(){
                    : 'Sesi tidak ditemukan.'
     };
   }
+  const can=!!(sesi&&sesi.can_correct);
   return {
-    mode:'live', event:null, stage:null,
+    mode:'live', event:DATA.activeEvent||null, stage:null,
     drivers:(sesi&&sesi.klasemen)||[],
     warnings:(sesi&&sesi.warnings)||[],
-    can:!!(sesi&&sesi.can_correct),
+    can,
     undo:!!(sesi&&(sesi.corrections||[]).length),
-    reason:'',
+    reason:can?'':(sesi?.saved_id?'Hasil sudah disimpan & terkunci.'
+      :sesi?.discarded?'Sesi sudah dibuang.'
+      :'Koreksi lap belum tersedia.'),
     empty:'Belum ada driver pada sesi ini.'
   };
 }
 function openLapModal(uid){
+  if(!sesi)return;
+  if(!sesi.can_correct){
+    toast(lapModalContext().reason||'Koreksi lap belum tersedia.');
+    return;
+  }
   lapModalMode='live';
   lapModalStageId=null;
+  lapFocus=null;
   const kal=(sesi&&sesi.klasemen)||[];
   const firstWarning=((sesi&&sesi.warnings)||[]).find(w=>!w.reviewed);
   lapModalUid=uid||(firstWarning&&firstWarning.uid)||(state.selectedUid||'')||(kal[0]&&kal[0].uid)||null;
@@ -2094,6 +2139,7 @@ function openSavedLapModal(stage, uid){
   if(!stage)return;
   lapModalMode='saved';
   lapModalStageId=stage.id;
+  lapFocus=null;
   const board=DATA.eventLapBoard[stage.id]||[];
   const firstWarning=(DATA.eventLapWarnings[stage.id]||[]).find(w=>!w.reviewed);
   lapModalUid=uid||(firstWarning&&firstWarning.uid)||(board[0]&&board[0].uid)||null;
@@ -2119,8 +2165,39 @@ async function openEventLapModal(stage){
 }
 function renderLapModal(){
   const ctx=lapModalContext();
-  const kal=ctx.drivers||[];
   const select=$('lapDriver');
+  const kal=ctx.drivers||[];
+  const openWarnings=(ctx.warnings||[]).filter(w=>!w.reviewed);
+  const state=$('lapState');
+  if(state){
+    if(!ctx.can){
+      state.className='lap-state locked';
+      state.innerHTML='<b>Koreksi ditutup</b>'+esc(ctx.reason||'Sesi ini tidak dapat dikoreksi.');
+    }else if(ctx.mode==='saved'){
+      state.className='lap-state';
+      state.innerHTML='<b>Hasil tersimpan · masih bisa dikoreksi</b>'
+        +'Koreksi dibuka sampai sesi berikutnya di kelas ini dimulai. '
+        +'Finalisasi Event mengunci semua hasil.';
+    }else if(ctx.event){
+      state.className='lap-state';
+      state.innerHTML='<b>Koreksi langsung</b>'
+        +'Perubahan langsung memperbarui klasemen sesi Event. '
+        +'Hasil Event belum final sampai Finalisasi Event.';
+    }else{
+      state.className='lap-state';
+      state.innerHTML='<b>Koreksi sebelum disimpan</b>'
+        +'Perubahan langsung memperbarui klasemen. '
+        +'Menyimpan hasil mengunci sesi ini secara permanen.';
+    }
+  }
+  const next=$('lapNext');
+  if(next){
+    next.textContent='Tinjau berikutnya'+(openWarnings.length?` (${openWarnings.length})`:'');
+    next.disabled=!openWarnings.length;
+  }
+  const reset=$('lapReset');
+  if(reset)
+    reset.textContent=ctx.mode==='saved'?'Reset hasil driver (DNS)':'Reset start driver (DNS)';
   if(!kal.length){
     select.innerHTML='';select.dataset.signature='';
     $('lapSub').textContent=ctx.empty;
@@ -2130,7 +2207,7 @@ function renderLapModal(){
     return;
   }
   if(!lapModalUid||!kal.some(p=>p.uid===lapModalUid))
-    lapModalUid=ctx.warnings.find(w=>!w.reviewed)?.uid||kal[0].uid;
+    lapModalUid=openWarnings[0]?.uid||kal[0].uid;
   const signature=ctx.mode+':'+(lapModalStageId||'')+'|'
     +kal.map(p=>`${p.uid}:${p.n_lap}:${p.result_status}`).join('|');
   if(select.dataset.signature!==signature){
@@ -2143,16 +2220,37 @@ function renderLapModal(){
   const warnings=ctx.warnings.filter(w=>w.uid===p.uid);
   const byIndex=new Map(warnings.map(w=>[w.index,w]));
   const can=ctx.can;
+  if(lapFocus==null){
+    const warning=warnings.find(w=>!w.reviewed);
+    lapFocus=warning?Number(warning.index):null;
+  }
+  if(lapFocus!=null&&(!Number.isInteger(Number(lapFocus))
+      ||Number(lapFocus)<0||Number(lapFocus)>=laps.length))lapFocus=null;
+  lapFocus=lapFocus==null?null:Number(lapFocus);
   const head=ctx.mode==='saved'
     ? [ctx.event?.name, ctx.stage?.name].filter(Boolean).join(' · ')
-    : '';
+    : ctx.event
+      ? [ctx.event.event_name, ctx.event.stage_name].filter(Boolean).join(' · ')
+      : '';
   $('lapSub').textContent=(head?head+' · ':'')
     +`${p.nick||p.name} · ${p.n_lap} lap`
     +(p.synthetic_laps?` · ${p.synthetic_laps} estimasi`:'')
     +` · ${p.real_laps??p.n_lap} lap nyata untuk pace`
     +(!can&&ctx.reason?` · ${ctx.reason}`:'');
-  $('lapPreview').innerHTML=`Best ${fmtLap(p.best_ms)} · Top3 ${fmtLap(p.top3_ms)} · Top5 ${fmtLap(p.top5_ms)}`
+  let preview=`Best ${fmtLap(p.best_ms)} · Top3 ${fmtLap(p.top3_ms)} · Top5 ${fmtLap(p.top5_ms)}`
     +` · Top3 cons ${fmtLap(p.consecutive_ms)} · Top5 cons ${fmtLap(p.consecutive5_ms)}`;
+  if(lapFocus!=null&&laps[lapFocus]!=null){
+    const ms=laps[lapFocus];
+    const others=laps.filter((v,j)=>j!==lapFocus&&(meta[j]||{}).source!=='estimated');
+    const estimate=Math.max(1,Math.min(ms-1,Math.round(median(others)??ms/2)));
+    preview+=`<small><b>Fokus L${lapFocus+1}</b> · ${fmtLap(ms)} · `
+      +(ms>1?`Pecah → ${fmtLap(estimate)} estimasi + ${fmtLap(ms-estimate)} nyata`:'Pecah tidak tersedia')
+      +(lapFocus<laps.length-1
+        ?` · Gabung → ${fmtLap(ms)} ke L${lapFocus+2}`
+        :' · Hapus → lap terakhir dihapus')
+      +'</small>';
+  }
+  $('lapPreview').innerHTML=preview;
   $('lapUndo').disabled=!can||!ctx.undo;
   $('lapReset').disabled=!can;
   $('lapReviewAll').disabled=!can||!warnings.some(w=>!w.reviewed);
@@ -2161,24 +2259,36 @@ function renderLapModal(){
     const synthetic=m.source==='estimated';
     const others=laps.filter((v,j)=>j!==i&&(meta[j]||{}).source!=='estimated');
     const estimate=Math.max(1,Math.min(ms-1,Math.round(median(others)??ms/2)));
-    const plusPreview=ms>1?`+1 → ${fmtLap(estimate)} estimasi + ${fmtLap(ms-estimate)} real`:'+1 tidak tersedia';
-    const minusPreview=i<laps.length-1?`−1 → gabung ${fmtLap(ms)} ke L${i+2}`:'−1 → hapus lap terakhir';
-    return `<tr class="${synthetic?'est-row':''} ${w?'warn-row '+w.kind:''}" data-lap-index="${i}">
+    const plusPreview=ms>1
+      ? `Pecah → ${fmtLap(estimate)} estimasi + ${fmtLap(ms-estimate)} nyata`
+      : 'Pecah tidak tersedia';
+    const minusPreview=i<laps.length-1
+      ? `Gabung → ${fmtLap(ms)} ke L${i+2}`
+      : 'Hapus → lap terakhir dihapus';
+    const focused=i===lapFocus;
+    return `<tr class="${synthetic?'est-row':''} ${w?'warn-row '+w.kind:''}${focused?' focus-row':''}" data-lap-index="${i}">
 <td>L${i+1}</td><td class="num">${fmtLap(ms)}</td>
-<td>${synthetic?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabungan</span>':w?`<span class="lap-warn ${w.kind}">${w.kind==='long'?'terlalu panjang':'terlalu pendek'}</span>`:'real'}</td>
+<td>${synthetic?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabungan</span>':w?`<span class="lap-warn ${w.kind}">${w.kind==='long'?'terlalu panjang':'terlalu pendek'}</span>`:'nyata'}</td>
 <td class="lap-preview-cell">${plusPreview}<br>${minusPreview}</td>
-<td class="lap-actions"><button type="button" class="btn mini" data-lap-plus="${i}" ${can&&ms>1?'':'disabled'} title="Tambah satu lap estimasi">+1</button>
-<button type="button" class="btn mini" data-lap-minus="${i}" ${can?'':'disabled'} title="Hapus/gabung lintasan ini">−1</button>
+<td class="lap-actions"><button type="button" class="btn mini" data-lap-plus="${i}" ${can&&ms>1?'':'disabled'} title="Pecah lap ini menjadi estimasi dan sisa nyata">Pecah</button>
+<button type="button" class="btn mini" data-lap-minus="${i}" ${can?'':'disabled'} title="${i<laps.length-1?'Gabungkan lap ini ke lap berikutnya':'Hapus lap terakhir'}">${i<laps.length-1?'Gabung':'Hapus'}</button>
 ${w&&!w.reviewed?`<button type="button" class="btn mini ok" data-lap-review="${esc(w.lap_id)}" ${can?'':'disabled'}>Lap benar</button>`:''}</td></tr>`;
-  }).reverse().join('');
+  }).join('');
   $('lapRows').innerHTML=rows||'<tr><td colspan="5" class="empty">Belum ada lap untuk dikoreksi.</td></tr>';
   $('lapRows').querySelectorAll('[data-lap-plus]').forEach(b=>b.onclick=()=>lapAction('plus',{index:Number(b.dataset.lapPlus)}));
   $('lapRows').querySelectorAll('[data-lap-minus]').forEach(b=>b.onclick=()=>lapAction('minus',{index:Number(b.dataset.lapMinus)}));
   $('lapRows').querySelectorAll('[data-lap-review]').forEach(b=>b.onclick=()=>lapAction('review',{lap_id:b.dataset.lapReview}));
+  const focusRow=$('lapRows').querySelector('tr.focus-row');
+  if(focusRow&&typeof focusRow.scrollIntoView==='function')
+    focusRow.scrollIntoView({block:'nearest'});
 }
 async function savedLapAction(action,payload){
   const event=DATA.eventCurrent;
   if(!event||!lapModalStageId||!lapModalUid)return;
+  const driver=(DATA.eventLapBoard[lapModalStageId]||[])
+    .find(p=>p.uid===lapModalUid);
+  const lastLap=action==='minus'&&driver
+    &&Number(payload.index)===(driver.laps||[]).length-1;
   try{
     const r=await api('/api/event/lap',{
       event_id:event.id,stage_id:lapModalStageId,action,
@@ -2187,9 +2297,16 @@ async function savedLapAction(action,payload){
     DATA.eventStandings=r.standings||DATA.eventStandings;
     DATA.eventQualifying=r.qualifying||DATA.eventQualifying;
     applyEventLapBoard(lapModalStageId,r);
-    if(action==='review'||action==='review_all')toast('Lap ditandai benar');
-    else if(action==='undo')toast('Koreksi dibatalkan');
-    else toast('Koreksi lap diterapkan');
+    if(action==='plus')lapFocus=Number(payload.index);
+    else if(action==='minus')lapFocus=Math.max(0,Number(payload.index));
+    else if(['reset','undo','review','review_all'].includes(action))lapFocus=null;
+    toast(action==='review'?'Lap ditandai benar'
+      :action==='review_all'?'Semua lap pada driver ini ditandai benar'
+      :action==='undo'?'Koreksi dibatalkan'
+      :action==='plus'?'Lap dipecah menjadi dua'
+      :action==='minus'?(lastLap?'Lap terakhir dihapus':'Lap digabung ke lap berikutnya')
+      :action==='reset'?'Driver direset (DNS)'
+      :'Koreksi lap diterapkan');
     renderEventDetail();
     if(!(DATA.eventCurrent?.stages||[]).some(item =>
         String(item.id)===String(lapModalStageId))){
@@ -2202,15 +2319,48 @@ async function savedLapAction(action,payload){
 async function lapAction(action,payload){
   if(!lapModalUid)return;
   if(lapModalMode==='saved')return savedLapAction(action,payload);
+  const ctx=lapModalContext();
+  const driver=(ctx.drivers||[]).find(p=>p.uid===lapModalUid);
+  const lastLap=action==='minus'&&driver
+    &&Number(payload.index)===(driver.laps||[]).length-1;
   const before=sesi?.status;
   try{
     const r=await api('/api/race/lap',{action,uid:lapModalUid,...payload});
-    sesi=r.race;renderAll();renderLapModal();
-    if(action==='review')toast('Lap ditandai benar');
+    sesi=r.race;
+    if(action==='plus')lapFocus=Number(payload.index);
+    else if(action==='minus')lapFocus=Math.max(0,Number(payload.index));
+    else if(['reset','undo','review'].includes(action))lapFocus=null;
+    renderAll();renderLapModal();
+    toast(action==='review'?'Lap ditandai benar'
+      :action==='undo'?'Koreksi dibatalkan'
+      :action==='plus'?'Lap dipecah menjadi dua'
+      :action==='minus'?(lastLap?'Lap terakhir dihapus':'Lap digabung ke lap berikutnya')
+      :action==='reset'?'Driver direset (DNS)'
+      :'Koreksi lap diterapkan');
     if(before!=='done'&&sesi.status==='done')selesaiTampil();
   }catch(e){gagal(e);}
 }
-$('lapDriver').onchange=()=>{lapModalUid=$('lapDriver').value;renderLapModal();};
+$('lapDriver').onchange=()=>{lapModalUid=$('lapDriver').value;lapFocus=null;renderLapModal();};
+$('lapNext').onclick=()=>{
+  const ctx=lapModalContext();
+  const open=ctx.warnings.filter(w=>!w.reviewed);
+  if(!open.length){toast('Semua lap sudah ditinjau');return;}
+  const at=ctx.drivers.findIndex(p=>p.uid===lapModalUid);
+  let target=open.find(w=>w.uid===lapModalUid
+    &&(lapFocus==null||Number(w.index)>lapFocus));
+  if(!target&&at>=0){
+    for(let step=1;step<=ctx.drivers.length;step++){
+      const p=ctx.drivers[(at+step)%ctx.drivers.length];
+      target=open.find(w=>w.uid===p.uid);
+      if(target)break;
+    }
+  }
+  target=target||open.find(w=>w.uid===lapModalUid)||open[0];
+  lapModalUid=target.uid;
+  lapFocus=Number(target.index);
+  renderLapModal();
+};
+$('lockHistory').onclick=()=>{show('history');};
 $('lapClose').onclick=()=>{$('modalLap').hidden=true;};
 $('lapUndo').onclick=()=>lapAction('undo',{});
 $('lapReset').onclick=async()=>{
@@ -2931,7 +3081,8 @@ function updateEventHeader(){
   const status = eventFinal(event) ? 'completed' : (event.status || 'draft');
   const badge = $('eventStatus');
   if(badge){
-    badge.textContent = (event.archived_at ? 'Diarsip · ' : '') + eventStatusLabel(status);
+    badge.textContent = (event.archived_at ? 'Diarsip · ' : '')
+      + (eventFinal(event) ? 'Final' : eventStatusLabel(status));
     badge.className = 'event-status ' + status;
   }
   const stageCount = $('eventStageCount');
@@ -2969,7 +3120,7 @@ function updateEventHeader(){
     finalize.style.display = ready ? '' : 'none';
     finalize.disabled = !ready || DATA.eventBusy;
     finalize.title = ready
-      ? 'Kunci hasil untuk website. Event final tidak dapat diubah lagi.'
+      ? 'Kunci hasil untuk website dan tutup semua koreksi. Event final tidak dapat diubah lagi.'
       : 'Finalisasi tersedia setelah semua sesi tersimpan';
   }
 }
@@ -3010,7 +3161,7 @@ function eventCardMarkup(item, activeId, archived){
   return `<article class="event-card${active ? ' active' : ''}${archived ? ' archived' : ''}" data-event-open="${esc(item.id)}" role="button" tabindex="0">
     <div class="event-card-main">
       <div class="event-card-eyebrow">
-        <span class="event-status ${esc(status)}">${esc(eventStatusLabel(status))}</span>
+        <span class="event-status ${esc(status)}">${esc(eventFinal(item) ? 'Final' : eventStatusLabel(status))}</span>
         ${archived ? '<span class="event-status completed">Diarsip</span>' : ''}
         <span class="note">${esc(item.date || '')}</span>
         ${active ? '<span class="event-status live">Sesi aktif</span>' : ''}
@@ -4143,6 +4294,21 @@ async function resolveEventConflict(conflictId, action){
 function eventStageMatchesFilter(stage, filter){
   return filter === 'all' || String(stage.class_id) === String(filter);
 }
+function eventStageCorrectionText(event, stage){
+  const status = String(stage?.status || '');
+  if(event?.archived_at) return {text:'Arsip · koreksi ditutup', tone:'locked'};
+  if(eventFinal(event)) return {text:'Event final · koreksi ditutup', tone:'locked'};
+  if(status === 'saved')
+    return {text:'Bisa dikoreksi sampai sesi berikutnya dimulai', tone:'open'};
+  if(status === 'locked')
+    return {text:'Terkunci · sesi berikutnya sudah dimulai', tone:'locked'};
+  if(status === 'published')
+    return {text:'Terkunci · Event sudah final', tone:'locked'};
+  if(status === 'review' || status === 'live')
+    return {text:'Koreksi lap tersedia sebelum disimpan', tone:'open'};
+  if(status === 'active') return {text:'Siap dijalankan', tone:'muted'};
+  return {text:'Belum ada hasil', tone:'muted'};
+}
 function renderEventSesi(){
   const event = DATA.eventCurrent;
   if(!event) return;
@@ -4192,6 +4358,7 @@ function renderEventSesi(){
         const waiting = hasLowerFinal && status === 'planned' && entries.length
           ? ` · menunggu final ${String.fromCharCode(groupCode + 1)}`
           : '';
+        const correction = eventStageCorrectionText(event, stage);
         return `<article class="ev-stage-card ${esc(status)}">
           <div class="ev-stage-card-head">
             <span class="ev-stage-badge">${esc(stage.kind === 'qualifying' ? 'Q' : stage.kind === 'final' ? 'F' : 'H')}${Number(stage.round) || 1}${esc(stage.group || '')}</span>
@@ -4200,6 +4367,7 @@ function renderEventSesi(){
           </div>
           <div class="ev-stage-meta">${esc(klass.name || 'Kelas')}
             · ${esc(kindLabel)} · ${entries.length} peserta${bumpers.length ? ' · ' + bumpers.length + ' bumper' : ''}${waiting}</div>
+          <div class="ev-stage-correction ${correction.tone}">${esc(correction.text)}</div>
           ${bumpers.length ? `<div class="ev-stage-bump">Bumper:
             ${bumpers.map(item => `<span>${esc(eventEntryName(event, item.entry_id))}</span>`).join('')}</div>` : ''}
           <div class="ev-stage-actions">
@@ -4730,7 +4898,7 @@ function renderEventTiming(force){
         ${!eventLockedNow ? `<button class="btn" type="button" data-ev-lap ${canCorrect ? '' : 'disabled'} title="${esc(correctReason || (canCorrect ? 'Koreksi lap sesi ini' : 'Koreksi lap belum tersedia'))}">Koreksi lap</button>` : ''}
         <button class="btn primary" type="button" data-ev-start ${canStart ? '' : 'disabled'}>${SVG_PLAY} Start</button>
         <button class="btn fin" type="button" data-ev-stop ${running ? '' : 'disabled'}>Stop</button>
-        <button class="btn primary" type="button" data-ev-save-race ${review ? '' : 'disabled'}>Simpan hasil</button>
+        <button class="btn primary" type="button" data-ev-save-race ${review ? '' : 'disabled'}>Simpan sesi</button>
       </div>
     </div>
     ${canStart && missing.length ? `<div class="warn-strip" role="status"><span class="warn-ico">!</span>
@@ -4739,12 +4907,12 @@ function renderEventTiming(force){
       <span>${warnings.length} lap perlu diperiksa${saved ? ' pada hasil tersimpan' : ''} — tinjau lap panjang/pendek sebelum hasil dikunci.</span>
       ${saved && !canCorrect && correctReason ? `<span class="note">${esc(correctReason)}</span>` : ''}
       ${canCorrect ? '<button type="button" class="btn sm" data-ev-lap>Periksa lap</button>' : ''}</div>` : ''}
-    ${done ? '<div class="warn-strip" role="status"><span class="warn-ico">!</span><span>Race selesai otomatis. Periksa klasemen, lalu tekan Simpan hasil.</span></div>' : ''}
+    ${done ? '<div class="warn-strip" role="status"><span class="warn-ico">!</span><span>Race selesai otomatis. Periksa klasemen, lalu tekan Simpan sesi.</span></div>' : ''}
     ${finalizeReady ? `<div class="warn-strip" role="status"><span class="warn-ico">!</span>
-      <span>Semua sesi sudah tersimpan. Finalisasi mengunci hasil untuk website dan mematikan semua koreksi.</span>
+      <span>Semua sesi sudah tersimpan, tetapi Event belum final. Koreksi lap masih dibuka sampai Finalisasi Event. Finalisasi mengunci hasil untuk website dan menutup semua koreksi.</span>
       <button type="button" class="btn sm" data-ev-finalize>Finalisasi Event</button></div>` : ''}
-    ${saved ? `<p class="note">Hasil sesi sudah tersimpan${String(stage.status) === 'locked' ? ' dan terkunci' : String(stage.status) === 'published' ? ' dan dipublikasikan' : ''}.${saved && canCorrect ? ' Koreksi lap masih tersedia sampai sesi berikutnya dimulai.' : ''}</p>` : ''}
-    ${!saved && !done && review ? '<p class="note">Hasil sesi sudah dihentikan. Simpan hasil atau reset sesi.</p>' : ''}
+    ${saved ? `<p class="note">Hasil sesi sudah tersimpan${String(stage.status) === 'locked' ? ' dan terkunci karena sesi berikutnya sudah dimulai' : String(stage.status) === 'published' ? ' dan dikunci oleh Finalisasi Event' : ''}.${saved && canCorrect ? ' Koreksi lap dibuka sampai sesi berikutnya di kelas ini dimulai; Finalisasi Event menutup semua koreksi.' : saved && correctReason ? ' Koreksi ditutup: ' + esc(correctReason) + '.' : ''}</p>` : ''}
+    ${!saved && !done && review ? '<p class="note">Hasil sesi sudah dihentikan. Simpan sesi atau reset sesi.</p>' : ''}
     <section class="board-card" aria-label="Klasemen sesi">
       <div class="board-head"><div class="board-title"><h2>Klasemen</h2></div></div>
       ${eventTimingTower(stage)}
@@ -4862,7 +5030,7 @@ async function stopEventTiming(){
     DATA.eventTimingRenderKey = '';
     renderAll();
     renderEventDetail();
-    toast('Timing dihentikan. Simpan hasil atau reset sesi.');
+    toast('Timing dihentikan. Simpan sesi atau reset sesi.');
   } catch(e) {
     gagal(e);
   } finally {
@@ -4880,8 +5048,8 @@ async function saveEventTiming(){
     ? ((sesi?.warnings) || []).filter(w => !w.reviewed).length
     : (DATA.eventLapWarnings[stage.id] || []).filter(w => !w.reviewed).length;
   if(warningCount && !(await uiConfirm(
-    'Masih ada ' + warningCount + ' lap mencurigakan yang belum ditinjau. Simpan hasil tetap? Lap masih bisa dikoreksi setelah disimpan sampai sesi berikutnya dimulai.',
-    {title:'Simpan tanpa meninjau lap?',okLabel:'Simpan hasil'}))) return;
+    'Masih ada ' + warningCount + ' lap mencurigakan yang belum ditinjau. Simpan sesi tetap? Setelah disimpan, koreksi masih bisa dilakukan sampai sesi berikutnya di kelas ini dimulai.',
+    {title:'Simpan tanpa meninjau lap?',okLabel:'Simpan sesi'}))) return;
   DATA.eventBusy = true;
   try {
     const data = await api('/api/event/result', {event_id:event.id, stage_id:stage.id});
@@ -4900,8 +5068,8 @@ async function saveEventTiming(){
     }
     renderAll();
     toast(next
-      ? 'Hasil disimpan · lanjut ke ' + (next.name || 'sesi berikutnya')
-      : 'Hasil sesi disimpan');
+      ? 'Sesi disimpan · lanjut ke ' + (next.name || 'sesi berikutnya')
+      : 'Sesi disimpan · koreksi masih dibuka sampai sesi berikutnya');
   } catch(e) {
     gagal(e);
   } finally {
@@ -6263,7 +6431,7 @@ function renderEventStandings(){
     const hasSchedule = (event.stages || []).length > 0;
     body += `<div class="ev-std-empty"><b>Klasemen belum tersedia</b>
       <p>${hasSchedule
-        ? 'Simpan hasil sesi untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.'
+        ? 'Simpan sesi untuk melihat klasemen Event. Hasil kualifikasi hanya dipakai untuk grid final.'
         : 'Jadwal sesi belum dibuat. Buat jadwal dari tab Setup terlebih dahulu.'}</p>
       <div class="ev-std-empty-actions">
         ${hasSchedule ? '<button type="button" class="btn" data-ev-goto-sesi>Buka tab Sesi</button>' : ''}
@@ -6364,7 +6532,7 @@ async function stopActiveEventTiming(){
     } catch(e) {
       /* Event may have been deleted; the race snapshot is still stopped. */
     }
-    toast('Timing sesi dihentikan. Simpan hasil atau reset sesi.');
+    toast('Timing sesi dihentikan. Simpan sesi atau reset sesi.');
   } catch(e) {
     gagal(e);
   } finally {
