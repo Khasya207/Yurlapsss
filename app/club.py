@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -236,10 +236,25 @@ CREATE TABLE IF NOT EXISTS event_lap (
     lap_ms      INTEGER NOT NULL,
     source      TEXT NOT NULL DEFAULT 'decoder',
     valid       INTEGER NOT NULL DEFAULT 1,
+    reviewed    INTEGER NOT NULL DEFAULT 0,
     recorded_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_event_lap_best
     ON event_lap(event_id, track_id, entry_id, valid, lap_ms);
+CREATE INDEX IF NOT EXISTS idx_event_lap_stage
+    ON event_lap(event_id, stage_id, entry_id, lap_no);
+
+CREATE TABLE IF NOT EXISTS event_lap_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id    TEXT NOT NULL,
+    stage_id    TEXT NOT NULL,
+    entry_id    TEXT,
+    action      TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_lap_history_stage
+    ON event_lap_history(event_id, stage_id, id);
 """
 
 def locked(method):
@@ -324,6 +339,7 @@ class ClubStore:
                                "archived_at": "REAL",
                                "archived_by": "TEXT",
                                "archive_dirty": "INTEGER NOT NULL DEFAULT 0"},
+                "event_lap": {"reviewed": "INTEGER NOT NULL DEFAULT 0"},
             }
             for table, columns in additions.items():
                 present = {r[1] for r in conn.execute("PRAGMA table_info(" + table + ")")}
@@ -762,6 +778,7 @@ class ClubStore:
         cur = self._conn.execute("DELETE FROM event_meet WHERE id=?", (event_id,))
         self._conn.execute("DELETE FROM event_stage_result WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap WHERE event_id=?", (event_id,))
+        self._conn.execute("DELETE FROM event_lap_history WHERE event_id=?", (event_id,))
         self._conn.commit()
         return cur.rowcount > 0
 
@@ -775,6 +792,10 @@ class ClubStore:
         )
         self._conn.execute(
             "DELETE FROM event_lap WHERE event_id=? AND stage_id=?",
+            (event_id, stage_id),
+        )
+        self._conn.execute(
+            "DELETE FROM event_lap_history WHERE event_id=? AND stage_id=?",
             (event_id, stage_id),
         )
         self._conn.commit()
@@ -858,12 +879,13 @@ class ClubStore:
                 valid = source not in ("estimated", "synthetic")
             self._conn.execute(
                 "INSERT INTO event_lap (event_id,stage_id,class_id,entry_id,"
-                " account_id,track_id,lap_no,lap_ms,source,valid,recorded_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " account_id,track_id,lap_no,lap_ms,source,valid,reviewed,recorded_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (event_id, stage_id, class_id, entry_id,
                  lap.get("account_id") or None,
                  lap.get("track_id") or track_id or None,
-                 lap.get("lap_no"), lap_ms, source, 1 if valid else 0, now),
+                 lap.get("lap_no"), lap_ms, source, 1 if valid else 0,
+                 1 if lap.get("reviewed") else 0, now),
             )
         self._conn.commit()
         return self.event_stage_result(event_id, stage_id) or {}
@@ -917,6 +939,86 @@ class ClubStore:
         query += " ORDER BY lap_ms ASC, recorded_at ASC LIMIT ?"
         args.append(int(limit))
         return [dict(row) for row in self._conn.execute(query, args).fetchall()]
+
+    @locked
+    def event_stage_laps(self, event_id: str, stage_id: str) -> list[dict]:
+        """Return every lap of one stage in running order, including reviews."""
+        rows = self._conn.execute(
+            "SELECT * FROM event_lap WHERE event_id=? AND stage_id=?"
+            " ORDER BY entry_id ASC, lap_no ASC, id ASC",
+            (str(event_id), str(stage_id)),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @locked
+    def mark_event_lap_reviewed(self, event_id: str, stage_id: str,
+                                lap_ids: list, reviewed: bool = True) -> int:
+        """Mark suspicious laps as reviewed without touching their times."""
+        ids = []
+        for value in lap_ids or []:
+            try:
+                ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        if not ids:
+            return 0
+        marks = ",".join("?" for _ in ids)
+        cur = self._conn.execute(
+            f"UPDATE event_lap SET reviewed=? WHERE event_id=? AND stage_id=?"
+            f" AND id IN ({marks})",
+            (1 if reviewed else 0, str(event_id), str(stage_id), *ids),
+        )
+        self._conn.commit()
+        return cur.rowcount
+
+    @locked
+    def push_event_lap_history(self, event_id: str, stage_id: str,
+                               entry_id: Optional[str], action: str,
+                               payload: dict) -> None:
+        """Remember the state before a saved-lap correction, keeping 20."""
+        event_id = str(event_id)
+        stage_id = str(stage_id)
+        self._conn.execute(
+            "INSERT INTO event_lap_history"
+            " (event_id,stage_id,entry_id,action,payload_json,created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (event_id, stage_id, str(entry_id or ""), str(action or ""),
+             json.dumps(payload or {}, ensure_ascii=False), time.time()),
+        )
+        self._conn.execute(
+            "DELETE FROM event_lap_history WHERE event_id=? AND stage_id=?"
+            " AND id NOT IN (SELECT id FROM event_lap_history"
+            " WHERE event_id=? AND stage_id=? ORDER BY id DESC LIMIT 20)",
+            (event_id, stage_id, event_id, stage_id),
+        )
+        self._conn.commit()
+
+    @locked
+    def pop_event_lap_history(self, event_id: str, stage_id: str) -> Optional[dict]:
+        """Remove and return the newest saved-lap correction snapshot."""
+        row = self._conn.execute(
+            "SELECT id, payload_json FROM event_lap_history"
+            " WHERE event_id=? AND stage_id=? ORDER BY id DESC LIMIT 1",
+            (str(event_id), str(stage_id)),
+        ).fetchone()
+        if not row:
+            return None
+        self._conn.execute("DELETE FROM event_lap_history WHERE id=?", (row["id"],))
+        self._conn.commit()
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        return payload if isinstance(payload, dict) else {}
+
+    @locked
+    def event_lap_history_count(self, event_id: str, stage_id: str) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM event_lap_history"
+            " WHERE event_id=? AND stage_id=?",
+            (str(event_id), str(stage_id)),
+        ).fetchone()
+        return int(row["n"] or 0) if row else 0
 
     # -- member ----------------------------------------------------------
     def member_for_transponder(self, transponder):

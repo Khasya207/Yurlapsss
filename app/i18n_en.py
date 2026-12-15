@@ -63,6 +63,10 @@ PATTERNS: list[tuple[str, str]] = [
      "table order."),
     (r"^([0-9]+) pembalap tidak ditampilkan karena hasilnya belum lengkap\.$",
      "{1} drivers are hidden because their results are incomplete."),
+    (r"^([0-9]+) lap perlu diperiksa pada hasil tersimpan — tinjau lap panjang/pendek sebelum hasil dikunci\.$",
+     "{1} laps need review in the saved results — check long/short laps before locking the results."),
+    (r"^([0-9]+) lap perlu diperiksa — tinjau lap panjang/pendek sebelum hasil dikunci\.$",
+     "{1} laps need review — check long/short laps before locking the results."),
     (r"^([0-9]+) lap perlu diperiksa", "{1} laps need review"),
 
     # Time and session summaries ------------------------------------------
@@ -150,6 +154,8 @@ PATTERNS: list[tuple[str, str]] = [
      "website. The data stays saved and can be restored."),
     (r"^Reset hasil (.+)\? Sesi kembali siap dijalankan\.$",
      "Reset the result for {1}? The session will be ready to run again."),
+    (r"^Masih ada ([0-9]+) lap mencurigakan yang belum ditinjau\. Simpan hasil tetap\? Lap masih bisa dikoreksi setelah disimpan sampai sesi berikutnya dimulai\.$",
+     "There are {1} suspicious laps that have not been reviewed. Save the results anyway? Laps can still be corrected after saving until the next session starts."),
     (r"^Ubah gain ke (.+) dB\?$", "Change gain to {1} dB?"),
     (r"^Ganti format ke \"(.+)\"\? Pengaturan fase saat ini akan diganti "
      r"dengan template\.$",

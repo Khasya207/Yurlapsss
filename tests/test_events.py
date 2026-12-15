@@ -26,6 +26,7 @@ from app.events import (
     publish_event,
     published_best_laps,
     qualifying_standings,
+    refresh_event_status,
     reset_stage,
     score_round,
     seed_round,
@@ -981,11 +982,19 @@ class EventPublishTests(unittest.TestCase):
         self.assertTrue(event["published_qualifying"])
 
         second["status"] = "saved"
+        refresh_event_status(event)
         project_public_results(event, {first["id"]: rows,
                                        second["id"]: rows}, [])
-        self.assertEqual(event["results_state"], "final")
+        # Saving every stage completes the race day but is not a publication
+        # decision; the operator still finalises the Event explicitly.
+        self.assertEqual(event["results_state"], "live")
         self.assertEqual(event["status"], "completed")
         self.assertTrue(event["published_stages"])
+
+        project_public_results(event, {first["id"]: rows,
+                                       second["id"]: rows}, [],
+                               final=True)
+        self.assertEqual(event["results_state"], "final")
 
         project_public_results(event, {}, [])
         self.assertIsNone(event["results_state"])

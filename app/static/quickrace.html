@@ -566,6 +566,7 @@
         <button class="btn peserta-btn" id="btnPeserta" type="button">Peserta <b id="nPeserta" class="mono">0</b></button>
         <div class="control-actions">
           <button class="btn" id="btnReset" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg> Reset</button>
+          <button class="btn" id="btnLapCorrect" type="button" disabled>Koreksi lap</button>
           <button class="btn primary" id="btnReview" type="button" style="display:none">Simpan / buang sesi</button>
           <button class="btn" id="btnResume" type="button" style="display:none">Lanjutkan timing</button>
           <button class="btn primary" id="btnStart" type="button"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l12 7-12 7z"/></svg> Start</button>
@@ -690,6 +691,7 @@
             <span class="event-status" id="eventStatus">Draft</span>
             <button class="btn" id="eventRegulations" type="button" aria-haspopup="dialog">Regulasi</button>
             <button class="btn" id="eventGenerate" type="button">Buat jadwal</button>
+            <button class="btn primary" id="eventFinalize" type="button" style="display:none">Finalisasi Event</button>
             <button class="btn danger" id="eventDelete" type="button">Arsipkan Event</button>
           </div>
         </div>

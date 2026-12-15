@@ -4,7 +4,6 @@ from __future__ import annotations
 import copy
 import math
 import random
-import statistics
 import threading
 import time
 import uuid
@@ -12,13 +11,11 @@ from typing import Optional
 
 from .club import ClubStore
 from .race_config import normalize
-from .race_results import SYNTHETIC_SOURCES
+from .race_results import (SYNTHETIC_SOURCES, lap_warnings, merge_lap,
+                           split_lap)
 
 COUNTDOWN_STEP_S = 1.5  # fixed so the spoken number finishes before the next one
 TIME_REMAINING_THRESHOLDS = (300000, 60000, 30000, 10000)
-SUSPICIOUS_LONG_RATIO = 1.35
-SUSPICIOUS_SHORT_RATIO = 0.65
-SUSPICIOUS_MIN_LAPS = 3
 
 
 def kmh(loop_width_m, passing_us):
@@ -639,6 +636,10 @@ class RaceEngine:
             raise ValueError("Driver tidak ditemukan")
         return p
 
+    def _new_lap_id(self):
+        self._lap_id += 1
+        return self._lap_id
+
     def _ensure_lap_meta(self, p):
         laps = p.get("laps") or []
         meta = p.get("lap_meta")
@@ -763,28 +764,17 @@ class RaceEngine:
             i = self._lap_index(p, index, lap_id)
             meta = self._ensure_lap_meta(p)
             lap_ms = int(p["laps"][i])
-            if lap_ms < 2:
-                raise ValueError("Lap terlalu pendek untuk dibagi")
-            others = [ms for j, ms in enumerate(p["laps"])
-                      if j != i and meta[j]["source"] not in SYNTHETIC_SOURCES]
-            base = statistics.median(others) if others else lap_ms / 2
-            estimate = int(round(base))
-            estimate = max(1, min(lap_ms - 1, estimate))
-            remainder = lap_ms - estimate
             before = self._snapshot_driver(p)
-            old = dict(meta[i])
-            self._lap_id += 1
-            estimated = dict(old, id=self._lap_id, source="estimated",
-                             split_of=old.get("id"), estimated_ms=estimate)
-            # Give both halves fresh ids. Keeping the old id on the real
+            result = split_lap(p["laps"], meta, i, new_id=self._new_lap_id)
+            # Both halves get fresh ids. Keeping the old id on the real
             # remainder would carry over a previously reviewed warning and
             # could hide a still-suspicious remaining lap after the split.
-            self._lap_id += 1
-            remainder_meta = dict(old, id=self._lap_id, split_of=old.get("id"))
-            p["laps"][i:i+1] = [estimate, remainder]
-            meta[i:i+1] = [estimated, remainder_meta]
+            p["laps"] = result["laps"]
+            p["lap_meta"] = result["meta"]
+            estimate = result["estimate"]
             self._record_correction("plus", uid,
-                                    {"index": i, "lap_ms": lap_ms, "estimated_ms": estimate},
+                                    {"index": i, "lap_ms": lap_ms,
+                                     "estimated_ms": estimate},
                                     before)
             self._after_correction()
             return self.snapshot()
@@ -799,20 +789,10 @@ class RaceEngine:
             i = self._lap_index(p, index, lap_id)
             meta = self._ensure_lap_meta(p)
             before = self._snapshot_driver(p)
-            removed = int(p["laps"][i])
-            removed_meta = dict(meta[i])
             removed_last = i == len(p["laps"]) - 1
-            if not removed_last:
-                p["laps"][i+1] += removed
-                merged_estimated = (removed_meta["source"] in SYNTHETIC_SOURCES
-                                    and meta[i+1]["source"] in SYNTHETIC_SOURCES)
-                meta[i+1]["source"] = "estimated" if merged_estimated else "decoder"
-                meta[i+1]["merged_from"] = removed_meta.get("id")
-                merged_into = meta[i+1].get("id")
-            else:
-                merged_into = None
-            del p["laps"][i]
-            del meta[i]
+            result = merge_lap(p["laps"], meta, i)
+            p["laps"] = result["laps"]
+            p["lap_meta"] = result["meta"]
             if removed_last:
                 # The removed crossing was the finish origin. Keep a lap-target
                 # finish only when the driver still has enough real laps, and
@@ -830,8 +810,10 @@ class RaceEngine:
                     p["finish_decoder_ts"] = None
                     p["finish_order"] = None
             self._record_correction("minus", uid,
-                                    {"index": i, "lap_ms": removed,
-                                     "merged_into": merged_into, "removed_id": removed_meta.get("id")},
+                                    {"index": i,
+                                     "lap_ms": result["removed_ms"],
+                                     "merged_into": result["merged_into"],
+                                     "removed_id": result["removed_id"]},
                                     before)
             self._after_correction()
             return self.snapshot()
@@ -873,34 +855,14 @@ class RaceEngine:
             self._lap_reviews.setdefault(uid, set()).add(str(lap_id))
             return self.snapshot()
 
-    def _real_lap_entries(self, p):
-        meta = self._ensure_lap_meta(p)
-        return [(i, int(ms), item.get("id")) for i, (ms, item) in enumerate(zip(p["laps"], meta))
-                if item["source"] not in SYNTHETIC_SOURCES]
-
     def _warnings(self):
         warnings = []
         for p in self.peserta:
-            real = self._real_lap_entries(p)
-            if len(real) < SUSPICIOUS_MIN_LAPS:
-                continue
-            median = statistics.median([ms for _, ms, _ in real])
-            if median <= 0:
-                continue
+            meta = self._ensure_lap_meta(p)
             reviewed = self._lap_reviews.get(p["uid"], set())
-            for i, ms, lap_id in real:
-                kind = None
-                if ms > median * SUSPICIOUS_LONG_RATIO:
-                    kind = "long"
-                elif ms < median * SUSPICIOUS_SHORT_RATIO:
-                    kind = "short"
-                if not kind:
-                    continue
+            for item in lap_warnings(p["laps"], meta, reviewed):
                 warnings.append({"uid": p["uid"], "name": p["nick"] or p["name"],
-                                 "no": p["no"], "index": i, "lap": i + 1,
-                                 "lap_id": str(lap_id), "lap_ms": ms,
-                                 "median_ms": int(round(median)), "kind": kind,
-                                 "reviewed": str(lap_id) in reviewed})
+                                 "no": p["no"], **item})
         return warnings
 
     def klasemen(self):

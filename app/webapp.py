@@ -1102,17 +1102,29 @@ def make_handler(ctx: AppContext):
                 return self._json({"ok": True, "regulations": sheet})
 
             if path == "/api/event/stage-laps":
+                from .event_laps import stage_lap_board
+                from .events import EventError, SAVED_STAGE_STATUSES, find_stage
                 event_id = (qs.get("event_id") or qs.get("id") or [""])[0]
                 stage_id = (qs.get("stage_id") or [""])[0]
                 if not event_id or not stage_id:
                     return self._err(400, "id Event dan id sesi wajib diisi")
-                if not ctx.club.event(event_id):
+                event = ctx.club.event(event_id)
+                if not event:
                     return self._err(404, "Event tidak ditemukan")
-                laps = [
-                    lap for lap in ctx.club.event_laps(event_id, valid_only=False)
-                    if str(lap.get("stage_id") or "") == stage_id
-                ]
-                return self._json({"ok": True, "laps": laps})
+                try:
+                    stage = find_stage(event, stage_id)
+                except EventError as exc:
+                    return self._err(404, str(exc))
+                laps = ctx.club.event_stage_laps(event_id, stage_id)
+                payload = {"ok": True, "laps": laps}
+                if (str(stage.get("status")) in SAVED_STAGE_STATUSES
+                        and ctx.club.event_stage_result(event_id, stage_id)):
+                    payload.update(stage_lap_board(ctx.club, event, stage))
+                else:
+                    payload.update({"board": [], "warnings": [],
+                                    "can_correct": False, "can_undo": False,
+                                    "reason": "Sesi belum tersimpan"})
+                return self._json(payload)
 
             if path == "/api/events":
                 return self._stream(qs)
@@ -2269,6 +2281,40 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 return self._json({"ok": True, "event": event, "race": snap})
 
+            if path == "/api/event/lap":
+                from .event_laps import apply_lap_action
+                from .events import EventError
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                stage_id = str(data.get("stage_id") or "")
+                action = str(data.get("action") or "").strip()
+                if not event_id or not stage_id or not action:
+                    return self._err(400, "id Event, id sesi, dan aksi wajib diisi")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                active = getattr(ctx, "active_event", None) or {}
+                if active and ctx.race.status in ("countdown", "live", "paused"):
+                    return self._err(409, "Selesaikan race Event sebelum mengoreksi lap")
+                ctx.sync_active_event_stage()
+                event = ctx.club.event(event_id) or event
+                try:
+                    board = apply_lap_action(
+                        ctx.club, event, stage_id, action,
+                        entry_id=str(data.get("entry_id") or ""),
+                        index=data.get("index"),
+                        lap_id=data.get("lap_id"))
+                except EventError as exc:
+                    return self._err(409, str(exc))
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                saved = ctx.club.event(event_id)
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
+                _, _, _, standings, qualifying = _event_state(ctx.club, event_id)
+                return self._json({"ok": True, "event": saved,
+                                   "standings": standings,
+                                   "qualifying": qualifying, **board})
+
             if path == "/api/event/result":
                 from .events import (EventError, auto_seed_stages, find_stage,
                                      mark_stage_saved, phase_for_stage,
@@ -2476,6 +2522,8 @@ def make_handler(ctx: AppContext):
                 track_id = str((event.get("track") or {}).get("local_id") or "")
                 if track_id:
                     ctx.club.recompute_track_records(track_id)
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
                 return self._json({"ok": True, "event": saved,
                                    "results": results,
                                    "standings": saved.get("published_standings") or [],

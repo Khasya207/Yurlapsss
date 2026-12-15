@@ -119,7 +119,7 @@ test('time up and remaining scope respect first-started filter and disabled stat
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:10000},{id:2,kind:'time_up'}]});
  assert.deepEqual(off.drain(),[]);
 });
-function functionText(source,name){const start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
+function functionText(source,name){let start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);if(start>=6&&source.slice(start-6,start)==='async ')start-=6;const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
 function pure(names,extra={}){const context={Math,Number,Map,Set,Date,console,...extra};vm.createContext(context);vm.runInContext(names.map(name=>functionText(quick,name)).join('\n'),context);return context;}
 test('practice flattens session drivers and uses immutable names, real top speed, three full laps for top3',()=>{
@@ -345,6 +345,73 @@ test('correction modal sends plus/minus/review and the detail panel closes expli
  assert.equal(h.nodes.get('detailCard').hidden,false);
  h.nodes.get('dClose').onclick();
  assert.equal(h.nodes.get('detailCard').hidden,true);
+});
+test('saved Event correction posts to the Event API and refreshes its lap caches',async()=>{
+ const calls=[];
+ const DATA={eventCurrent:{id:'ev',name:'Event',stages:[{id:'st',name:'Q1A'}]},
+  eventStageLaps:{},eventLapBoard:{},eventLapWarnings:{},
+  eventLapCanCorrect:{},eventLapCanUndo:{},eventLapReason:{},
+  eventTimingRenderKey:'stale'};
+ const p=pure(['applyEventLapBoard','savedLapAction'],{
+  DATA,lapModalStageId:'st',lapModalUid:'e1',
+  api:async(url,body)=>{calls.push([url,body]);return {ok:true,
+   laps:[{entry_id:'e1',lap_no:1,lap_ms:9000}],
+   board:[{uid:'e1',n_lap:6}],warnings:[{uid:'e1',reviewed:false}],
+   can_correct:true,can_undo:true,reason:''};},
+  toast(){},gagal(e){throw e;},renderEventDetail(){},renderLapModal(){},
+  $:()=>({hidden:false})});
+ await p.savedLapAction('plus',{index:2});
+ assert.equal(calls[0][0],'/api/event/lap');
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[0][1])),
+  {event_id:'ev',stage_id:'st',action:'plus',entry_id:'e1',index:2});
+ assert.equal(DATA.eventLapCanCorrect.st,true);
+ assert.equal(DATA.eventLapCanUndo.st,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(DATA.eventLapBoard.st)),
+  [{uid:'e1',n_lap:6}]);
+ assert.equal(DATA.eventStageLaps.st.length,1);
+ assert.equal(DATA.eventTimingRenderKey,'');
+});
+test('Event finalization unlocks only when every stage is saved and posts publish',async()=>{
+ const calls=[],drafts=[];
+ const DATA={eventBusy:false,eventDirty:false,
+  eventCurrent:{id:'ev',stages:[{id:'a',status:'saved'},{id:'b',status:'saved'}]},
+  eventResults:[],eventStandings:[],eventQualifying:[]};
+ const p=pure(['eventAllStagesSaved','finalizeEvent'],{
+  DATA,eventFinal:event=>!!event.published_at,
+  api:async(url,body)=>{calls.push([url,body]);
+   return {ok:true,event:{...DATA.eventCurrent,published_at:1,
+    results_state:'final'},results:[],standings:[],qualifying:[]};},
+  saveEventDraft:async silent=>{drafts.push(silent);return true;},
+  uiConfirm:async()=>true,clearEventLapCache(){},muatEventList:async()=>{},
+  renderEventDetail(){},toast(){},gagal(e){throw e;},updateEventHeader(){}});
+ assert.equal(p.eventAllStagesSaved(DATA.eventCurrent),true);
+ DATA.eventCurrent.stages[1].status='review';
+ assert.equal(p.eventAllStagesSaved(DATA.eventCurrent),false);
+ await p.finalizeEvent();
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(drafts,[]);
+ DATA.eventCurrent.stages[1].status='saved';
+ DATA.eventDirty=true;
+ await p.finalizeEvent();
+ assert.deepEqual(drafts,[true]);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),
+  [['/api/event/publish',{event_id:'ev'}]]);
+ assert.equal(DATA.eventCurrent.results_state,'final');
+});
+test('lap correction and manual finalization are present in both timing consoles',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['btnLapCorrect','eventFinalize'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/id="btnLapCorrect"[^>]*disabled/);
+ assert.match(quick,/\/api\/event\/lap/);
+ assert.match(quick,/function openEventLapModal\(/);
+ assert.match(quick,/function openSavedLapModal\(/);
+ assert.match(quick,/lapModalMode==='saved'/);
+ assert.match(quick,/data-ev-lap/);
+ assert.match(quick,/data-ev-finalize/);
+ assert.match(quick,/function finalizeEvent\(/);
+ assert.match(quick,/Simpan tanpa meninjau lap/);
+ assert.match(quick,/Finalisasi Event/);
 });
 test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',

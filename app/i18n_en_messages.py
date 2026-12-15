@@ -124,6 +124,7 @@ EXACT = {
     "Reset sesi sebelum mengubah track": "Reset the session before changing the track",
     "Reset start": "Reset start",
     "Reset start driver?": "Reset this driver's start?",
+    "Reset hasil driver?": "Reset this driver's result?",
     "Reset start driver ini? Semua lap dan baseline driver dihapus; driver menjadi DNS jika race dihentikan.":
         "Reset this driver's start? All laps and the driver's baseline are removed; the driver becomes DNS if the race is stopped.",
     "Reset driver": "Reset driver",
@@ -147,6 +148,69 @@ EXACT = {
         "lap needs review before saving",
     "lap perlu diperiksa sebelum disimpan":
         "lap needs review before saving",
+    "Koreksi lap diterapkan": "Lap correction applied",
+    "Koreksi dibatalkan": "Correction undone",
+    "Koreksi lap tersedia saat sesi berjalan atau setelah hasil disimpan":
+        "Lap correction is available while the session is running or after the results are saved",
+    "Koreksi lap sesi ini": "Correct laps in this session",
+    "Koreksi lap belum tersedia": "Lap correction is not available yet",
+    "Koreksi lap hanya tersedia pada sesi yang sudah tersimpan":
+        "Lap correction is only available for a saved session",
+    "Reset hasil driver ini? Semua lap tersimpan dihapus dan driver menjadi DNS.":
+        "Reset this driver's result? All saved laps are removed and the driver becomes DNS.",
+    "Belum ada koreksi untuk dibatalkan":
+        "There is no correction to undo",
+    "Aksi koreksi tidak dikenal": "Unknown correction action",
+    "Belum ada lap untuk dikoreksi": "There are no laps to correct",
+    "Lap yang dipilih sudah berubah; muat ulang detail driver":
+        "The selected lap has changed; reload the driver details",
+    "Pilih lap yang akan dikoreksi": "Choose a lap to correct",
+    "Lap yang dipilih tidak ditemukan": "The selected lap was not found",
+    "Lap terlalu pendek untuk dibagi": "The lap is too short to split",
+    "Sesi ini belum memiliki lap tersimpan.":
+        "This session has no saved laps yet.",
+    "Sesi tidak ditemukan.": "Session not found.",
+    "Lap yang ditinjau sudah berubah":
+        "The lap being reviewed has changed",
+    "Lap yang ditinjau tidak ditemukan":
+        "The lap being reviewed was not found",
+    "Sesi belum tersimpan": "The session is not saved yet",
+    "Event sudah dipublikasikan atau final":
+        "The Event is published or final",
+    "Sesi berikutnya sudah dimulai": "The next session has already started",
+    "Sesi belum selesai": "The session is not finished yet",
+    "Sesi sudah terkunci karena sesi setelahnya sudah dimulai":
+        "The session is locked because a later session has already started",
+    "Masih ada race Event yang berjalan":
+        "Another Event race is still running",
+    "id Event, id sesi, dan aksi wajib diisi":
+        "Event id, session id, and action are required",
+    "Selesaikan race Event sebelum mengoreksi lap":
+        "Finish the Event race before correcting laps",
+    "Race selesai otomatis. Periksa klasemen, lalu tekan Simpan hasil.":
+        "The race finished automatically. Check the standings, then press Save results.",
+    "Hasil sesi sudah tersimpan.":
+        "The session result is already saved.",
+    "Hasil sesi sudah tersimpan. Koreksi lap masih tersedia sampai sesi berikutnya dimulai.":
+        "The session result is already saved. Lap correction stays available until the next session starts.",
+    "Hasil sesi sudah tersimpan dan terkunci.":
+        "The session result is already saved and locked.",
+    "Hasil sesi sudah tersimpan dan dipublikasikan.":
+        "The session result is already saved and published.",
+    "Semua sesi sudah tersimpan. Finalisasi mengunci hasil untuk website dan mematikan semua koreksi.":
+        "Every session is saved. Finalizing locks the results for the website and disables all corrections.",
+    "Finalisasi Event?": "Finalize the Event?",
+    "Finalisasi Event? Hasil akan dikirim sebagai final ke website dan seluruh koreksi dikunci. Tindakan ini tidak dapat dibatalkan.":
+        "Finalize the Event? The results are sent to the website as final and every correction is locked. This cannot be undone.",
+    "Finalisasi": "Finalize",
+    "Finalisasi tersedia setelah semua sesi tersimpan":
+        "Finalizing becomes available once every session is saved",
+    "Semua sesi harus tersimpan sebelum finalisasi":
+        "Every session must be saved before finalizing",
+    "Event difinalkan": "Event finalized",
+    "Kunci hasil untuk website. Event final tidak dapat diubah lagi.":
+        "Lock the results for the website. A final Event can no longer be changed.",
+    "Simpan tanpa meninjau lap?": "Save without reviewing laps?",
 
     # Event messages
     "Event baru dibuat. Lengkapi setup lalu simpan.":

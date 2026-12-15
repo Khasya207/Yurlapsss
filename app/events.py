@@ -2050,8 +2050,9 @@ def promote_ready_stages(event: dict) -> dict:
 def refresh_event_status(event: dict) -> dict:
     """Derive the race-day Event status from its stage state.
 
-    ``completed`` is derived automatically: an Event whose every stage has
-    been saved is finished, and the public projection marks its results final.
+    ``completed`` means every stage has been saved; it is not a publication
+    decision.  The Event stays correctable until the operator finalises it,
+    which is tracked by ``results_state``/``published_at`` instead.
     Resetting a stage re-opens a completed Event.
     """
     if event.get("published_at"):
@@ -2503,10 +2504,11 @@ def project_public_results(event: dict, results_by_stage: Optional[dict] = None,
                            updated_at: Optional[float] = None) -> dict:
     """Rebuild the anonymous-safe results snapshot after any result change.
 
-    Unlike :func:`publish_event` this never freezes the Event.  Every saved
-    stage, reset, correction or withdrawal refreshes the projection so the
-    website can show live standings without a publish button.  ``final`` is
-    automatic when every session has a saved result.
+    Unlike :func:`publish_event` this never freezes the Event by itself.  Every
+    saved stage, reset, correction or withdrawal refreshes the projection so
+    the website can show live standings without a publish button.  Finalising
+    is an explicit operator action: ``final`` defaults to the document's own
+    ``published_at``/``results_state`` state, never to "all stages saved".
     """
     if results_by_stage is None:
         results_by_stage = {}
@@ -2517,10 +2519,8 @@ def project_public_results(event: dict, results_by_stage: Optional[dict] = None,
                  and results_by_stage.get(str(stage.get("id")))}
     has_results = bool(saved_ids)
     if final is None:
-        final = bool(stages) and all(
-            str(stage.get("status") or "") in SAVED_STAGE_STATUSES
-            and str(stage.get("id")) in saved_ids
-            for stage in stages)
+        final = (bool(event.get("published_at"))
+                 or str(event.get("results_state") or "") == "final")
     final = bool(final and has_results)
     entries = {str(item.get("id")): item
                for item in (event.get("entries") or [])}

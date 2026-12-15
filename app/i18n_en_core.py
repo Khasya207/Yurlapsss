@@ -49,6 +49,7 @@ EXACT = {
     "untuk menyiapkan grid.": "to prepare the grid.",
     "Driver": "Driver",
     "Koreksi lap": "Correct lap",
+    "Finalisasi Event": "Finalize Event",
     "Tutup detail": "Close details",
     "Total waktu": "Total time",
     "Lap tercepat": "Fastest lap",

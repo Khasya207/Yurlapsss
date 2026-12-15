@@ -16,6 +16,139 @@ from .race_config import RANK_ALIASES, RANK_MIN_LAPS
 
 SYNTHETIC_SOURCES = {"estimated", "synthetic"}
 
+# One suspicious-lap rule is shared by the live engine and saved Event laps.
+SUSPICIOUS_LONG_RATIO = 1.35
+SUSPICIOUS_SHORT_RATIO = 0.65
+SUSPICIOUS_MIN_LAPS = 3
+
+
+def _int_ms(value):
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def split_lap(laps: list, meta: list, index: int, new_id=None) -> dict:
+    """Split one long lap into an estimated lap plus the real remainder.
+
+    ``new_id`` may be a callable returning a fresh id for each half.  The
+    default derives stable ids from the original lap id.  The function never
+    mutates its inputs.
+    """
+    index = int(index)
+    if not 0 <= index < len(laps):
+        raise ValueError("Lap yang dipilih tidak ditemukan")
+    lap_ms = int(laps[index])
+    if lap_ms < 2:
+        raise ValueError("Lap terlalu pendek untuk dibagi")
+    old = dict(meta[index] or {})
+    others = [int(ms) for j, ms in enumerate(laps)
+              if j != index
+              and str((meta[j] or {}).get("source") or "") not in SYNTHETIC_SOURCES]
+    base = statistics.median(others) if others else lap_ms / 2
+    estimate = int(round(base))
+    estimate = max(1, min(lap_ms - 1, estimate))
+    remainder = lap_ms - estimate
+    estimated = dict(old, source="estimated", split_of=old.get("id"),
+                     estimated_ms=estimate, valid=False)
+    # The remainder still ends at a real decoder crossing, so it stays real
+    # even when it inherited ``valid`` from an estimated source.
+    remainder_meta = dict(old, split_of=old.get("id"), valid=True)
+    if callable(new_id):
+        estimated["id"] = new_id()
+        remainder_meta["id"] = new_id()
+    else:
+        source_id = old.get("id")
+        estimated["id"] = f"{source_id}:est"
+        remainder_meta["id"] = f"{source_id}:rem"
+    return {
+        "laps": list(laps[:index]) + [estimate, remainder] + list(laps[index + 1:]),
+        "meta": list(meta[:index]) + [estimated, remainder_meta]
+                + list(meta[index + 1:]),
+        "estimate": estimate,
+        "remainder": remainder,
+    }
+
+
+def merge_lap(laps: list, meta: list, index: int) -> dict:
+    """Remove one crossing and merge its time into the following lap.
+
+    Removing the final crossing has no following lap; the caller decides what
+    happens to the finish state.  The function never mutates its inputs.
+    """
+    index = int(index)
+    if not 0 <= index < len(laps):
+        raise ValueError("Lap yang dipilih tidak ditemukan")
+    new_laps = list(laps)
+    new_meta = [dict(item or {}) for item in meta]
+    removed_ms = int(new_laps[index])
+    removed_meta = dict(new_meta[index] or {})
+    removed_last = index == len(new_laps) - 1
+    merged_into = None
+    if not removed_last:
+        new_laps[index + 1] += removed_ms
+        merged_estimated = (
+            str(removed_meta.get("source") or "") in SYNTHETIC_SOURCES
+            and str(new_meta[index + 1].get("source") or "") in SYNTHETIC_SOURCES)
+        new_meta[index + 1]["source"] = (
+            "estimated" if merged_estimated else "decoder")
+        new_meta[index + 1]["valid"] = not merged_estimated
+        new_meta[index + 1]["merged_from"] = removed_meta.get("id")
+        merged_into = new_meta[index + 1].get("id")
+    del new_laps[index]
+    del new_meta[index]
+    return {
+        "laps": new_laps,
+        "meta": new_meta,
+        "removed_ms": removed_ms,
+        "removed_last": removed_last,
+        "removed_id": removed_meta.get("id"),
+        "merged_into": merged_into,
+    }
+
+
+def lap_warnings(laps: list, meta: list, reviewed_ids=()) -> list:
+    """Return suspicious real laps using one median over the driver's laps.
+
+    Estimated/synthetic laps never trigger a warning.  ``reviewed_ids`` may
+    contain any id type; comparison is textual so API payloads round-trip.
+    """
+    reviewed = {str(value) for value in (reviewed_ids or ())}
+    real = []
+    for index, lap_ms in enumerate(laps):
+        item = meta[index] if index < len(meta) and isinstance(meta[index], dict) else {}
+        if str(item.get("source") or "decoder") in SYNTHETIC_SOURCES:
+            continue
+        value = _int_ms(lap_ms)
+        if value is not None:
+            real.append((index, value, item.get("id")))
+    if len(real) < SUSPICIOUS_MIN_LAPS:
+        return []
+    median = statistics.median([ms for _, ms, _ in real])
+    if median <= 0:
+        return []
+    warnings = []
+    for index, ms, lap_id in real:
+        kind = None
+        if ms > median * SUSPICIOUS_LONG_RATIO:
+            kind = "long"
+        elif ms < median * SUSPICIOUS_SHORT_RATIO:
+            kind = "short"
+        if not kind:
+            continue
+        key = str(lap_id)
+        warnings.append({
+            "index": index,
+            "lap": index + 1,
+            "lap_id": key,
+            "lap_ms": ms,
+            "median_ms": int(round(median)),
+            "kind": kind,
+            "reviewed": key in reviewed,
+        })
+    return warnings
+
 
 def _race_time_ms(driver):
     """Race time to the driver's last crossing/finish, or ``None``.
