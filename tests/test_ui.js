@@ -802,3 +802,69 @@ test('club refresh respects every modal and the shell exposes safe recovery',()=
  const preload=fs.readFileSync(path.join(__dirname,'../desktop/src/preload/index.js'),'utf8');
  assert.match(preload,/refocus: \(\) => ipcRenderer\.send\('yurlaps:refocus'\)/);
 });
+
+function i18nHarness(fetchImpl){
+ const selects=[element('select'),element('select')];
+ const requests=[],reloads=[],toasts=[];
+ const context={console,Object,Array,String,Number,RegExp,Promise,Error,JSON,URLSearchParams,
+  encodeURIComponent,decodeURIComponent,
+  document:{querySelectorAll:sel=>sel==='select[data-ui-language]'?selects:[],documentElement:{},title:'YurLaps',body:null},
+  window:{location:{search:'?t=abc',reload(){reloads.push(true);}},YurLapsUI:{toast:text=>toasts.push(text)}},
+  fetch:fetchImpl||(async(url,options)=>{requests.push([url,options]);return {ok:true,json:async()=>({ok:true})};}),
+  module:{exports:{}}};
+ context.window.window=context.window;context.window.document=context.document;
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'i18n.js'),'utf8'),context);
+ return {context,selects,requests,reloads,toasts,i18n:context.module.exports};
+}
+test('i18n engine translates exact labels, patterns and leaves data alone',()=>{
+ const h=i18nHarness();
+ assert.equal(h.i18n.normalizeLanguage('EN-us'),'en');
+ assert.equal(h.i18n.normalizeLanguage('fr'),'id');
+ h.i18n.setTables('en',{Hapus:'Delete','Simpan sesi':'Save session'},
+  [['^([0-9]+) putaran$','{1} laps'],['^Best sesi (.+)$','Session best {1}']]);
+ assert.equal(h.i18n.translate('Hapus'),'Delete');
+ assert.equal(h.i18n.translate('  Simpan sesi  '),'  Save session  ');
+ assert.equal(h.i18n.translate('12 putaran'),'12 laps');
+ assert.equal(h.i18n.translate('Best sesi 1:02.334'),'Session best 1:02.334');
+ assert.equal(h.i18n.translate('Budi'),'Budi');
+ assert.equal(h.i18n.translate('Hapus', 'id'),'Delete');
+ h.i18n.setTables('id',{Hapus:'Delete'},[['^([0-9]+) putaran$','{1} laps']]);
+ assert.equal(h.i18n.translate('Hapus'),'Hapus');
+ assert.equal(h.i18n.language,'id');
+});
+test('i18n selectors bind everywhere, save once and reload',async()=>{
+ const h=i18nHarness();
+ h.i18n.setTables('en',{Hapus:'Delete'},[]);
+ h.i18n.bindSelector();
+ assert.equal(h.selects[0].value,'en');
+ assert.equal(h.selects[1].value,'en');
+ assert.equal(h.selects[0].__yurlapsLangBound,true);
+ h.i18n.bindSelector();
+ h.selects[0].value='id';
+ h.selects[0].handlers.change();
+ await settle();
+ assert.equal(h.requests.length,1);
+ assert.equal(h.requests[0][0],'/api/settings?t=abc');
+ assert.deepEqual(JSON.parse(h.requests[0][1].body),{ui_language:'id'});
+ assert.equal(h.reloads.length,1);
+});
+test('i18n save failure restores the select and shows a toast',async()=>{
+ const h=i18nHarness(async(url,options)=>({ok:false,json:async()=>({ok:false,error:'Gagal menyimpan bahasa'})}));
+ h.i18n.bindSelector();
+ h.selects[1].value='en';
+ h.selects[1].handlers.change();
+ await settle();
+ assert.equal(h.selects[1].value,'id');
+ assert.equal(h.selects[1].disabled,false);
+ assert.deepEqual(h.toasts,['Gagal menyimpan bahasa']);
+ assert.equal(h.reloads.length,0);
+});
+test('language controls exist in the shell and load before quickrace.js',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ assert.match(html,/id="uiLanguage"[^>]*data-ui-language/);
+ assert.match(html,/id="uiLanguagePage"[^>]*data-ui-language/);
+ assert.match(html,/Bahasa antarmuka/);
+ assert.match(html,/Bahasa TTS/);
+ assert.ok(html.indexOf('/static/i18n.js')>=0);
+ assert.ok(html.indexOf('/static/i18n.js')<html.indexOf('/static/quickrace.js'));
+});

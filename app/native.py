@@ -24,6 +24,7 @@ from tkinter import messagebox, ttk
 from typing import Optional
 
 from .config import APP_NAME, APP_VERSION
+from .i18n import normalize_language, translate
 
 # ---------------------------------------------------------------------------
 # palet (sama dengan desain clean yang sudah disetujui)
@@ -67,6 +68,7 @@ class YurLapsWindow:
         self.engine = app.engine
         self.cfg = app.cfg
         self.storage = app.storage
+        self.ui_language = normalize_language(self.cfg.ui_language)
         self.events: "queue.Queue[dict]" = queue.Queue()
         self.page = "practice"
         # Passing acknowledgement is always enabled; countdown/TTS settings
@@ -102,6 +104,10 @@ class YurLapsWindow:
         self.root.after(150, self._pump)
 
     # ------------------------------------------------------------------ util
+    def _t(self, text: str) -> str:
+        """Translate one complete label for the active UI language."""
+        return translate(text, self.ui_language)
+
     def _icon_path(self):
         from .config import app_root
         return app_root() / "assets" / "yurlaps.ico"
@@ -218,15 +224,16 @@ class YurLapsWindow:
         self._nav = {}
         for key, label in (("practice", "Practice"), ("driver", "Driver"),
                            ("decoder", "Decoder")):
-            b = ttk.Button(side, text="   " + label, style="Nav.TButton",
+            b = ttk.Button(side, text="   " + self._t(label), style="Nav.TButton",
                            command=lambda k=key: self._show_page(k))
             b.pack(fill="x", padx=8, pady=1)
             self._nav[key] = b
 
         foot = tk.Frame(side, bg=C["card"])
         foot.pack(side="bottom", fill="x", padx=14, pady=14)
-        self.lbl_conn = tk.Label(foot, text="Decoder offline", bg=C["card"],
-                                 fg=C["muted"], font=(FONT, 8, "bold"), anchor="w")
+        self.lbl_conn = tk.Label(foot, text=self._t("Decoder offline"),
+                                 bg=C["card"], fg=C["muted"],
+                                 font=(FONT, 8, "bold"), anchor="w")
         self.lbl_conn.pack(fill="x")
         self.lbl_ver = tk.Label(foot, text=f"{APP_NAME} v{APP_VERSION}", bg=C["card"],
                                 fg=C["muted2"], font=(FONT, 8), anchor="w")
@@ -234,6 +241,12 @@ class YurLapsWindow:
         self.lbl_lan = tk.Label(foot, text="", bg=C["card"], fg=C["muted2"],
                                 font=(FONT, 7), anchor="w", justify="left")
         self.lbl_lan.pack(fill="x", pady=(4, 0))
+        self.btn_lang = tk.Label(
+            foot, text="English" if self.ui_language == "id" else "Indonesia",
+            bg=C["card"], fg=C["blue"], font=(FONT, 8, "underline"),
+            anchor="w", cursor="hand2")
+        self.btn_lang.pack(fill="x", pady=(6, 0))
+        self.btn_lang.bind("<Button-1>", lambda _event: self._toggle_language())
 
         # ----- area halaman
         self.body = tk.Frame(outer, bg=C["bg"])
@@ -256,8 +269,8 @@ class YurLapsWindow:
 
         head = tk.Frame(page, bg=C["bg"])
         head.pack(fill="x", padx=26, pady=(22, 12))
-        ttk.Label(head, text="Practice", style="H1.TLabel").pack(side="left")
-        ttk.Button(head, text="Ekspor CSV", style="Link.TButton",
+        ttk.Label(head, text=self._t("Practice"), style="H1.TLabel").pack(side="left")
+        ttk.Button(head, text=self._t("Ekspor CSV"), style="Link.TButton",
                    command=self._export_csv).pack(side="right")
 
         card = self._card(page, fill="x", padx=26)
@@ -268,35 +281,39 @@ class YurLapsWindow:
                 ("pos", "POS", 56, "center"), ("nama", "PEMBALAP", 380, "w"),
                 ("lap", "LAP", 90, "e"), ("last", "TERAKHIR", 130, "e"),
                 ("best", "BEST", 130, "e")):
-            self.tv_practice.heading(c, text=text)
+            self.tv_practice.heading(c, text=self._t(text))
             self.tv_practice.column(c, width=width, anchor=anchor,
                                     stretch=(c == "nama"))
         self.tv_practice.tag_configure("best", foreground=C["blue"])
         self.tv_practice.pack(fill="x", padx=10, pady=(1, 0))
         self.empty_practice = tk.Label(
-            card, text="Belum ada lintasan.\nBegitu transponder lewat, namanya "
-                       "muncul di sini.", bg=C["card"], fg=C["muted"],
+            card, text=self._t("Belum ada lintasan.\nBegitu transponder lewat, "
+                               "namanya muncul di sini."),
+            bg=C["card"], fg=C["muted"],
             font=(FONT, 10), justify="center")
         self.tv_practice.bind("<Button-1>", self._practice_click)
 
         foot = tk.Frame(card, bg=C["card"])
         foot.pack(fill="x", padx=16, pady=10)
-        self.lbl_p_drv = tk.Label(foot, text="0 pembalap", bg=C["card"], fg=C["ink"],
-                                  font=(FONT, 9, "bold"))
+        self.lbl_p_drv = tk.Label(foot, text=self._t("0 pembalap"), bg=C["card"],
+                                  fg=C["ink"], font=(FONT, 9, "bold"))
         self.lbl_p_drv.pack(side="left")
-        self.lbl_p_lap = tk.Label(foot, text="   0 putaran", bg=C["card"], fg=C["ink"],
+        self.lbl_p_lap = tk.Label(foot, text="   " + self._t("0 putaran"),
+                                  bg=C["card"], fg=C["ink"],
                                   font=(FONT, 9, "bold"))
         self.lbl_p_lap.pack(side="left")
-        self.lbl_p_best = tk.Label(foot, text="   Best sesi —", bg=C["card"],
-                                   fg=C["blue"], font=(FONT, 9, "bold"))
+        self.lbl_p_best = tk.Label(foot, text="   " + self._t("Best sesi —"),
+                                   bg=C["card"], fg=C["blue"],
+                                   font=(FONT, 9, "bold"))
         self.lbl_p_best.pack(side="left")
-        ttk.Button(foot, text="Suara: mati", style="Sound.TButton",
+        ttk.Button(foot, text=self._t("Suara: mati"), style="Sound.TButton",
                    command=self._toggle_sound).pack(side="right")
         self.btn_sound = foot.winfo_children()[-1]
 
-        tk.Label(page, bg=C["bg"], text="Klik baris transponder tanpa nama untuk "
-                 "menulis nama (ikon pensil muncul di kolom pembalap).",
-                 fg=C["muted2"], font=self.f_small).pack(anchor="w", padx=27, pady=(8, 0))
+        tk.Label(page, bg=C["bg"], text=self._t(
+            "Klik baris transponder tanpa nama untuk menulis nama (ikon pensil "
+            "muncul di kolom pembalap)."),
+            fg=C["muted2"], font=self.f_small).pack(anchor="w", padx=27, pady=(8, 0))
         return page
 
     # ----------------------------------------------------------------- driver
@@ -305,8 +322,8 @@ class YurLapsWindow:
 
         head = tk.Frame(page, bg=C["bg"])
         head.pack(fill="x", padx=26, pady=(22, 12))
-        ttk.Label(head, text="Driver", style="H1.TLabel").pack(side="left")
-        ttk.Button(head, text="+ Tambah driver", style="Primary.TButton",
+        ttk.Label(head, text=self._t("Driver"), style="H1.TLabel").pack(side="left")
+        ttk.Button(head, text=self._t("+ Tambah driver"), style="Primary.TButton",
                    command=self._add_driver).pack(side="right")
 
         card = self._card(page, fill="both", expand=True, padx=26)
@@ -316,25 +333,27 @@ class YurLapsWindow:
         for c, text, width, anchor in (("tid", "TRANSPONDER ID", 180, "w"),
                                        ("nama", "NAMA", 420, "w"),
                                        ("aksi", "", 180, "e")):
-            self.tv_driver.heading(c, text=text)
+            self.tv_driver.heading(c, text=self._t(text))
             self.tv_driver.column(c, width=width, anchor=anchor,
                                   stretch=(c == "nama"))
         self.tv_driver.pack(fill="both", expand=True, padx=10, pady=(1, 0))
         self.empty_driver = tk.Label(
-            card, text="Belum ada driver tersimpan.\nKlik + Tambah driver, atau "
-                       "tulis nama lewat ikon pensil di Practice.",
+            card, text=self._t(
+                "Belum ada driver tersimpan.\nKlik + Tambah driver, atau tulis "
+                "nama lewat ikon pensil di Practice."),
             bg=C["card"], fg=C["muted"], font=(FONT, 10), justify="center")
 
         act = tk.Frame(card, bg=C["card"])
         act.pack(fill="x", padx=16, pady=10)
         self.lbl_d_hint = tk.Label(
-            act, text="Pilih baris lalu Edit / Hapus. Nama yang disimpan langsung "
-                      "dipakai di Practice.", bg=C["card"], fg=C["muted"],
+            act, text=self._t(
+                "Pilih baris lalu Edit / Hapus. Nama yang disimpan langsung "
+                "dipakai di Practice."), bg=C["card"], fg=C["muted"],
             font=self.f_small)
         self.lbl_d_hint.pack(side="left")
-        ttk.Button(act, text="Hapus", style="Yur.TButton",
+        ttk.Button(act, text=self._t("Hapus"), style="Yur.TButton",
                    command=self._delete_driver).pack(side="right", padx=(6, 0))
-        ttk.Button(act, text="Edit", style="Yur.TButton",
+        ttk.Button(act, text=self._t("Edit"), style="Yur.TButton",
                    command=self._edit_driver).pack(side="right")
         return page
 
@@ -343,7 +362,7 @@ class YurLapsWindow:
         page = tk.Frame(parent, bg=C["bg"])
         head = tk.Frame(page, bg=C["bg"])
         head.pack(fill="x", padx=26, pady=(22, 12))
-        ttk.Label(head, text="Decoder", style="H1.TLabel").pack(side="left")
+        ttk.Label(head, text=self._t("Decoder"), style="H1.TLabel").pack(side="left")
 
         row = tk.Frame(page, bg=C["bg"])
         row.pack(fill="x", padx=26)
@@ -359,8 +378,9 @@ class YurLapsWindow:
         self._led_item = self.led.create_oval(7, 7, 19, 19, fill=C["bad"], outline="")
         txt = tk.Frame(inner, bg=C["card"])
         txt.pack(side="left", padx=(6, 0))
-        self.lbl_state = tk.Label(txt, text="Tidak terhubung", bg=C["card"],
-                                  fg=C["ink"], font=(FONT, 11, "bold"), anchor="w")
+        self.lbl_state = tk.Label(txt, text=self._t("Tidak terhubung"),
+                                  bg=C["card"], fg=C["ink"],
+                                  font=(FONT, 11, "bold"), anchor="w")
         self.lbl_state.pack(fill="x")
         self.lbl_state_sub = tk.Label(txt, text="", bg=C["card"], fg=C["muted"],
                                       font=self.f_small, anchor="w", justify="left",
@@ -372,21 +392,22 @@ class YurLapsWindow:
         metric.pack(side="left", padx=(14, 0))
         mi = tk.Frame(metric, bg=C["card"])
         mi.pack(padx=18, pady=16, anchor="w")
-        tk.Label(mi, text="KUALITAS SINYAL", bg=C["card"], fg=C["muted2"],
+        tk.Label(mi, text=self._t("KUALITAS SINYAL"), bg=C["card"], fg=C["muted2"],
                  font=self.f_cap).pack(anchor="w")
         self.lbl_signal = tk.Label(mi, text="—", bg=C["card"], fg=C["ink"],
                                    font=self.f_big)
         self.lbl_signal.pack(anchor="w")
-        self.lbl_signal_sub = tk.Label(mi, text="Menunggu passing", bg=C["card"],
-                                       fg=C["muted"], font=self.f_small,
-                                       anchor="w", justify="left")
+        self.lbl_signal_sub = tk.Label(mi, text=self._t("Menunggu passing"),
+                                       bg=C["card"], fg=C["muted"],
+                                       font=self.f_small, anchor="w",
+                                       justify="left")
         self.lbl_signal_sub.pack(anchor="w")
 
         # gain
         gcard = self._card(page, fill="x", padx=26, pady=(14, 0))
         gi = tk.Frame(gcard, bg=C["card"])
         gi.pack(fill="x", padx=18, pady=(14, 4))
-        tk.Label(gi, text="GAIN TUNER", bg=C["card"], fg=C["muted2"],
+        tk.Label(gi, text=self._t("GAIN TUNER"), bg=C["card"], fg=C["muted2"],
                  font=self.f_cap).pack(side="left")
         self.lbl_gain = tk.Label(gi, text="20 dB", bg=C["card"], fg=C["ink"],
                                  font=self.f_big)
@@ -408,22 +429,24 @@ class YurLapsWindow:
             b.pack(side="left", padx=(0, 5))
             self._preset_btns[g] = b
         self.lbl_gain_state = tk.Label(
-            gcard, text="Menunggu passing untuk menilai gain.",
+            gcard, text=self._t("Menunggu passing untuk menilai gain."),
             bg=C["card"], fg=C["muted"], font=self.f_small)
         self.lbl_gain_state.pack(anchor="w", padx=18)
-        tk.Label(gcard, text="Lepas slider → YurLaps Decoder dijalankan ulang "
-                             "dengan gain baru.", bg=C["card"], fg=C["muted"],
-                 font=self.f_small).pack(anchor="w", padx=18, pady=(0, 12))
+        tk.Label(gcard, text=self._t(
+            "Lepas slider → YurLaps Decoder dijalankan ulang dengan gain baru."),
+            bg=C["card"], fg=C["muted"],
+            font=self.f_small).pack(anchor="w", padx=18, pady=(0, 12))
 
         # log lintasan
         lcard = self._card(page, fill="both", expand=True, padx=26, pady=(14, 20))
         lh = tk.Frame(lcard, bg=C["card"])
         lh.pack(fill="x", padx=18, pady=(14, 6))
-        tk.Label(lh, text="Log aktivitas", bg=C["card"], fg=C["ink"],
+        tk.Label(lh, text=self._t("Log aktivitas"), bg=C["card"], fg=C["ink"],
                  font=self.f_h2).pack(side="left")
-        tk.Label(lh, text="ms sejak YurLaps Decoder dijalankan · 20 lintasan "
-                          "terakhir", bg=C["card"], fg=C["muted"],
-                 font=self.f_small).pack(side="right")
+        tk.Label(lh, text=self._t(
+            "ms sejak YurLaps Decoder dijalankan · 20 lintasan terakhir"),
+            bg=C["card"], fg=C["muted"],
+            font=self.f_small).pack(side="right")
 
         cols = ("id", "ts", "signal", "dur")
         self.tv_passes = ttk.Treeview(lcard, columns=cols, show="headings",
@@ -432,17 +455,44 @@ class YurLapsWindow:
                                        ("ts", "TIMESTAMP DECODER (MS)", 240, "w"),
                                        ("signal", "SINYAL", 110, "e"),
                                        ("dur", "PASSING", 110, "e")):
-            self.tv_passes.heading(c, text=text)
+            self.tv_passes.heading(c, text=self._t(text))
             self.tv_passes.column(c, width=width, anchor=anchor,
                                   stretch=(c in ("id", "ts")))
         self.tv_passes.pack(fill="both", expand=True, padx=10, pady=(0, 1))
         self.empty_passes = tk.Label(
-            lcard, text="Belum ada lintasan.\nLog ini terisi begitu YurLaps "
-                        "Decoder mengirim data.", bg=C["card"], fg=C["muted"],
+            lcard, text=self._t(
+                "Belum ada lintasan.\nLog ini terisi begitu YurLaps Decoder "
+                "mengirim data."), bg=C["card"], fg=C["muted"],
             font=(FONT, 10), justify="center")
         return page
 
     # ---------------------------------------------------------------- navigasi
+    def _toggle_language(self) -> None:
+        self.ui_language = "en" if self.ui_language == "id" else "id"
+        self.cfg.ui_language = self.ui_language
+        self.cfg.save()
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        """Rebuild the window in the new language without touching timing."""
+        if self._gain_job:
+            try:
+                self.root.after_cancel(self._gain_job)
+            except Exception:
+                pass
+            self._gain_job = None
+        if self._modal:
+            try:
+                self._modal.destroy()
+            except Exception:
+                pass
+            self._modal = None
+        for child in list(self.root.winfo_children()):
+            child.destroy()
+        self.pages = {}
+        self._build_shell()
+        self._show_page(self.page)
+
     def _show_page(self, key: str):
         self.page = key
         for k, page in self.pages.items():
@@ -471,7 +521,8 @@ class YurLapsWindow:
         self.tv_practice.delete(*self.tv_practice.get_children())
         for i, d in enumerate(rows, start=1):
             named = bool((d.driver or "").strip())
-            nama = d.driver if named else f"{d.transponder_id}    ✎  tulis nama"
+            nama = (d.driver if named
+                    else f"{d.transponder_id}    ✎  {self._t('tulis nama')}")
             self.tv_practice.insert(
                 "", "end", iid=str(d.transponder_id),
                 values=(i, nama, d.total_laps or 0,
@@ -483,9 +534,11 @@ class YurLapsWindow:
         else:
             self.empty_practice.place(relx=0.5, rely=0.42, anchor="center")
         best = min((d.best_lap.time_ms for d in rows if d.best_lap), default=None)
-        self.lbl_p_drv.configure(text=f"{len(rows)} pembalap")
-        self.lbl_p_lap.configure(text=f"   {sum(d.total_laps or 0 for d in rows)} putaran")
-        self.lbl_p_best.configure(text=f"   Best sesi {_fmt_lap(best)}")
+        self.lbl_p_drv.configure(text=self._t(f"{len(rows)} pembalap"))
+        self.lbl_p_lap.configure(
+            text="   " + self._t(f"{sum(d.total_laps or 0 for d in rows)} putaran"))
+        self.lbl_p_best.configure(
+            text="   " + self._t(f"Best sesi {_fmt_lap(best)}"))
 
     def render_drivers(self):
         self.tv_driver.delete(*self.tv_driver.get_children())
@@ -498,14 +551,14 @@ class YurLapsWindow:
                                           "Edit    Hapus"))
         if not saved:
             self.empty_driver.place(relx=0.5, rely=0.4, anchor="center")
-            self.lbl_d_hint.configure(
-                text="Belum ada driver tersimpan. Klik + Tambah driver, atau tulis "
-                     "nama lewat ikon pensil di menu Practice.")
+            self.lbl_d_hint.configure(text=self._t(
+                "Belum ada driver tersimpan. Klik + Tambah driver, atau tulis "
+                "nama lewat ikon pensil di menu Practice."))
         else:
             self.empty_driver.place_forget()
-            self.lbl_d_hint.configure(
-                text="Pilih baris lalu Edit / Hapus. Nama yang disimpan langsung "
-                     "dipakai di Practice.")
+            self.lbl_d_hint.configure(text=self._t(
+                "Pilih baris lalu Edit / Hapus. Nama yang disimpan langsung "
+                "dipakai di Practice."))
 
     def render_decoder(self):
         mgr = self._palette()
@@ -515,10 +568,11 @@ class YurLapsWindow:
         color = C["ok"] if online else (C["warn"] if waiting else C["bad"])
         self.led.itemconfigure(self._led_item, fill=color)
         self.lbl_state.configure(
-            text="Terhubung" if online else
-                 ("Menunggu YurLaps Decoder" if waiting else "Tidak terhubung"))
+            text=self._t("Terhubung") if online else
+                 (self._t("Menunggu YurLaps Decoder") if waiting
+                  else self._t("Tidak terhubung")))
         sub = (f"{self.cfg.decoder_name} · {self.cfg.zmq_endpoint}" if online
-               else (mgr.get("message") or "YurLaps Decoder belum terhubung"))
+               else self._t(mgr.get("message") or "YurLaps Decoder belum terhubung"))
         self.lbl_state_sub.configure(text=sub[:110])
 
         signal = (self.engine.pass_log[-1].get("signal")
@@ -529,18 +583,18 @@ class YurLapsWindow:
         self.lbl_signal.configure(
             text=f"{percent}%" if percent is not None else "—")
         if percent is None:
-            self.lbl_signal_sub.configure(text="Menunggu passing")
+            self.lbl_signal_sub.configure(text=self._t("Menunggu passing"))
         else:
             self.lbl_signal_sub.configure(
-                text=f"{signal.get('label') or '—'} · Noise "
-                     f"{noise.get('label') or '—'} · "
-                     f"{noise.get('stable') or '—'}")
+                text=f"{self._t(signal.get('label') or '—')} · "
+                     f"{self._t('Noise')} {self._t(noise.get('label') or '—')} · "
+                     f"{self._t(noise.get('stable') or '—')}")
         self.lbl_gain_state.configure(
-            text="Gain: " + (gain.get("label") or "—") +
-                 (f" · Level {signal.get('level_percent')}%"
+            text=self._t("Gain") + ": " + self._t(gain.get("label") or "—") +
+                 (f" · {self._t('Level')} {signal.get('level_percent')}%"
                   if signal.get("level_percent") is not None else ""))
-        self.lbl_conn.configure(text="Decoder terhubung" if online
-                                else "Decoder offline")
+        self.lbl_conn.configure(text=self._t("Decoder terhubung") if online
+                                else self._t("Decoder offline"))
 
         passes = list(self.engine.pass_log)[-20:][::-1]
         self.tv_passes.delete(*self.tv_passes.get_children())
@@ -598,8 +652,8 @@ class YurLapsWindow:
                 self.render_decoder()
             if "log" in dirty:
                 self.lbl_conn.configure(
-                    text="Decoder terhubung" if self.engine.decoder_online
-                    else "Decoder offline")
+                    text=self._t("Decoder terhubung") if self.engine.decoder_online
+                    else self._t("Decoder offline"))
         self.root.after(150, self._pump)
 
     def _maybe_beep(self) -> None:
@@ -622,8 +676,9 @@ class YurLapsWindow:
 
     def _toggle_sound(self) -> None:
         self._sound_on = not self._sound_on
-        self.btn_sound.configure(text="Suara: nyala" if self._sound_on
-                                 else "Suara: mati")
+        self.btn_sound.configure(
+            text=self._t("Suara: nyala") if self._sound_on
+            else self._t("Suara: mati"))
 
     # ---------------------------------------------------------------- aksi UI
     def _practice_click(self, event) -> None:
@@ -645,15 +700,16 @@ class YurLapsWindow:
                 pass
         win = tk.Toplevel(self.root, bg=C["card"])
         self._modal = win
-        win.title("Nama pembalap")
+        win.title(self._t("Nama pembalap"))
         win.resizable(False, False)
         win.transient(self.root)
         win.grab_set()
 
-        tk.Label(win, text="Tulis nama pembalap", bg=C["card"], fg=C["ink"],
+        tk.Label(win, text=self._t("Tulis nama pembalap"), bg=C["card"],
+                 fg=C["ink"],
                  font=(FONT, 12, "bold")).pack(anchor="w", padx=18, pady=(16, 2))
-        tk.Label(win, text=f"Transponder {tid}", bg=C["card"], fg=C["muted"],
-                 font=self.f_small).pack(anchor="w", padx=18)
+        tk.Label(win, text=f"{self._t('Transponder')} {tid}", bg=C["card"],
+                 fg=C["muted"], font=self.f_small).pack(anchor="w", padx=18)
         entry = ttk.Entry(win, style="Yur.TEntry", width=34, font=(FONT, 11))
         entry.insert(0, current or "")
         entry.pack(padx=18, pady=(10, 0), fill="x")
@@ -677,9 +733,9 @@ class YurLapsWindow:
             win.destroy()
             self._modal = None
 
-        ttk.Button(btns, text="Batal", style="Yur.TButton",
+        ttk.Button(btns, text=self._t("Batal"), style="Yur.TButton",
                    command=close).pack(side="right", padx=(8, 0))
-        ttk.Button(btns, text="Simpan", style="Primary.TButton",
+        ttk.Button(btns, text=self._t("Simpan"), style="Primary.TButton",
                    command=save).pack(side="right")
         win.bind("<Return>", save)
         win.bind("<Escape>", close)
@@ -692,14 +748,14 @@ class YurLapsWindow:
 
     def _add_driver(self) -> None:
         win = tk.Toplevel(self.root, bg=C["card"])
-        win.title("Tambah driver")
+        win.title(self._t("Tambah driver"))
         win.transient(self.root)
         win.grab_set()
         win.resizable(False, False)
         fields = {}
         for key, label, default in (("tid", "TRANSPONDER ID", ""),
                                     ("nama", "NAMA", "")):
-            tk.Label(win, text=label, bg=C["card"], fg=C["muted2"],
+            tk.Label(win, text=self._t(label), bg=C["card"], fg=C["muted2"],
                      font=self.f_cap).pack(anchor="w", padx=18,
                                            pady=(14 if key == "tid" else 8, 2))
             e = ttk.Entry(win, style="Yur.TEntry", width=34, font=(FONT, 11))
@@ -715,28 +771,30 @@ class YurLapsWindow:
             tid_txt = fields["tid"].get().strip()
             name = fields["nama"].get().strip()
             if not tid_txt.isdigit():
-                messagebox.showwarning("Transponder ID", "ID harus berupa angka.",
+                messagebox.showwarning(self._t("Transponder ID"),
+                                       self._t("ID harus berupa angka."),
                                        parent=win)
                 return
             if not name:
-                messagebox.showwarning("Nama", "Nama pembalap belum diisi.",
+                messagebox.showwarning(self._t("Nama"),
+                                       self._t("Nama pembalap belum diisi."),
                                        parent=win)
                 return
             tid = int(tid_txt)
             existing = self.engine.drivers.get(tid)
             if existing is not None and (existing.driver or "").strip():
                 messagebox.showwarning(
-                    "ID sudah dipakai",
-                    f"Transponder {tid} sudah dipakai {existing.driver}.",
+                    self._t("ID sudah dipakai"),
+                    self._t(f"Transponder {tid} sudah dipakai {existing.driver}."),
                     parent=win)
                 return
             self.engine.update_driver(tid, driver=name)
             self.events.put({"kind": "driver"})
             win.destroy()
 
-        ttk.Button(btns, text="Batal", style="Yur.TButton",
+        ttk.Button(btns, text=self._t("Batal"), style="Yur.TButton",
                    command=win.destroy).pack(side="right", padx=(8, 0))
-        ttk.Button(btns, text="Simpan", style="Primary.TButton",
+        ttk.Button(btns, text=self._t("Simpan"), style="Primary.TButton",
                    command=save).pack(side="right")
         win.bind("<Return>", save)
         win.bind("<Escape>", lambda e: win.destroy())
@@ -746,8 +804,9 @@ class YurLapsWindow:
     def _edit_driver(self) -> None:
         tid = self._selected_driver()
         if tid is None:
-            messagebox.showinfo("Edit driver", "Pilih dulu baris driver yang mau "
-                                "diedit.", parent=self.root)
+            messagebox.showinfo(self._t("Edit driver"),
+                                self._t("Pilih dulu baris driver yang mau "
+                                        "diedit."), parent=self.root)
             return
         d = self.engine.drivers.get(tid)
         self._name_dialog(tid, d.driver if d else "")
@@ -755,15 +814,17 @@ class YurLapsWindow:
     def _delete_driver(self) -> None:
         tid = self._selected_driver()
         if tid is None:
-            messagebox.showinfo("Hapus driver", "Pilih dulu baris driver yang mau "
-                                "dihapus.", parent=self.root)
+            messagebox.showinfo(self._t("Hapus driver"),
+                                self._t("Pilih dulu baris driver yang mau "
+                                        "dihapus."), parent=self.root)
             return
         d = self.engine.drivers.get(tid)
         label = (d.driver if d and d.driver else f"#{tid}")
         if not messagebox.askyesno(
-                "Hapus driver",
-                f"Hapus pemetaan {label}?\n\nLap yang sudah tercatat tetap "
-                "tersimpan dan tetap bisa diekspor.", parent=self.root):
+                self._t("Hapus driver"),
+                self._t(f"Hapus pemetaan {label}?\n\nLap yang sudah tercatat "
+                        "tetap tersimpan dan tetap bisa diekspor."),
+                parent=self.root):
             return
         self.engine.remove_driver(tid)
         self.events.put({"kind": "driver"})
@@ -792,10 +853,12 @@ class YurLapsWindow:
                                 r["driver"] or "", r["stint_index"] or "",
                                 r["seq"] or "", ms, _fmt_lap(ms), r["rssi"],
                                 r["mer"], r["pass_duration_us"]])
-            messagebox.showinfo("Ekspor CSV", f"Tersimpan:\n{path}",
+            messagebox.showinfo(self._t("Ekspor CSV"),
+                                f"{self._t('Tersimpan')}:\n{path}",
                                 parent=self.root)
         except Exception as exc:
-            messagebox.showerror("Ekspor CSV", f"Gagal menyimpan: {exc}",
+            messagebox.showerror(self._t("Ekspor CSV"),
+                                 self._t(f"Gagal menyimpan: {exc}"),
                                  parent=self.root)
 
     # ------------------------------------------------------------------ gain

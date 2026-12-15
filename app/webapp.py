@@ -30,6 +30,7 @@ from urllib.parse import urlparse, parse_qs
 
 from .config import APP_VERSION, Config
 from .engine import Engine
+from .i18n import dictionary as i18n_dictionary, normalize_language, translate
 from .net import lan_urls
 from .race_upload import UploadError
 
@@ -732,6 +733,17 @@ def make_handler(ctx: AppContext):
                 pass
 
         def _json(self, obj, code: int = 200) -> None:
+            if (normalize_language(getattr(cfg, "ui_language", "id")) == "en"
+                    and isinstance(obj, dict)):
+                obj = dict(obj)
+                if isinstance(obj.get("error"), str):
+                    obj["error"] = translate(obj["error"], "en")
+                if isinstance(obj.get("message"), str):
+                    obj["message"] = translate(obj["message"], "en")
+                if isinstance(obj.get("problems"), list):
+                    obj["problems"] = [translate(item, "en")
+                                       if isinstance(item, str) else item
+                                       for item in obj["problems"]]
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
@@ -794,6 +806,10 @@ def make_handler(ctx: AppContext):
             if path.startswith("/api/") and not self._token_ok(qs):
                 return self._err(401, "Token akses salah. Buka URL dengan ?t=<token>.")
 
+            if path == "/api/i18n":
+                tables = i18n_dictionary(getattr(cfg, "ui_language", "id"))
+                return self._json({"ok": True, **tables})
+
             if path == "/api/state":
                 snap = engine.snapshot()
                 snap["ok"] = True
@@ -844,6 +860,8 @@ def make_handler(ctx: AppContext):
                     "event_name": cfg.event_name,
                     "zmq_endpoint": cfg.zmq_endpoint,
                     "port": cfg.port,
+                    "ui_language": normalize_language(
+                        getattr(cfg, "ui_language", "id")),
                 })
                 return self._json(snap)
 
@@ -894,6 +912,8 @@ def make_handler(ctx: AppContext):
                 # satu panggilan untuk semua yang dibutuhkan UI
                 return self._json({
                     "ok": True,
+                    "language": normalize_language(
+                        getattr(cfg, "ui_language", "id")),
                     "club": ctx.club.club(),
                     "cloud": ctx.cloud.status(),
                     "tracks": ctx.club.tracks(),
@@ -2805,6 +2825,7 @@ def make_handler(ctx: AppContext):
                     "online_enabled": bool, "online_mode": str,
                     "online_url": str,
                     "online_token": str, "sync_interval": float,
+                    "ui_language": str,
                 }
                 import math
                 updates = {}
@@ -2813,7 +2834,8 @@ def make_handler(ctx: AppContext):
                           "decoder_gain": (0, 49.6)}
                 modes = {"announce_position_mode": ("off", "passing", "changed"),
                          "announce_best_lap_mode": ("off", "interval", "immediate"),
-                         "announce_remaining_scope": ("off", "first", "all")}
+                         "announce_remaining_scope": ("off", "first", "all"),
+                         "ui_language": ("id", "en")}
                 try:
                     for key, typ in allowed.items():
                         if key not in data:

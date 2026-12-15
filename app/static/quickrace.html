@@ -385,6 +385,7 @@
   .splash-status{font-size:11px;opacity:.78;margin-top:18px}.splash-status span{display:inline-block;width:7px;height:7px;border-radius:50%;background:#52e5b0;box-shadow:0 0 0 5px rgba(82,229,176,.17);animation:pulse 1s infinite}
   .splash-orbit{position:absolute;width:360px;height:360px;border:1px solid rgba(255,255,255,.2);border-radius:50%;box-shadow:0 0 80px rgba(47,211,255,.28);animation:orbit 5s linear infinite}
   @keyframes splashIn{from{opacity:0}to{opacity:1}}@keyframes splashOut{to{opacity:0;transform:scale(1.04)}}@keyframes orbit{to{transform:rotate(360deg)}}@keyframes pulse{50%{opacity:.35;transform:scale(.8)}}
+  .lang-select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);background:#fff;color:var(--muted);border-radius:9px;padding:6px 8px;font-size:11px;font-weight:800;letter-spacing:.04em;cursor:pointer}.lang-select:hover,.lang-select:focus{border-color:var(--blue);color:var(--blue);outline:none}
   .account-menu{position:fixed;right:25px;top:58px;width:260px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px rgba(13,43,69,.2);z-index:70;animation:dropIn .18s ease-out}.account-menu[hidden]{display:none}.account-menu-head{display:flex;gap:9px;align-items:center;padding:7px 7px 10px;border-bottom:1px solid var(--line2);margin-bottom:6px}.account-menu-head b,.account-menu-head span{display:block}.account-menu-head b{color:var(--ink);font-size:12.5px}.account-menu-head div span{font-size:10.5px;color:var(--muted)}.account-menu button{display:flex;justify-content:space-between;width:100%;padding:9px;border-radius:8px;text-align:left;font-size:12.5px}.account-menu button:hover{background:var(--blue-xl);color:var(--blue)}
   @keyframes dropIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
   #presetAppliedBar{display:none}.practice-head .right{align-items:center}.practice-live{display:inline-flex;align-items:center;gap:7px;color:#09834e;background:#e8f8ef;border:1px solid #c8eeda;border-radius:999px;padding:6px 10px;font-size:11px;font-weight:700}.practice-live i{width:7px;height:7px;border-radius:50%;background:#12b76a;box-shadow:0 0 0 3px rgba(18,183,106,.18)}.practice-grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:15px}.practice-board-card{min-width:0}.practice-note{margin-left:auto;font-size:10.5px;color:var(--muted2)}.practice-clock{font:700 15px 'Cascadia Mono',Consolas,monospace;color:var(--ink);margin-left:auto}.practice-board-card .practice-clock+.practice-note{margin-left:0}.practice-board-card tbody tr{animation:rowIn .3s ease-out both}.practice-board-card tbody tr:hover{background:#f6fbff}.practice-board-card td.nm small{font-size:9.5px}.practice-board-card td.pos{font-size:16px}.practice-board-card tr.medal-gold{background:linear-gradient(90deg,#fff9e5,#fff)}.practice-board-card tr.medal-silver{background:linear-gradient(90deg,#f3f6fb,#fff)}.practice-board-card tr.medal-bronze{background:linear-gradient(90deg,#fff3ec,#fff)}.practice-board-card .rank-dot{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:800}.rank-dot.gold{background:#f8d568;color:#765400}.rank-dot.silver{background:#cbd5e1;color:#4a5563}.rank-dot.bronze{background:#e7a276;color:#713d1d}.practice-sessions{display:grid;gap:7px}.practice-session{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:9px;background:#fcfdff;cursor:pointer;transition:.14s}.practice-session:hover{border-color:#bfe6f7;background:#f3fbff;transform:translateX(2px)}.practice-session b{font-size:11.5px;color:var(--ink);display:block}.practice-session span{font-size:10px;color:var(--muted)}.practice-session .session-arrow{margin-left:auto;color:var(--blue)}.table-scroll{overflow:auto}#practiceBoard{min-width:920px}
@@ -513,6 +514,9 @@
       <div class="where">Club: <b id="topClub">—</b> · Track: <b id="topTrack">—</b></div>
       <span class="pill offline" id="topDecoder"><span class="dot"></span><span id="topDecoderText">Decoder tidak terhubung</span></span>
       <span class="pill offline" id="pill"><span class="dot"></span><span id="pilltxt">Offline — 0 sesi menunggu sinkronisasi</span></span>
+      <select id="uiLanguage" class="lang-select" data-ui-language aria-label="Bahasa antarmuka" title="Bahasa antarmuka">
+        <option value="id">ID</option><option value="en">EN</option>
+      </select>
       <button class="account-btn" id="btnAkun" title="Panel akun">
         <span class="avatar" id="akunAv">—</span>
         <span class="who"><b id="akunNick">—</b><span id="akunRole">lokal · belum masuk</span></span>
@@ -899,6 +903,10 @@
       <div class="head"><div><h1>Suara</h1><div class="lead">Beep realtime untuk setiap passing. Pengumuman suara dibaca bergantian.</div></div></div>
       <div class="grid"><div class="big"><div class="big-bar"><span>Pengaturan pengumuman</span><span class="chip" id="soundSaved">Memuat pengaturan…</span></div>
         <div style="padding:16px">
+          <div class="card"><h3>Bahasa antarmuka</h3>
+            <div class="field"><label for="uiLanguagePage">Bahasa aplikasi</label><select id="uiLanguagePage" data-ui-language><option value="id">Indonesia</option><option value="en">English</option></select>
+              <p class="note">Berlaku untuk seluruh aplikasi web dan jendela desktop. Bahasa TTS dan pengaturan suara tetap terpisah.</p></div>
+          </div>
           <div class="card"><h3>Start &amp; Countdown</h3><p class="note">Beep selalu aktif untuk setiap passing. Nada berbeda menandai passing yang diabaikan, terlalu cepat, bukan peserta, atau driver sudah finish. Beep langsung berbunyi meskipun TTS sedang berbicara.</p>
             <label class="check-label"><input id="soundCountdown" type="checkbox"> Hitungan suara countdown dan horn saat GO</label>
             <label class="check-label"><input id="hornEnabled" type="checkbox"> Gunakan suara horn saat GO (Grid)</label>
@@ -931,7 +939,7 @@
           </div>
           <div class="card"><h3>Bahasa &amp; Audio</h3>
             <div class="two">
-              <div class="field"><label for="soundLanguage">Bahasa</label><select id="soundLanguage"><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></div>
+              <div class="field"><label for="soundLanguage">Bahasa TTS</label><select id="soundLanguage"><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></div>
               <div class="field"><label for="soundVoice">Voice perangkat</label><select id="soundVoice"></select></div>
               <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.5" max="2" step="0.1" value="1"></div>
               <div class="field"><label for="soundVolume">Volume beep dan horn</label><input id="soundVolume" type="range" min="0.1" max="1" step="0.1" value="0.6"></div>
@@ -1382,6 +1390,6 @@
 </div>
 
 <div class="modal" id="modalUpdates" hidden><div class="dlg"><h2>Pembaruan YurLaps</h2><p class="sub" id="updateVersion"></p><p id="updateStatus" role="status">Memuat status pembaruan…</p><progress id="updateProgress" max="100" value="0" hidden style="width:100%"></progress><p class="note" id="updateNotes" style="white-space:pre-wrap"></p><p class="note">Pembaruan diunduh dari website YurLaps. Data lokal tetap tersimpan. Pasang pembaruan setelah race selesai.</p><div class="foot"><button class="btn" id="updateClose">Tutup</button><button class="btn primary" id="updateAction">Cek pembaruan</button></div></div></div>
-<script src="/static/quickrace.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script>
+<script src="/static/i18n.js"></script><script src="/static/quickrace.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script>
 </body>
 </html>

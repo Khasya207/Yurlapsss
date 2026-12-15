@@ -143,6 +143,9 @@ class Config:
     tts_voice: str = ""
     tts_language: str = "id-ID"
 
+    # --- antarmuka ---------------------------------------------------------
+    ui_language: str = "id"          # id | en (TTS language stays separate)
+
     # --- server lokal ------------------------------------------------------
     host: str = "0.0.0.0"
     port: int = 8080
