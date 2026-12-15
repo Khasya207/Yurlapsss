@@ -448,7 +448,8 @@ class RaceEngine:
                             remaining_ms=max(0, remaining), threshold_ms=threshold,
                             first_started=p["uid"] == earliest["uid"])
 
-    def catat(self, transponder, *, decoder_ts=None, rssi=None, hit_count=None, dur_us=None, **unused):
+    def catat(self, transponder, *, decoder_ts=None, rssi=None, mer=None,
+              signal=None, hit_count=None, dur_us=None, **unused):
         with self.lock:
             self._pause_if_stale(time.monotonic())
             p = next((p for p in self.peserta if p["transponder"] == transponder), None)
@@ -456,7 +457,8 @@ class RaceEngine:
             entry = dict(transponder=transponder, decoder_timecode=decoder_ts, t=decoder_ts,
                          jam=str(decoder_ts) if decoder_ts is not None else "-",
                          nama=(p["nick"] or p["name"]) if p else (m.get("nick") or m.get("name") or f"TP {transponder}"),
-                         rssi=rssi, hit_count=hit_count, dur_us=dur_us, lap=None, skip=True, kmh=None)
+                         rssi=rssi, mer=mer, signal=signal or {},
+                         hit_count=hit_count, dur_us=dur_us, lap=None, skip=True, kmh=None)
             self.log.insert(0, entry)
             self.log = self.log[:100]
             def reject(reason, kind="ignored"):
@@ -512,7 +514,8 @@ class RaceEngine:
             p["crossing_seq"] = self._crossing_seq
             p["last_crossing_seq"] = self._crossing_seq
             speed = kmh((self.race_track or {}).get("loop_width_m"), dur_us)
-            p["passings"].append(dict(decoder_timecode=decoder_ts, rssi=rssi, hit_count=hit_count,
+            p["passings"].append(dict(decoder_timecode=decoder_ts, rssi=rssi, mer=mer,
+                                      signal=signal or {}, hit_count=hit_count,
                                       pass_duration_us=dur_us, speed_kmh=speed,
                                       lap_ms=lap_ms, origin=origin))
             entry.update(lap=len(p["laps"]), skip=False, kmh=speed, origin=origin,

@@ -107,8 +107,8 @@ class PracticeRecorder:
             "laps_ms": [], "passings": [],
         }
 
-    def record(self, transponder, decoder_ts, *, member=None, rssi=None,
-               hit_count=None, dur_us=None, pass_duration_us=None, now=None):
+    def record(self, transponder, decoder_ts, *, member=None, rssi=None, mer=None,
+               signal=None, hit_count=None, dur_us=None, pass_duration_us=None, now=None):
         with self.lock:
             at = self._now(now)
             def reject(reason):
@@ -164,7 +164,8 @@ class PracticeRecorder:
             driver["passings"].append({
                 "seq": len(driver["laps_ms"]), "at": at,
                 "decoder_timecode": decoder_ts, "lap_ms": lap,
-                "origin": lap is None, "rssi": rssi, "hit_count": hit_count,
+                "origin": lap is None, "rssi": rssi, "mer": mer,
+                "signal": signal or {}, "hit_count": hit_count,
                 "pass_duration_us": duration, "speed_kmh": speed,
             })
             session["last_decoder_ts"] = decoder_ts

@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from app.club import ClubStore
 from app.config import Config
-from app.engine import Engine
+from app.engine import Engine, Passing
 from app.events import default_format
 from app.webapp import AppContext, EventBus, make_handler
 
@@ -127,6 +127,22 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(detail["event"]["name"], "Club Race")
         self.assertEqual(detail["results"], [])
         self.assertEqual(detail["standings"], [])
+
+    def test_state_exposes_decoder_signal_as_percent_score(self):
+        self.engine.decoder_status_message(["S", "1000", "-65", "0", "10", "10"])
+        self.engine.log_pass(
+            Passing(transponder_id=11, rssi=-40, mer=24,
+                    decoder_timecode=1000, hit_count=4),
+            self.engine.driver(11), "start")
+        status, state = self.get("/api/state")
+        self.assertEqual(status, 200)
+        signal = state["decoder"]["signal"]
+        for key in ("percent", "label", "noise", "gain", "level_percent"):
+            self.assertIn(key, signal)
+        self.assertEqual(signal["percent"], 80)
+        self.assertEqual(signal["label"], "Sangat baik")
+        self.assertEqual(signal["noise"]["label"], "Bersih")
+        self.assertNotIn("rssi_percent", signal)
 
     def test_flyer_endpoint_accepts_a_body_above_the_small_json_limit(self):
         # A 5 MB flyer becomes ~6.7 MB of base64.  The generic 1 MB JSON cap

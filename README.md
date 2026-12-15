@@ -37,7 +37,9 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 - **Track**: tambah/edit/hapus, track aktif, lebar loop dalam meter, minimum lap
   time dalam detik. Hasil lama memakai snapshot track dan peserta.
 - **Decoder**: status driver WinUSB dengan tombol **Pasang driver** dan
-  **Periksa ulang**, noise dBFS, gain, diagnostik perangkat, dan passing log.
+  **Periksa ulang**, kualitas sinyal 0–100% dari MER (SNR sebagai cadangan),
+  status noise relatif terhadap sinyal, status gain, diagnostik perangkat, dan
+  passing log.
 - **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
   berurutan, posisi Grid, lap, last lap, finish, best lap global, waktu habis,
   dan sisa waktu 5 menit/1 menit/30 detik/10 detik.

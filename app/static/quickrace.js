@@ -763,14 +763,14 @@ function renderDetail(){
   $('dLapCount').textContent=`${lap.length} lap`;
   const passes=(p.passings||[]).filter(x=>x.lap_ms!=null);
   const passByTime=new Map(passes.map(v=>[v.decoder_timecode,v]));
-  $('dLapList').innerHTML=lap.length?'<div class="table-scroll"><table><thead><tr><th>Lap</th><th>Waktu</th><th>Δ best</th><th>Sumber</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Speed</th></tr></thead><tbody>'+lap.map((ms,i)=>{
+  $('dLapList').innerHTML=lap.length?'<div class="table-scroll"><table><thead><tr><th>Lap</th><th>Waktu</th><th>Δ best</th><th>Sumber</th><th>Sinyal</th><th>Hit</th><th>Passing µs</th><th>Speed</th></tr></thead><tbody>'+lap.map((ms,i)=>{
     const m=meta[i]||{};
     const v=m.source==='estimated'?{}:(m.decoder_timecode!=null?passByTime.get(m.decoder_timecode):passes[i])||{};
     return {ms,i,passing:v,meta:m};
   }).reverse().map(({ms,i,passing:v,meta:m})=>{
     const best=p.best_ms!=null&&Math.round(ms)===Math.round(p.best_ms);
     const delta=p.best_ms==null?'—':best?'Best':`+${((ms-p.best_ms)/1000).toFixed(3)}`;
-    return `<tr><td>L${i+1}</td><td class="${best?'best':'num'}">${fmtLap(ms)}</td><td class="num delta">${delta}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabung</span>':'real'}</td><td>${numeric(v.rssi,1)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`;
+    return `<tr><td>L${i+1}</td><td class="${best?'best':'num'}">${fmtLap(ms)}</td><td class="num delta">${delta}</td><td>${m.source==='estimated'?'<span class="est-tag">estimasi</span>':m.merged_from?'<span class="est-tag merged">gabung</span>':'real'}</td><td>${signalCell(v)}</td><td>${numeric(v.hit_count)}</td><td>${numeric(v.pass_duration_us)}</td><td>${speed(v.speed_kmh)}</td></tr>`;
   }).join('')+'</tbody></table></div>':'<div class="note">Belum ada lap untuk driver ini.</div>';
   $('dGraph').innerHTML=lapChartHtml(p);
 }
@@ -779,7 +779,7 @@ function renderLog(){
   const log=sesi?.log||[];
   $('pLogN').textContent=log.length+' terakhir';
   const labels={origin:'Start clock',lap:'Lap tercatat',finished:'Finish',ignored:'Diabaikan'};
-  $('pLog').innerHTML=log.length?'<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th><th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Waktu decoder</th></tr></thead><tbody>'+log.map(e=>`<tr class="${e.skip?'skip':''}"><td class="nm">${esc(e.nama)}<small>TP ${esc(e.transponder)}</small></td><td title="${esc(e.alasan||'')}">${esc(e.alasan||labels[e.status]||(e.skip?'Diabaikan':'Lap '+e.lap))}</td><td class="num">${numeric(e.rssi,1)}</td><td class="num">${numeric(e.hit_count)}</td><td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')+'</tbody></table></div>':'<div class="note">Belum ada passing pada tampilan ini. Setiap passing, termasuk yang diabaikan, dicatat di sini.</div>';
+  $('pLog').innerHTML=log.length?'<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th><th>Sinyal</th><th>Hit</th><th>Passing µs</th><th>Waktu decoder</th></tr></thead><tbody>'+log.map(e=>`<tr class="${e.skip?'skip':''}"><td class="nm">${esc(e.nama)}<small>TP ${esc(e.transponder)}</small></td><td title="${esc(e.alasan||'')}">${esc(e.alasan||labels[e.status]||(e.skip?'Diabaikan':'Lap '+e.lap))}</td><td class="num">${signalCell(e)}</td><td class="num">${numeric(e.hit_count)}</td><td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')+'</tbody></table></div>':'<div class="note">Belum ada passing pada tampilan ini. Setiap passing, termasuk yang diabaikan, dicatat di sini.</div>';
 }
 
 /* ============================================================================
@@ -814,6 +814,23 @@ function practiceRows(session){
   });
 }
 function numeric(v, decimals=0){return v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(decimals);}
+function signalInfo(value){
+  const signal = value && typeof value.signal === 'object' && value.signal ? value.signal : {};
+  const raw = signal.percent ?? value?.signal_percent;
+  const percent = raw == null || !Number.isFinite(Number(raw))
+    ? null : Math.max(0, Math.min(100, Math.round(Number(raw))));
+  return {signal, percent};
+}
+function signalCell(value){
+  const {signal, percent} = signalInfo(value);
+  if(percent == null) return '—';
+  return `<span class="signal-score ${esc(signal.level || 'unknown')}" title="${esc(signal.label || '')}">${percent}%</span>`;
+}
+function noiseStability(values){
+  const clean = (values || []).filter(v => Number.isFinite(Number(v))).slice(-12).map(Number);
+  if(clean.length < 3) return '—';
+  return Math.max(...clean) - Math.min(...clean) > 6 ? 'Berubah' : 'Stabil';
+}
 function practiceDetail(item, tp){
   const d=practiceRows(item).find(row=>String(row.tp)===String(tp));if(!d)return;
   reportRaceId=null;
@@ -822,7 +839,7 @@ function practiceDetail(item, tp){
   const passes=d.passings.length?d.passings:d.lapTimes.map((ms,i)=>({seq:i+1,lap_ms:ms}));
   $('sesiBody').innerHTML=`<div class="practice-detail-banner"><b>${esc(d.fullName)} · TP ${esc(d.tp)}</b><span>Practice hanya terlihat oleh pemilik akun. Practice tidak masuk rekor race track.</span></div>
     <div class="metrics practice-metrics">${[['Laps',d.laps],['Total time',fmtLap(d.total)],['Best lap',fmtLap(d.best)],['Top3 avg',fmtLap(d.top3)],['Top3 consecutive',fmtLap(d.cons)],['P80 avg',fmtLap(d.p80)],['Consistency',d.consistency==null?'—':d.consistency.toFixed(1)+'%'],['Top speed',speed(d.topSpeed)]].map(([label,value])=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`).join('')}</div>
-    <h3>Detail setiap lap</h3><div class="report-table"><table><thead><tr><th>Lap</th><th>Waktu lap</th><th>Selisih best</th><th>Waktu passing</th><th>RSSI · dB</th><th>Hit</th><th>Passing · µs</th><th>Speed</th></tr></thead><tbody>${passes.map((p,i)=>`<tr><td>${p.origin?'Start':p.seq??i+1}</td><td class="${p.lap_ms===d.best?'best':'num'}">${fmtLap(p.lap_ms)}</td><td class="num">${p.lap_ms!=null&&d.best!=null?'+'+((p.lap_ms-d.best)/1000).toFixed(3):'—'}</td><td class="num">${p.at?esc(fmtTgl(p.at)):p.decoder_timecode!=null?numeric(p.decoder_timecode)+' ms':'—'}</td><td class="num">${numeric(p.rssi,1)}</td><td class="num">${numeric(p.hit_count)}</td><td class="num">${numeric(p.pass_duration_us)}</td><td class="num">${speed(p.speed_kmh)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Passing pertama membuka clock. Menunggu lap pertama.</td></tr>'}</tbody></table></div>`;
+    <h3>Detail setiap lap</h3><div class="report-table"><table><thead><tr><th>Lap</th><th>Waktu lap</th><th>Selisih best</th><th>Waktu passing</th><th>Sinyal</th><th>Hit</th><th>Passing · µs</th><th>Speed</th></tr></thead><tbody>${passes.map((p,i)=>`<tr><td>${p.origin?'Start':p.seq??i+1}</td><td class="${p.lap_ms===d.best?'best':'num'}">${fmtLap(p.lap_ms)}</td><td class="num">${p.lap_ms!=null&&d.best!=null?'+'+((p.lap_ms-d.best)/1000).toFixed(3):'—'}</td><td class="num">${p.at?esc(fmtTgl(p.at)):p.decoder_timecode!=null?numeric(p.decoder_timecode)+' ms':'—'}</td><td class="num">${signalCell(p)}</td><td class="num">${numeric(p.hit_count)}</td><td class="num">${numeric(p.pass_duration_us)}</td><td class="num">${speed(p.speed_kmh)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Passing pertama membuka clock. Menunggu lap pertama.</td></tr>'}</tbody></table></div>`;
   $('sesiPdf').style.display='none';$('modalSesi').hidden=false;
 }
 function renderPractice(){
@@ -1671,7 +1688,26 @@ async function segarkanDecoder(){
     $('decLed').textContent = decOnline ? '● Data diterima' : manager.running ? '● Proses aktif · belum ada data' : '○ Tidak terhubung';
     $('decLed').style.color = decOnline ? '#168657' : '#9b6a19';
     $('decRate').textContent = (d.counters || {}).P || 0;
-    $('decNoise').textContent = decOnline && Number.isFinite(status.noise_power) ? status.noise_power.toFixed(1) : '—';
+    const allPasses = d.passes || [];
+    const signal = d.signal || (allPasses.length ? allPasses[allPasses.length - 1].signal : null) || {};
+    const signalPercent = Number.isFinite(Number(signal.percent))
+      ? Math.max(0, Math.min(100, Math.round(Number(signal.percent)))) : null;
+    $('decSignal').textContent = signalPercent == null ? '—' : signalPercent + '%';
+    $('decSignalLabel').textContent = signal.label || (signalPercent == null ? 'Menunggu passing' : '');
+    $('decSignalSource').textContent = signal.source === 'snr' ? 'SNR' : 'MER';
+    $('decSignalBar').style.width = (signalPercent == null ? 0 : signalPercent) + '%';
+    $('decSignalBar').className = signal.level || 'unknown';
+    const noiseLabel = signal.noise?.label || '—';
+    const noiseStable = signal.noise?.stable || noiseStability((d.noise_history || []).map(x => x.noise));
+    $('decNoise').textContent = noiseLabel;
+    $('decNoiseStable').textContent = noiseStable;
+    const gainLabel = signal.gain?.label || '—';
+    $('decGainState').textContent = gainLabel;
+    const levelPercent = Number.isFinite(Number(signal.level_percent))
+      ? Math.round(Number(signal.level_percent)) : null;
+    $('gainHealth').textContent = signal.gain
+      ? gainLabel + (levelPercent == null ? '' : ' · Level ' + levelPercent + '%')
+      : 'Menunggu passing untuk menilai gain.';
     $('decDiagnostic').textContent = decOnline
       ? `Menerima passing · ${d.counters.P || 0} terbaca`
       : manager.running ? 'Menunggu passing dari YurLaps Decoder.'
@@ -1682,15 +1718,15 @@ async function segarkanDecoder(){
     if(document.activeElement !== $('gainRange') && !gainSibuk){$('gainRange').value=g;$('gainVal').textContent=g.toFixed(1)+' dB';}
     $('gainRange').disabled = sedangJalan() || !d.selected_serial;
     $('btnDecStart').disabled = sedangJalan() || !d.selected_serial;
-    const passes = (d.passes || []).slice().reverse();
+    const passes = allPasses.slice().reverse();
     $('decLogN').textContent = passes.length + ' terakhir';
     $('decLogBody').innerHTML = passes.map(p=>`<tr><td class="mono">${esc(p.transponder_id)}</td><td class="nm">${esc(p.driver || 'Belum terdaftar')}</td>
-      <td class="num r">${p.rssi == null ? '—' : Number(p.rssi).toFixed(1)}</td>
+      <td class="num r">${signalCell(p)}</td>
       <td class="num r">${p.hit_count ?? '—'}</td><td class="num r">${p.pass_duration_us ?? '—'}</td>
       <td class="num r">${p.decoder_timecode ?? '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Belum ada passing. Transponder yang belum terdaftar juga akan muncul di sini.</td></tr>';
     const values = (d.noise_history || []).map(x=>x.noise).filter(Number.isFinite);
     if(values.length){const low=Math.min(...values)-2, high=Math.max(...values)+2;
-      $('noiseChart').innerHTML=`<text x="8" y="18" fill="#64748b" font-size="11">${high.toFixed(1)} dBFS</text><text x="8" y="102" fill="#64748b" font-size="11">${low.toFixed(1)} dBFS</text><polyline fill="none" stroke="#278bc7" stroke-width="2" points="${values.map((v,i)=>`${80+i*800/Math.max(1,values.length-1)},${100-(v-low)/(high-low)*90}`).join(' ')}"/>`;
+      $('noiseChart').innerHTML=`<polyline fill="none" stroke="#278bc7" stroke-width="2" points="${values.map((v,i)=>`${80+i*800/Math.max(1,values.length-1)},${100-(v-low)/(high-low)*90}`).join(' ')}"/>`;
     }else $('noiseChart').innerHTML='<text x="20" y="60" fill="#64748b">Belum ada status noise dari decoder</text>';
   }catch(e){$('decDiagnostic').textContent=e.message;}finally{decoderBusy=false;}
 }
@@ -4470,11 +4506,11 @@ function eventTimingLog(stage){
   if(!log.length)
     return '<div class="note">Belum ada passing. Tekan Start, lalu driver melewati garis.</div>';
   return '<div class="table-scroll"><table><thead><tr><th>Driver / TP</th><th>Status</th>'
-    + '<th>RSSI</th><th>Hit</th><th>Passing µs</th><th>Waktu decoder</th></tr></thead><tbody>'
+    + '<th>Sinyal</th><th>Hit</th><th>Passing µs</th><th>Waktu decoder</th></tr></thead><tbody>'
     + log.map(e => `<tr class="${e.skip ? 'skip' : ''}"><td class="nm">${esc(e.nama)}`
       + `<small>TP ${esc(e.transponder)}</small></td>`
       + `<td title="${esc(e.alasan || '')}">${esc(e.alasan || (e.skip ? 'Diabaikan' : 'Lap ' + e.lap))}</td>`
-      + `<td class="num">${numeric(e.rssi, 1)}</td><td class="num">${numeric(e.hit_count)}</td>`
+      + `<td class="num">${signalCell(e)}</td><td class="num">${numeric(e.hit_count)}</td>`
       + `<td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')
     + '</tbody></table></div>';
 }

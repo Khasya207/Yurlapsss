@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .config import APP_VERSION, Config
+from .signal_quality import signal_metrics
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +549,12 @@ class Engine:
             return 0
         return p.decoder_timecode - d.last_pass_ts
 
+    def _signal_for(self, rssi, mer) -> dict:
+        """Attach the shared display score while keeping raw decoder values."""
+        noise = (self.decoder_status or {}).get("noise_power")
+        values = [item[1] for item in list(self.noise_history)[-12:]]
+        return signal_metrics(rssi, mer, noise, values)
+
     def log_pass(self, p: Passing, driver: "Driver", kind: str,
                  lap_ms: Optional[int] = None, seq: Optional[int] = None,
                  note: str = "") -> dict:
@@ -567,6 +574,7 @@ class Engine:
             "seq": seq,
             "lap_ms": lap_ms,
             "note": note,
+            "signal": self._signal_for(p.rssi, p.mer),
             "raw": p.raw,
         }
         self.pass_log.append(entry)
@@ -676,6 +684,8 @@ class Engine:
                 "noise_history": [{"t": t, "noise": n, "dc": dc, "jitter": j, "frames": f}
                                   for (t, n, dc, j, f) in list(self.noise_history)[-120:]],
                 "passes": list(self.pass_log)[-60:],
+                "signal": (self.pass_log[-1].get("signal")
+                           if self.pass_log else None),
                 "counters": dict(self.pass_counters),
                 "last_passing_at": self.last_passing_at,
             },

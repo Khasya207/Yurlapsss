@@ -34,7 +34,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Publish Event | Backend menolak publish bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. UI publish tetap tersembunyi | app/events.py, app/webapp.py |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
-| Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, noise dBFS, gain, log ID/nama/RSSI/hit/passing time | app/decoder_manager.py, app/main.py |
+| Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, kualitas sinyal persen (MER, SNR cadangan), status noise/gain, log ID/nama/sinyal/hit/passing time | app/decoder_manager.py, app/main.py |
 | Driver WinUSB | Kartu status di halaman Decoder menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** memanggil wdi-simple (UAC), decoder dijeda lalu dicoba ulang. Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama menampilkan notifikasi bila decoder belum terhubung dan menawarkan pemasangan bila driver belum ada. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, bukan path vendor lama | desktop/build/driver.nsh, installer/stintlab.iss, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |

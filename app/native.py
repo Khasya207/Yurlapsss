@@ -372,11 +372,15 @@ class YurLapsWindow:
         metric.pack(side="left", padx=(14, 0))
         mi = tk.Frame(metric, bg=C["card"])
         mi.pack(padx=18, pady=16, anchor="w")
-        tk.Label(mi, text="NOISE", bg=C["card"], fg=C["muted2"],
+        tk.Label(mi, text="KUALITAS SINYAL", bg=C["card"], fg=C["muted2"],
                  font=self.f_cap).pack(anchor="w")
-        self.lbl_noise = tk.Label(mi, text="—  dBFS", bg=C["card"], fg=C["ink"],
-                                  font=self.f_big)
-        self.lbl_noise.pack(anchor="w")
+        self.lbl_signal = tk.Label(mi, text="—", bg=C["card"], fg=C["ink"],
+                                   font=self.f_big)
+        self.lbl_signal.pack(anchor="w")
+        self.lbl_signal_sub = tk.Label(mi, text="Menunggu passing", bg=C["card"],
+                                       fg=C["muted"], font=self.f_small,
+                                       anchor="w", justify="left")
+        self.lbl_signal_sub.pack(anchor="w")
 
         # gain
         gcard = self._card(page, fill="x", padx=26, pady=(14, 0))
@@ -403,6 +407,10 @@ class YurLapsWindow:
                            command=lambda v=g: self._set_gain(v))
             b.pack(side="left", padx=(0, 5))
             self._preset_btns[g] = b
+        self.lbl_gain_state = tk.Label(
+            gcard, text="Menunggu passing untuk menilai gain.",
+            bg=C["card"], fg=C["muted"], font=self.f_small)
+        self.lbl_gain_state.pack(anchor="w", padx=18)
         tk.Label(gcard, text="Lepas slider → YurLaps Decoder dijalankan ulang "
                              "dengan gain baru.", bg=C["card"], fg=C["muted"],
                  font=self.f_small).pack(anchor="w", padx=18, pady=(0, 12))
@@ -417,12 +425,12 @@ class YurLapsWindow:
                           "terakhir", bg=C["card"], fg=C["muted"],
                  font=self.f_small).pack(side="right")
 
-        cols = ("id", "ts", "rssi", "dur")
+        cols = ("id", "ts", "signal", "dur")
         self.tv_passes = ttk.Treeview(lcard, columns=cols, show="headings",
                                       style="Yur.Treeview", height=7)
         for c, text, width, anchor in (("id", "ID", 300, "w"),
                                        ("ts", "TIMESTAMP DECODER (MS)", 240, "w"),
-                                       ("rssi", "RSSI", 110, "e"),
+                                       ("signal", "SINYAL", 110, "e"),
                                        ("dur", "PASSING", 110, "e")):
             self.tv_passes.heading(c, text=text)
             self.tv_passes.column(c, width=width, anchor=anchor,
@@ -513,8 +521,24 @@ class YurLapsWindow:
                else (mgr.get("message") or "YurLaps Decoder belum terhubung"))
         self.lbl_state_sub.configure(text=sub[:110])
 
-        noise = self.engine.noise_history[-1][1] if self.engine.noise_history else None
-        self.lbl_noise.configure(text=f"{_fmt_num(noise, 1)}  dBFS")
+        signal = (self.engine.pass_log[-1].get("signal")
+                  if self.engine.pass_log else None) or {}
+        percent = signal.get("percent")
+        noise = signal.get("noise") or {}
+        gain = signal.get("gain") or {}
+        self.lbl_signal.configure(
+            text=f"{percent}%" if percent is not None else "—")
+        if percent is None:
+            self.lbl_signal_sub.configure(text="Menunggu passing")
+        else:
+            self.lbl_signal_sub.configure(
+                text=f"{signal.get('label') or '—'} · Noise "
+                     f"{noise.get('label') or '—'} · "
+                     f"{noise.get('stable') or '—'}")
+        self.lbl_gain_state.configure(
+            text="Gain: " + (gain.get("label") or "—") +
+                 (f" · Level {signal.get('level_percent')}%"
+                  if signal.get("level_percent") is not None else ""))
         self.lbl_conn.configure(text="Decoder terhubung" if online
                                 else "Decoder offline")
 
@@ -525,9 +549,10 @@ class YurLapsWindow:
             who = f"{p['transponder_id']} · {named}" if named else str(p["transponder_id"])
             ts = p.get("decoder_timecode")
             dur = p.get("pass_duration_us")
+            value = (p.get("signal") or {}).get("percent")
             self.tv_passes.insert("", "end", values=(
                 who, f"{ts} ms" if ts is not None else "—",
-                _fmt_num(p.get("rssi")),
+                f"{value}%" if value is not None else "—",
                 f"{_fmt_num((dur or 0) / 1000, 1)} ms" if dur else "—"))
         if passes:
             self.empty_passes.place_forget()

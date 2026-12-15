@@ -779,13 +779,29 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 #view-decoder .stat .cell:nth-child(-n+2) { border-bottom: 1px solid #35546a; }
 #view-decoder .stat .cell span { color: #b9d1de; font-size: 11px; }
 #view-decoder .stat .cell b { color: #fff; font-size: 22px; }
+#view-decoder .stat .cell small { display: block; margin-top: 4px; color: #b9d1de !important; font-size: 11px; }
 #view-decoder .stat .cell .led { color: #e9f5fa !important; font-size: 14px; }
 #view-decoder .stat .cell .led i { box-shadow: 0 0 0 3px rgba(36, 204, 145, .17); }
 .decoder-signal { min-width: 0; padding: 17px 18px 8px; }
 .decoder-signal-title { color: var(--ink); font-size: 13px; font-weight: 700; }
 .decoder-signal-title span { color: var(--muted); font-size: 11px; font-weight: 500; }
+.decoder-signal-value { display: flex; align-items: baseline; gap: 10px; margin-top: 7px; }
+.decoder-signal-value b { color: var(--ink); font: 800 38px 'Cascadia Mono',Consolas,monospace; line-height: 1; }
+.decoder-signal-value span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.signal-meter { height: 8px; margin: 10px 0 2px; overflow: hidden; border-radius: 999px; background: #e5edf3; }
+.signal-meter i { display: block; width: 0; height: 100%; border-radius: inherit; background: #2f8fbf; transition: width .25s ease, background .25s ease; }
+.signal-meter i.good { background: #12b76a; }
+.signal-meter i.fair { background: #2f8fbf; }
+.signal-meter i.warn { background: #d99a2b; }
+.signal-meter i.bad { background: #d64545; }
+.signal-score { font-weight: 700; font-variant-numeric: tabular-nums; }
+.signal-score.good { color: #168657; }
+.signal-score.fair { color: #2478a5; }
+.signal-score.warn { color: #a66a13; }
+.signal-score.bad { color: #b33a3a; }
+.decoder-signal-chart-label { margin-top: 8px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 #decDiagnostic { margin-top: 5px; min-height: 20px; }
-#noiseChart { display: block; width: 100%; height: 100px; margin-top: 10px; background: #f5f9fb; }
+#noiseChart { display: block; width: 100%; height: 86px; margin-top: 4px; background: #f5f9fb; }
 .decoder-controls { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: 14px; margin-bottom: 14px; }
 .driver-card {
   display: flex;

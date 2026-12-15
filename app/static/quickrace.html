@@ -956,12 +956,18 @@
       <div class="stat">
         <div class="cell"><span>Status</span><div style="margin-top:7px"><span class="led" id="decLed"><i></i>menunggu</span></div></div>
         
-        <div class="cell"><span>Gain</span><b id="decGain">—</b></div>
+        <div class="cell"><span>Gain</span><b id="decGain">—</b><small id="decGainState" class="note">—</small></div>
         <div class="cell"><span>Passing diterima</span><b id="decRate">0</b></div>
-        <div class="cell"><span>Noise decoder · dBFS</span><b id="decNoise">—</b></div>
+        <div class="cell"><span>Noise</span><b id="decNoise">—</b><small id="decNoiseStable" class="note">—</small></div>
       </div>
-      <div class="big decoder-signal"><div class="decoder-signal-title">Sinyal penerima <span>dBFS</span></div><div class="note" id="decDiagnostic">Menunggu YurLaps Decoder…</div>
-        <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg></div>
+      <div class="big decoder-signal">
+        <div class="decoder-signal-title">Kualitas sinyal <span id="decSignalSource">MER</span></div>
+        <div class="decoder-signal-value"><b id="decSignal">—</b><span id="decSignalLabel">Menunggu passing</span></div>
+        <div class="signal-meter"><i id="decSignalBar"></i></div>
+        <div class="note" id="decDiagnostic">Menunggu YurLaps Decoder…</div>
+        <div class="decoder-signal-chart-label">Riwayat noise</div>
+        <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg>
+      </div>
       </div>
       <div class="driver-card" id="driverCard" data-state="checking">
         <span class="driver-dot" id="driverDot" aria-hidden="true"></span>
@@ -989,6 +995,7 @@
             <span class="note" id="gainStatus">dibaca dari pengaturan</span>
           </div>
           <input type="range" id="gainRange" min="0" max="49.6" step="0.1" value="20">
+          <div class="note" id="gainHealth" style="margin-top:10px">Menunggu passing untuk menilai gain.</div>
         </div>
       </div>
       </div>
@@ -996,7 +1003,7 @@
         <div class="big decoder-passing">
           <div class="big-bar"><span>Lintasan terakhir</span><span style="margin-left:auto" id="decLogN">0</span></div>
           <div class="decoder-scroll"><table><thead><tr><th>Transponder</th><th>Pembalap</th>
-            <th class="r">RSSI · dB</th><th class="r">Hit</th><th class="r" style="text-transform:none">Passing · µs</th><th class="r">Timestamp · ms</th></tr></thead>
+            <th class="r">Sinyal</th><th class="r">Hit</th><th class="r" style="text-transform:none">Passing · µs</th><th class="r">Timestamp · ms</th></tr></thead>
             <tbody id="decLogBody"></tbody></table></div>
         </div>
         <div>

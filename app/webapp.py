@@ -260,13 +260,16 @@ class AppContext:
                     practice_result = self.practice.record(
                         event.get("transponder_id"), event.get("decoder_timecode"),
                         member=member,
-                        rssi=event.get("rssi"), hit_count=event.get("hit_count"),
+                        rssi=event.get("rssi"), mer=event.get("mer"),
+                        signal=event.get("signal"), hit_count=event.get("hit_count"),
                         dur_us=event.get("pass_duration_us"),
                     )
                     self._maybe_persist_practice()
                 result = None if capturing else self.race.catat(event["transponder_id"],
                                          decoder_ts=event.get("decoder_timecode"),
-                                         rssi=event.get("rssi"), hit_count=event.get("hit_count"),
+                                         rssi=event.get("rssi"), mer=event.get("mer"),
+                                         signal=event.get("signal"),
+                                         hit_count=event.get("hit_count"),
                                          dur_us=event.get("pass_duration_us"))
                 # One authoritative event per raw decoder passing.  The UI
                 # uses this for the immediate beep in both practice and race;

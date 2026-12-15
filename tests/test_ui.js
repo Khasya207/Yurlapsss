@@ -128,6 +128,33 @@ test('practice flattens session drivers and uses immutable names, real top speed
  const rows=p.practiceRows(session);assert.equal(rows[0].name,'Irul');assert.equal(rows[0].topSpeed,26.4);assert.equal(rows[0].top3,null);assert.equal(rows[0].laps,2);
  session.drivers[0].laps_ms.push(9000);assert.equal(p.practiceRows(session)[0].top3,10000);
 });
+test('signal quality renders as a percent score and RSSI never becomes one',()=>{
+ const p=pure(['signalInfo','signalCell','noiseStability','numeric'],{esc:s=>String(s==null?'':s)});
+ assert.match(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),/80%/);
+ assert.match(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),/signal-score good/);
+ assert.match(p.signalCell({signal:{percent:0,label:'Buruk',level:'bad'}}),/>0%</);
+ assert.equal(p.signalCell({signal:{percent:null}}),'—');
+ assert.equal(p.signalCell({rssi:-25,hit_count:6}),'—','RSSI tidak boleh menjadi persentase');
+ assert.equal(p.noiseStability([-70,-69,-70]),'Stabil');
+ assert.equal(p.noiseStability([-70,-61,-69]),'Berubah');
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['decSignal','decSignalLabel','decSignalSource','decSignalBar','decNoise','decNoiseStable','decGainState','gainHealth'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/Kualitas sinyal/);
+ assert.doesNotMatch(html,/Sinyal penerima <span>dBFS/);
+ assert.doesNotMatch(html,/RSSI/);
+});
+test('race log shows the signal score instead of an RSSI column',async()=>{
+ const h=appHarness({log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,
+  signal:{percent:75,label:'Baik',level:'good'},hit_count:6,dur_us:90000,decoder_timecode:1234}]});
+ for(let i=0;i<12;i++)await settle();
+ const html=h.nodes.get('pLog').innerHTML;
+ assert.match(html,/Sinyal/);
+ assert.match(html,/75%/);
+ assert.match(html,/signal-score good/);
+ assert.doesNotMatch(html,/RSSI/);
+ assert.doesNotMatch(html,/-25\.0/);
+});
 test('race controls enforce finish then explicit reset and lock paused settings',()=>{
  const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
  const p=pure(['renderTombol'],{$,sesi:{status:'live'},state:{presetId:'p',peserta:[{}]},trackAktif:()=>({id:'t'}),SVG_PLAY:''});
