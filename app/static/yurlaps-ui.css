@@ -1552,6 +1552,26 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .ev-tb-row select { flex: 1; min-width: 0; min-height: 34px; padding: 6px 8px; }
 .ev-tb-row .btn { min-width: 32px; min-height: 32px; padding: 4px 7px; }
 .ev-tb .note { margin: 3px 0 0; }
+.ev-points-preview {
+  margin: 8px 0 0; padding: 8px 10px; border: 1px dashed #cfdde6;
+  border-radius: 8px; background: #f8fbfc; color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+}
+.ev-points-editor { display: grid; gap: 9px; margin-top: 10px; }
+.ev-points-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ev-points-grid label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ev-points-grid span { color: var(--muted); font-size: 9.5px; font-weight: 800; letter-spacing: .3px; }
+.ev-points-grid input {
+  width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid #c6d6e0;
+  border-radius: 8px; background: #fff; color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+}
+.ev-points-grid input:focus {
+  outline: none; border-color: #61a9c9; box-shadow: 0 0 0 3px rgba(12, 131, 179, .12);
+}
+.ev-points-grid input:disabled { background: #f4f7f9; color: var(--muted); }
+.ev-points-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ev-points-actions .btn { min-height: 30px; }
 .ev-advanced { margin-top: 10px; border-top: 1px dashed var(--line); }
 .ev-advanced summary {
   padding: 11px 0 2px; color: #35576b; font-size: 12px; font-weight: 700; cursor: pointer;
@@ -1877,6 +1897,7 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 }
 @media (max-width: 720px) {
   .ev-form.two, .ev-form.three { grid-template-columns: 1fr; }
+  .ev-points-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ev-snapshot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ev-class-head, .ev-toolbar { align-items: flex-start; flex-direction: column; }
   .ev-toolbar-actions { width: 100%; }

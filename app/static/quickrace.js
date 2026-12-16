@@ -290,7 +290,10 @@ $('modalConfirm').addEventListener('click', event => {
   if(event.target === $('modalConfirm')) cancelConfirm();
 });
 document.addEventListener('visibilitychange', () => {
-  if(document.visibilityState === 'visible') setTimeout(refocusWindow, 80);
+  if(document.visibilityState === 'visible'){
+    setTimeout(refocusWindow, 80);
+    setTimeout(() => { refreshOpenEvent(); }, 200);
+  }
 });
 function showError(msg){
   const box = $('errorBanner');
@@ -3037,6 +3040,7 @@ function eventClampPhase(phase){
   }
   if(!['snake','block','random'].includes(groups.distribution))
     groups.distribution = phase.kind === 'final' ? 'block' : 'snake';
+  if(!['fill','even'].includes(groups.sizing)) groups.sizing = 'fill';
   if(phase.kind === 'final'){
     groups.distribution = 'block';
     groups.reseed = 'none';
@@ -3052,10 +3056,35 @@ function eventClampPhase(phase){
   }
   phase.points = phase.points || {};
   phase.points.winner = String(phase.points.winner ?? 0) === '1' ? 1 : 0;
+  phase.points.basis = phase.kind === 'qualifying'
+    && phase.points.basis === 'group' ? 'group' : 'round';
+  phase.points.table = (Array.isArray(phase.points.table) ? phase.points.table : [])
+    .slice(0, 100)
+    .map(value => {
+      const number = Number(value);
+      return Number.isFinite(number) && number >= 0 ? number : 0;
+    });
   if(!['last','penalty'].includes(phase.points.dnq_mode)) phase.points.dnq_mode = 'last';
   if(phase.points.dnq_points != null && phase.points.dnq_points !== '')
     phase.points.dnq_points = Math.max(0, Number(phase.points.dnq_points) || 0);
   else phase.points.dnq_points = null;
+}
+function eventIfmarTable(winner, count){
+  const table = [];
+  for(let index = 0; index < count; index += 1)
+    table.push(index === 0 ? Number(winner) || 0 : index + 1);
+  return table;
+}
+function eventPointsMode(points){
+  return Array.isArray(points?.table) && points.table.length
+    ? 'custom'
+    : (String(points?.winner ?? 0) === '1' ? 'ifmar1' : 'ifmar0');
+}
+function eventPointsSummary(phase){
+  const points = phase?.points || {};
+  if(Array.isArray(points.table) && points.table.length)
+    return 'Tabel kustom · ' + points.table.length + ' posisi';
+  return String(points.winner ?? 0) === '1' ? '1, 2, 3, …' : '0, 2, 3, …';
 }
 
 function eventAllStagesSaved(event){
@@ -3268,6 +3297,25 @@ async function muatEventPage(){
       try { await reloadCurrentEvent(true); } catch(e) { renderEventDetail(); }
     }
   }
+}
+/* Website registrations are merged by the cloud worker every ~10 seconds.
+   Refresh the open Event and the list at the same cadence so a new entry
+   appears without closing the Event.  Never refresh while the operator is
+   editing, has a dialog open, or is timing a stage. */
+async function refreshOpenEvent(){
+  if(document.visibilityState === 'hidden') return;
+  const view = $('view-event');
+  if(!view || view.style.display === 'none') return;
+  if(DATA.eventDirty || DATA.eventBusy) return;
+  if(document.querySelector('.modal:not([hidden])')) return;
+  const pane = $('eventDetailPane');
+  if(pane && !pane.hidden){
+    if(DATA.eventTab === 'timing') return;
+    const active = document.activeElement;
+    if(active && pane.contains(active)
+        && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+  }
+  try { await muatEventPage(); } catch(e) { /* keep the current view */ }
 }
 function defaultEventLocation(track){
   const source = (track && track.location) || {};
@@ -3703,6 +3751,10 @@ function eventPhaseSeeding(event, phase, index, lock){
         ? `<label class="ev-field"><span>Jumlah grup ${evHelp('Jumlah grup tetap untuk setiap ronde.')}</span>
             ${evNumber(`format.phases.${index}.groups.count`, groups.count, {min:1,max:26,disabled:lock,rerender:true})}</label>`
         : `<div class="ev-readonly"><span>Jumlah grup</span><b>${esc(auto || 'Mengikuti peserta')}</b></div>`}
+      ${bump ? '' : `<label class="ev-field"><span>Pembagian grup ${evHelp('Isi grup awal: grup A diisi sampai batas max dulu, sisanya ke grup berikutnya. Bagi rata: jumlah driver diseimbangkan antar grup.')}</span>
+        <select data-evt="format.phases.${index}.groups.sizing" ${lock ? 'disabled' : ''}>
+          ${evOptions([['fill','Isi grup awal'],['even','Bagi rata']], groups.sizing || 'fill')}
+        </select></label>`}
     </div>
     ${phase.kind === 'qualifying' ? `
     <div class="ev-form three">
@@ -3744,23 +3796,53 @@ function eventPhaseSeeding(event, phase, index, lock){
 
 function eventPhaseScoring(phase, index, lock){
   const points = phase.points || {};
-  const winner = String(points.winner ?? 0) === '1' ? '1' : '0';
+  const isQualifying = phase.kind === 'qualifying';
   const mode = points.dnq_mode === 'penalty' ? 'penalty' : 'last';
+  const tableMode = eventPointsMode(points);
+  const table = Array.isArray(points.table) ? points.table : [];
+  const basis = points.basis === 'group' ? 'group' : 'round';
+  const preview = eventIfmarTable(points.winner, 10)
+    .map((value, position) => 'P' + (position + 1) + '=' + value).join('  ');
+  const editor = tableMode === 'custom' ? `
+    <div class="ev-points-editor">
+      <div class="ev-points-grid">${table.map((value, row) => `
+        <label><span>P${row + 1}</span>
+          <input type="number" min="0" max="100000" step="any"
+            data-evt="format.phases.${index}.points.table.${row}"
+            data-evt-rerender="1" value="${esc(value)}" ${lock ? 'disabled' : ''}>
+        </label>`).join('')}</div>
+      <div class="ev-points-actions">
+        <button class="btn xs" type="button" data-ev-points-add="${index}"
+          ${lock || table.length >= 100 ? 'disabled' : ''}>+ 5 posisi</button>
+        <button class="btn xs" type="button" data-ev-points-remove="${index}"
+          ${lock || table.length <= 5 ? 'disabled' : ''}>− 5 posisi</button>
+        <button class="btn xs" type="button" data-ev-points-reset="${index}"
+          ${lock ? 'disabled' : ''}>Isi ulang IFMAR</button>
+      </div>
+      <p class="note">Posisi setelah P${table.length} memakai poin terakhir (${esc(table[table.length - 1] ?? 0)}). Tabel maksimal 100 posisi.</p>
+    </div>` : `<p class="ev-points-preview">${esc(preview)}</p>`;
   return `
     <div class="ev-form three">
-      <label class="ev-field"><span>Poin juara ronde ${evHelp('0 memakai tabel IFMAR: juara 0, kedua 2, ketiga 3, dan seterusnya. 1 memakai 1, 2, 3, dan seterusnya.')}</span>
-        <select data-evt="format.phases.${index}.points.winner" ${lock ? 'disabled' : ''}>
-          ${evOptions([['0','0 (IFMAR)'],['1','1']], winner)}
+      <label class="ev-field"><span>Tabel poin ${evHelp('IFMAR 0: 0, 2, 3, 4, … IFMAR 1: 1, 2, 3, 4, … Kustom: isi poin tiap posisi, misalnya 100, 90, 80, …')}</span>
+        <select data-ev-points-mode="${index}" ${lock ? 'disabled' : ''}>
+          ${evOptions([['ifmar0','IFMAR 0'],['ifmar1','IFMAR 1'],['custom','Kustom']], tableMode)}
         </select></label>
+      ${isQualifying
+        ? `<label class="ev-field"><span>Basis poin ${evHelp('Gabungan per ronde: semua grup dalam satu ronde disatukan lalu diberi poin. Per grup: setiap grup dinilai sendiri; juara tiap grup mendapat poin juara.')}</span>
+            <select data-evt="format.phases.${index}.points.basis" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
+              ${evOptions([['round','Gabungan per ronde'],['group','Per grup']], basis)}
+            </select></label>`
+        : `<div class="ev-readonly"><span>Basis poin</span><b>Klasemen gabungan final</b></div>`}
       <label class="ev-field"><span>DNQ / DNS ${evHelp('Posisi terakhir: semua peserta yang gagal mendapat poin yang sama, yaitu poin posisi paling belakang. Poin penalti: semua mendapat angka tetap.')}</span>
         <select data-evt="format.phases.${index}.points.dnq_mode" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
           ${evOptions([['last','Posisi terakhir'],['penalty','Poin penalti']], mode)}
         </select></label>
-      ${mode === 'penalty'
-        ? `<label class="ev-field"><span>Poin penalti ${evHelp('Angka yang diberikan ke semua DNQ/DNS. Kosongkan untuk memakai poin posisi paling belakang.')}</span>
-            ${evNumber(`format.phases.${index}.points.dnq_points`, points.dnq_points, {min:0,max:100000,disabled:lock})}</label>`
-        : `<div class="ev-readonly"><span>Poin DNQ</span><b>Poin posisi terakhir</b></div>`}
-    </div>`;
+    </div>
+    ${mode === 'penalty'
+      ? `<div class="ev-form"><label class="ev-field"><span>Poin penalti ${evHelp('Angka yang diberikan ke semua DNQ/DNS. Kosongkan untuk memakai poin posisi paling belakang.')}</span>
+          ${evNumber(`format.phases.${index}.points.dnq_points`, points.dnq_points, {min:0,max:100000,disabled:lock})}</label></div>`
+      : ''}
+    ${editor}`;
 }
 
 function renderEventPhase(event, phase, index, lock){
@@ -3779,7 +3861,10 @@ function renderEventPhase(event, phase, index, lock){
       <div><b>${esc(phase.name || eventPhaseKindLabel(phase.kind))}</b>
         <span>${bump
           ? 'Final bertingkat: jalankan dari bawah, bumper start di belakang'
-          : isFinal ? 'Grid dan grup dari klasemen kualifikasi' : 'Semua grup digabung per ronde'}</span></div>
+          : isFinal ? 'Grid dan grup dari klasemen kualifikasi'
+          : (phase.points?.basis === 'group'
+              ? 'Tiap grup dinilai sendiri per ronde'
+              : 'Semua grup digabung per ronde')}</span></div>
       <span class="ev-pill">${Number(phase.sessions) || 1} ${isFinal ? 'leg' : 'ronde'}${bump ? ' · bump ' + (Number(phase.bump_up?.count) || 1) : ''}${Number(phase.drop?.worst) ? ' · drop ' + Number(phase.drop.worst) : ''}</span>
     </div>
     <div class="ev-phase-body">
@@ -3789,12 +3874,12 @@ function renderEventPhase(event, phase, index, lock){
             ? 'Final bump-up memakai 1 leg per tingkat. Hasil leg langsung menentukan siapa yang naik ke final di atasnya.'
             : isFinal
               ? 'Jumlah leg final. Setiap leg memakai grid dan grup yang sama dari kualifikasi.'
-              : 'Jumlah ronde kualifikasi. Setiap ronde menggabungkan semua grup dalam kelas menjadi satu klasifikasi.')}</div>
+              : 'Jumlah ronde kualifikasi. Basis poin menentukan apakah semua grup digabung atau dinilai per grup.')}</div>
           <div class="ev-form two">
             <label class="ev-field"><span>${isFinal ? 'Leg final' : 'Ronde'}</span>
               ${evNumber(`format.phases.${index}.sessions`, phase.sessions, {min:1,max:20,disabled:lock,rerender:true})}</label>
             <div class="ev-readonly"><span>Poin per ronde</span>
-              <b>${String(phase.points?.winner ?? 0) === '1' ? '1, 2, 3, …' : '0, 2, 3, …'}</b></div>
+              <b>${esc(eventPointsSummary(phase))}${!isFinal && phase.points?.basis === 'group' ? ' · per grup' : ''}</b></div>
           </div>
         </div>
 
@@ -3824,7 +3909,7 @@ function renderEventPhase(event, phase, index, lock){
         </div>
 
         <div class="ev-flow-block">
-          <div class="ev-flow-title">${label(5)} Scoring ${evHelp('Poin memakai posisi: juara 0 atau 1, lalu satu poin per posisi. Hasil kualifikasi hanya dipakai untuk urutan, klasemen Event berasal dari final.')}</div>
+          <div class="ev-flow-title">${label(5)} Scoring ${evHelp('Tabel poin menentukan nilai tiap posisi. IFMAR memakai juara 0 atau 1 lalu satu poin per posisi; Kustom memakai angka yang diisi sendiri. Hasil kualifikasi hanya dipakai untuk urutan, klasemen Event berasal dari final.')}</div>
           ${eventPhaseScoring(phase, index, lock)}
         </div>
 
@@ -6563,6 +6648,24 @@ function handleEventEdit(e){
     eventApplyPreset(Number(field.dataset.evPhasePreset), field.value);
     return;
   }
+  if(field.dataset.evPointsMode != null){
+    const phase = event.format?.phases?.[Number(field.dataset.evPointsMode)];
+    if(phase){
+      phase.points = phase.points || {};
+      if(field.value === 'custom'){
+        if(!Array.isArray(phase.points.table) || !phase.points.table.length)
+          phase.points.table = eventIfmarTable(phase.points.winner, 10);
+      } else {
+        phase.points.table = [];
+        phase.points.winner = field.value === 'ifmar1' ? 1 : 0;
+      }
+      eventClampPhase(phase);
+      markEventDirty();
+      updateEventHeader();
+      renderEventSetup();
+    }
+    return;
+  }
   const path = field.dataset.evt;
   if(!path) return;
   let value;
@@ -6617,6 +6720,33 @@ function handleEventClick(e){
     return;
   }
   if(button.dataset.evRevert != null){ revertEventDraft(); return; }
+  if(button.dataset.evPointsAdd != null || button.dataset.evPointsRemove != null
+      || button.dataset.evPointsReset != null){
+    const index = Number(button.dataset.evPointsAdd ?? button.dataset.evPointsRemove
+      ?? button.dataset.evPointsReset);
+    const phase = event.format?.phases?.[index];
+    if(!phase) return;
+    phase.points = phase.points || {};
+    let table = Array.isArray(phase.points.table) ? phase.points.table.slice() : [];
+    if(button.dataset.evPointsReset != null){
+      table = eventIfmarTable(phase.points.winner, Math.max(table.length, 10));
+    } else if(button.dataset.evPointsAdd != null){
+      if(!table.length) table = eventIfmarTable(phase.points.winner, 10);
+      const target = Math.min(100, table.length + 5);
+      while(table.length < target){
+        const position = table.length + 1;
+        table.push(position === 1 ? Number(phase.points.winner) || 0 : position);
+      }
+    } else {
+      table = table.slice(0, Math.max(5, table.length - 5));
+    }
+    phase.points.table = table.slice(0, 100);
+    eventClampPhase(phase);
+    markEventDirty();
+    updateEventHeader();
+    renderEventSetup();
+    return;
+  }
   if(button.dataset.evTemplate != null){
     applyEventTemplate(button.dataset.evTemplate);
     return;
@@ -6954,6 +7084,8 @@ $('entryForm').onsubmit = event => {
     setInterval(refreshPractice, 4000);
     setInterval(refreshAccount, 5000);
     setInterval(refreshClub,10000);
+    setInterval(refreshOpenEvent,10000);
+    window.addEventListener('focus', () => { refreshOpenEvent(); });
   }catch(e){
     toast(e.message || 'Gagal memuat data dari layanan lokal');
     document.body.insertAdjacentHTML('beforeend',

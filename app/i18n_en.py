@@ -133,6 +133,9 @@ PATTERNS: list[tuple[str, str]] = [
     (r"^([0-9]+) ms$", "{1} ms"),
 
     # Event summaries ------------------------------------------------------
+    (r"^Tabel kustom · ([0-9]+) posisi$", "Custom table · {1} positions"),
+    (r"^Posisi setelah P([0-9]+) memakai poin terakhir \(([0-9]+(?:\.[0-9]+)?)\)\. Tabel maksimal 100 posisi\.$",
+     "Positions after P{1} use the last score ({2}). The table is capped at 100 positions."),
     (r"^Kapasitas ([0-9]+) final hanya ([0-9]+) driver; dibutuhkan ([0-9]+)$",
      "{1} finals only hold {2} drivers; {3} are required"),
     (r"^Final terbawah berisi ([0-9]+) driver, maksimum ([0-9]+)$",

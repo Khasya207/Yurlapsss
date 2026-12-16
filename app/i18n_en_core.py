@@ -797,8 +797,27 @@ EXACT = {
         "Ranking: order from the previous result. Reversed: the fastest driver starts at the back. Random: the order is shuffled.",
     "Peserta hadir ditandai ·": "Present entrants are marked ·",
     "Pilih mobil/transponder untuk": "Choose a car/transponder for",
-    "Poin memakai posisi: juara 0 atau 1, lalu satu poin per posisi. Hasil kualifikasi hanya dipakai untuk urutan, klasemen Event berasal dari final.":
-        "Points use position: winner 0 or 1, then one point per position. Qualifying results only set the order; Event standings come from the finals.",
+    "Basis poin": "Points basis",
+    "Bagi rata": "Balanced",
+    "Gabungan per ronde": "Combined per round",
+    "Gabungan per ronde: semua grup dalam satu ronde disatukan lalu diberi poin. Per grup: setiap grup dinilai sendiri; juara tiap grup mendapat poin juara.":
+        "Combined per round: all groups in a round are merged and scored together. Per group: each group is scored separately; the winner of every group gets the winner's score.",
+    "Isi grup awal": "Fill first group",
+    "Isi grup awal: grup A diisi sampai batas max dulu, sisanya ke grup berikutnya. Bagi rata: jumlah driver diseimbangkan antar grup.":
+        "Fill first group: fill group A up to the max limit first, then continue with the next group. Balanced: distribute drivers evenly across groups.",
+    "Isi ulang IFMAR": "Reset to IFMAR",
+    "Jumlah ronde kualifikasi. Basis poin menentukan apakah semua grup digabung atau dinilai per grup.":
+        "The number of qualifying rounds. The points basis decides whether all groups are combined or scored per group.",
+    "Klasemen gabungan final": "Combined final standings",
+    "Kustom": "Custom",
+    "Pembagian grup": "Group sizing",
+    "Per grup": "Per group",
+    "Poin per ronde": "Points per round",
+    "Tabel poin": "Points table",
+    "Tabel poin menentukan nilai tiap posisi. IFMAR memakai juara 0 atau 1 lalu satu poin per posisi; Kustom memakai angka yang diisi sendiri. Hasil kualifikasi hanya dipakai untuk urutan, klasemen Event berasal dari final.":
+        "The points table sets the value of each position. IFMAR uses winner 0 or 1 then one point per position; Custom uses the numbers you enter. Qualifying results only set the order; Event standings come from the finals.",
+    "+ 5 posisi": "+ 5 positions",
+    "− 5 posisi": "− 5 positions",
     "Poin terendah dari satu ronde yang dihitung.":
         "The lowest score from one counted round.",
     "Poin terendah kedua dari ronde yang dihitung.":

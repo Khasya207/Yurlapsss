@@ -21,6 +21,7 @@ from app.events import (
     event_standings,
     find_stage,
     format_summary,
+    normalize_event,
     normalize_format,
     project_public_results,
     publish_event,
@@ -110,6 +111,51 @@ class EventFormatTests(unittest.TestCase):
     def test_group_split_is_balanced(self):
         groups = split_groups([str(i) for i in range(23)], 4, 8)
         self.assertEqual([len(group) for group in groups], [8, 8, 7])
+
+    def test_group_sizing_fill_versus_even(self):
+        entries = [str(index) for index in range(12)]
+        self.assertEqual(
+            [len(group) for group in
+             split_groups(entries, 4, 8, sizing="fill")],
+            [8, 4])
+        self.assertEqual(
+            [len(group) for group in
+             split_groups(entries, 4, 8, sizing="even")],
+            [6, 6])
+        with self.assertRaisesRegex(EventValidationError, "Pembagian grup"):
+            split_groups(entries, 4, 8, sizing="nearest")
+
+    def test_group_sizing_defaults_and_legacy_documents(self):
+        fmt = normalize_format("3q3f")
+        self.assertEqual(fmt["phases"][0]["groups"]["sizing"], "fill")
+        self.assertEqual(fmt["phases"][1]["groups"]["sizing"], "fill")
+        heat = default_format("2h-final")
+        self.assertEqual(heat["phases"][0]["groups"]["sizing"], "even")
+        # A document saved before the key existed keeps the layout it used:
+        # qualification/finals filled, legacy heats balanced.
+        old_q = default_format("3q3f")
+        old_q["phases"][0]["groups"].pop("sizing")
+        old_heat = default_format("2h-final")
+        old_heat["phases"][0]["groups"].pop("sizing")
+        self.assertEqual(
+            normalize_format(old_q)["phases"][0]["groups"]["sizing"], "fill")
+        self.assertEqual(
+            normalize_format(old_heat)["phases"][0]["groups"]["sizing"],
+            "even")
+
+    def test_website_entry_sources_are_normalized_to_online(self):
+        event = _event("3q3f", entries=2)
+        event["entries"][0]["source"] = "guest"
+        event["entries"][1]["source"] = "website"
+        normalized = normalize_event(event)
+        self.assertEqual([entry["source"] for entry in normalized["entries"]],
+                         ["online", "online"])
+
+    def test_custom_points_table_is_capped_at_100_positions(self):
+        raw = default_format("ifmar")
+        raw["phases"][0]["points"]["table"] = [1] * 101
+        with self.assertRaisesRegex(EventError, "100 posisi"):
+            normalize_format(raw)
 
     def test_group_below_min_is_blocked(self):
         with self.assertRaisesRegex(EventValidationError, "minimum 6"):
@@ -339,6 +385,39 @@ class IfmarContractTests(unittest.TestCase):
         scored = stage_points(stage, rows, phase, group_sizes={"A": 3})
         self.assertEqual([row["points"] for row in scored], [1, 2, 3])
 
+    def test_custom_points_table_clamps_to_last_value(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["points"]["table"] = [100, 90, 80, 70]
+        stage = {"group": "A", "entry_ids": list("abcde"), "round": 1}
+        rows = [_result(entry_id, position)
+                for position, entry_id in enumerate("abcde", 1)]
+        scored = stage_points(stage, rows, phase, group_sizes={"A": 5})
+        self.assertEqual([row["points"] for row in scored],
+                         [100, 90, 80, 70, 70])
+
+    def test_qualifying_points_basis_round_versus_group(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": "qA", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["a", "b"]},
+            {"id": "qB", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "B", "sequence": 2,
+             "entry_ids": ["c", "d"]},
+        ]
+        results = {
+            "qA": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=20000)],
+            "qB": [_result("c", 1, best_ms=12000),
+                   _result("d", 2, best_ms=22000)],
+        }
+        combined = score_round(stages, results, phase)
+        self.assertEqual([row["points"] for row in combined["qB"]], [2, 4])
+        phase["points"]["basis"] = "group"
+        grouped = score_round(stages, results, phase)
+        self.assertEqual([row["points"] for row in grouped["qB"]], [0, 2])
+        self.assertEqual([row["points"] for row in grouped["qA"]], [0, 2])
+
     def test_dnq_and_dns_fixed_penalty(self):
         phase = normalize_format("ifmar")["phases"][0]
         phase["points"].update({"winner": 0, "dnq_mode": "penalty",
@@ -500,6 +579,9 @@ class EventAdvancementTests(unittest.TestCase):
 
     def test_q1_seeds_q2_with_all_entrants(self):
         event = _event("3q3f", entries=12, min_size=4)
+        # Re-seed coverage: keep the historical balanced layout so the test
+        # focuses on the entry set and seed order, not group sizing.
+        event["format"]["phases"][0]["groups"]["sizing"] = "even"
         event["stages"] = build_stages(event)
         results = {}
         q1 = [stage for stage in event["stages"]
@@ -527,6 +609,7 @@ class EventAdvancementTests(unittest.TestCase):
     def test_second_reseed_only_rebuilds_q2_and_q3_copies_it(self):
         event = _event("ifmar", entries=12, min_size=4)
         event["format"]["phases"][0]["groups"]["reseed"] = "second"
+        event["format"]["phases"][0]["groups"]["sizing"] = "even"
         event["stages"] = build_stages(event)
         results = {}
 

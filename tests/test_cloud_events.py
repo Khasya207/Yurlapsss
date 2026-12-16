@@ -11,6 +11,7 @@ from pathlib import Path
 from app.cloud import CloudService
 from app.cloud_events import merge_remote_event, remote_event_id, sync_events
 from app.club import ClubStore
+from app.events import entry_needs_approval
 from app.race_upload import UploadError
 
 
@@ -144,6 +145,10 @@ class EventSyncTests(unittest.TestCase):
         self.assertEqual(len(local["entries"]), 2)
         remote_entry = next(entry for entry in local["entries"]
                             if entry["id"] == "entry-web")
+        # Old rows may say guest/cloud; sync always exposes them as online so
+        # the operator sees the pending approval badge.
+        self.assertEqual(remote_entry["source"], "online")
+        self.assertTrue(entry_needs_approval(remote_entry))
         self.assertTrue(remote_entry["member_id"].startswith("web-event-"))
         member = self.store.member_for_transponder("99")
         self.assertIsNotNone(member)

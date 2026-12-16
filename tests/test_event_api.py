@@ -413,7 +413,8 @@ class EventApiTests(unittest.TestCase):
 
     def test_seed_stage_fills_next_qualifying_round(self):
         fmt = default_format("3q3f")
-        fmt["phases"][0]["groups"].update({"min": 4, "max": 8})
+        fmt["phases"][0]["groups"].update({"min": 4, "max": 8,
+                                           "sizing": "even"})
         event = self.event(format_data=fmt)
         event["entries"] = [
             {"id": f"e{index}", "class_id": "c1", "member_id": f"m{index}",

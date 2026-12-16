@@ -67,7 +67,7 @@ Event
       "car_brand": "",
       "car_model": "",
       "status": "registered|approved|checked_in|withdrawn|rejected",
-      "source": "online|local|guest",
+      "source": "online|local",
       "checked_in_at": null,
       "checkin_source": "",
       "race_checkin_at": null,
@@ -118,6 +118,9 @@ Event
   sebelum Start, atau manual dari tab Timing/Peserta.
 - `entry_conflicts` berisi bentrok transponder pendaftar online yang harus
   diselesaikan di tab Peserta.
+- `source` disimpan sebagai `online` untuk semua pendaftaran dari website.
+  Dokumen lama yang masih menulis `guest`, `cloud`, atau `website` dibaca
+  ulang sebagai `online`, sehingga badge pending dan approval tetap bekerja.
 
 ## 3. Format Lomba
 
@@ -218,7 +221,8 @@ Urutan lomba dan hasil:
       "lap_finish_mode": "current_lap",
       "preset_id": null,
       "preset_name": "",
-      "points": {"winner": 0, "dnq_mode": "last", "dnq_points": null},
+      "points": {"winner": 0, "basis": "round", "table": [],
+                 "dnq_mode": "last", "dnq_points": null},
       "groups": {},
       "seed": {"mode": "registration", "best_of": null, "tiebreak": []},
       "drop": {"worst": 1},
@@ -242,7 +246,8 @@ Urutan lomba dan hasil:
       "lap_finish_mode": "current_lap",
       "preset_id": null,
       "preset_name": "",
-      "points": {"winner": 0, "dnq_mode": "last", "dnq_points": null},
+      "points": {"winner": 0, "basis": "round", "table": [],
+                 "dnq_mode": "last", "dnq_points": null},
       "groups": {},
       "seed": {"mode": "standings", "best_of": null, "tiebreak": []},
       "drop": {"worst": 1},
@@ -295,15 +300,20 @@ countdown, random GO, dan sound.
 - `max` adalah batas keras; `min` harus terpenuhi agar sesi boleh dimulai.
 - Mode `auto`: jumlah grup = `ceil(peserta / max)`.
 - Mode `manual`: jumlah grup 1–26.
-- Distribusi `snake` dan `random` memakai ukuran seimbang.
-- Distribusi `block` mengisi grup awal mendekati `max` sambil menyisakan
-  `min` untuk grup berikutnya:
-  - 12 peserta, max 10, min 4 → 8/4
-  - 12 peserta, max 10, min 2 → 10/2
-  - 23 peserta, max 10, min 4 → 10/9/4
-- Q1 selalu dibagi berurutan (block) dari urutan seeding awal.
-- Ronde kualifikasi menggabungkan seluruh grup dalam satu klasemen ronde
-  sebelum memberi poin.
+- `groups.sizing` menentukan pembagian ukuran, terpisah dari distribusi
+  urutan peserta:
+  - `fill` (default kualifikasi/final): isi grup awal mendekati `max`,
+    sisakan `min` untuk grup berikutnya.
+  - `even`: bagi rata jumlah peserta ke semua grup.
+  - 12 peserta, max 8, min 4 → `fill` 8/4, `even` 6/6.
+  - 23 peserta, max 10, min 4 → `fill` 10/9/4, `even` 8/8/7.
+- Dokumen lama tanpa `sizing` memakai perilaku lamanya: kualifikasi dan final
+  `fill`, heat arsip `even`.
+- Distribusi `snake` dan `random` mengatur urutan peserta; `block` memakai
+  urutan berurutan. Q1 selalu dibagi berurutan dari urutan seeding awal.
+- Ronde kualifikasi secara default menggabungkan seluruh grup dalam satu
+  klasemen ronde sebelum memberi poin. `points.basis = group` menilai tiap
+  grup sendiri (juara setiap grup mendapat poin juara).
 - Final memakai `distribution = block` dari klasemen kualifikasi. Tidak ada
   undian acak dan tidak ada re-seed antar leg.
 
@@ -361,9 +371,19 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
 
 ### Scoring
 
-- `points.winner = 0` → IFMAR 0, 2, 3, 4, …
-- `points.winner = 1` → 1, 2, 3, 4, …
-- Posisi 1 memakai nilai winner; posisi berikutnya memakai nomor posisinya.
+- `points.table` kosong (default) memakai rumus IFMAR:
+  - `points.winner = 0` → 0, 2, 3, 4, …
+  - `points.winner = 1` → 1, 2, 3, 4, …
+  - Posisi 1 memakai nilai winner; posisi berikutnya memakai nomor posisinya.
+- `points.table` berisi daftar poin per posisi, maksimal 100 angka:
+  - Contoh `[100, 90, 80, 70]` → P1 100, P2 90, P3 80, P4 70.
+  - Posisi melebihi panjang tabel memakai nilai terakhir. DNQ/DNS mode
+    `last` juga memakai nilai terakhir.
+  - UI menyediakan `IFMAR 0`, `IFMAR 1`, dan `Kustom`, dengan tombol
+    `+ 5 posisi`, `− 5 posisi`, dan `Isi ulang IFMAR`.
+- `points.basis` hanya untuk kualifikasi:
+  - `round` (default): semua grup dalam satu ronde digabung, lalu diberi poin.
+  - `group`: setiap grup diberi poin sendiri.
 - Kemenangan rendah (low point): total poin terkecil menang.
 - DNQ/DNS:
   - `dnq_mode = last` → semua DNQ/DNS mendapat poin posisi terakhir.
@@ -408,6 +428,13 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
 
 - Pendaftaran online ON/OFF per Event. ON mengubah status Event menjadi
   `registration`; OFF menjadi `registration_closed`.
+- Pendaftar website boleh mendaftar lebih dari satu kelas dalam Event yang
+  sama. Form tetap tersedia setelah pendaftaran pertama dan kelas yang sudah
+  terdaftar tidak muncul lagi di pilihan.
+- Event yang sedang terbuka di aplikasi menyegarkan daftar peserta otomatis
+  setiap ~10 detik dan saat jendela kembali aktif, tanpa menutup Event.
+  Refresh dilewati saat ada perubahan belum disimpan, dialog terbuka, tab
+  Timing aktif, atau operator sedang mengetik di panel detail.
 - Tabel peserta per kelas.
 - Tambah peserta dari member club atau guest.
 - Approve/reject pendaftar online.

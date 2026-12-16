@@ -99,7 +99,9 @@ def _remote_entry(entry: dict, class_ids: set) -> dict | None:
         "car_brand": str(entry.get("car_brand") or "")[:80],
         "car_model": str(entry.get("car_model") or "")[:80],
         "status": "registered",
-        "source": str(entry.get("source") or "guest")[:20],
+        # A document fetched from the website only contains online
+        # registrations, even when older rows carry guest/cloud.
+        "source": "online",
         "seed": None,
     }
 

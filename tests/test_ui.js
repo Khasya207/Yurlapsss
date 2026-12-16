@@ -627,6 +627,35 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  assert.doesNotMatch(quick,/Babak Event|babak selesai|batalkan babak/i);
 });
 
+test('Event setup exposes group sizing, points basis, and a custom points table editor',()=>{
+ const p=pure(['eventIfmarTable','eventPointsMode','eventPointsSummary']);
+ assert.deepEqual([...p.eventIfmarTable(0,5)],[0,2,3,4,5]);
+ assert.deepEqual([...p.eventIfmarTable(1,5)],[1,2,3,4,5]);
+ assert.equal(p.eventPointsMode({winner:0,table:[]}),'ifmar0');
+ assert.equal(p.eventPointsMode({winner:1,table:[]}),'ifmar1');
+ assert.equal(p.eventPointsMode({winner:0,table:[100,90]}),'custom');
+ assert.match(p.eventPointsSummary({points:{winner:0,table:[100,90]}}),/2 posisi/);
+ assert.match(quick,/Pembagian grup/);
+ assert.match(quick,/Isi grup awal/);
+ assert.match(quick,/Bagi rata/);
+ assert.match(quick,/Basis poin/);
+ assert.match(quick,/Gabungan per ronde/);
+ assert.match(quick,/Per grup/);
+ assert.match(quick,/\+ 5 posisi/);
+ assert.match(quick,/− 5 posisi/);
+ assert.match(quick,/Isi ulang IFMAR/);
+ assert.match(quick,/data-ev-points-add/);
+ assert.match(quick,/data-ev-points-mode/);
+});
+test('Event page refreshes website registrations without closing the Event',()=>{
+ assert.match(quick,/async function refreshOpenEvent\(/);
+ assert.match(quick,/setInterval\(refreshOpenEvent,10000\)/);
+ assert.match(quick,/DATA\.eventDirty \|\| DATA\.eventBusy/);
+ assert.match(quick,/querySelector\('\.modal:not\(\[hidden\]\)'\)/);
+ assert.match(quick,/DATA\.eventTab === 'timing'/);
+ assert.match(quick,/visibilitychange/);
+});
+
 test('Event archive list and restore controls stay local to the app',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  for(const id of ['eventArchiveWrap','eventArchivedList','eventArchiveCount','eventDelete'])

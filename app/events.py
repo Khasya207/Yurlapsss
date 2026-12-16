@@ -31,6 +31,8 @@ POINTS_DIRECTIONS = ("high", "low")
 PENALTY_MODES = ("penalty", "last")
 GROUP_MODES = ("auto", "manual")
 GROUP_DISTRIBUTIONS = ("snake", "block", "random")
+GROUP_SIZING = ("fill", "even")
+POINTS_BASIS = ("round", "group")
 RESEED_MODES = ("none", "second", "all")
 RESEED_SCOPES = ("round", "group")
 ROUND_SEED_FORMATS = ("snake", "block", "random")
@@ -139,6 +141,8 @@ def _points_table(value):
         return []
     if not isinstance(value, (list, tuple)):
         raise EventError("Tabel poin harus daftar angka")
+    if len(value) > 100:
+        raise EventError("Tabel poin maksimal 100 posisi")
     table = []
     for index, item in enumerate(value, 1):
         try:
@@ -177,6 +181,8 @@ def _default_phase(kind: str, index: int) -> dict:
         "preset_name": "",
         "points": {
             "winner": 0,
+            "basis": "round",
+            "table": [],
             "dnq_mode": "last",
             "dnq_points": None,
         },
@@ -186,6 +192,7 @@ def _default_phase(kind: str, index: int) -> dict:
             "max": 10 if is_final else 8,
             "count": None,
             "distribution": "block" if is_final else "snake",
+            "sizing": "even" if kind == "heat" else "fill",
             "reseed": "all" if kind == "qualifying" else "none",
             "reseed_scope": "round",
             "reseed_format": "snake" if kind == "qualifying" else "rank",
@@ -413,6 +420,15 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         raise EventError("Pengaturan poin fase harus objek")
     winner_raw = points_raw.get("winner", base["points"].get("winner", 0))
     winner = _int(winner_raw, "Poin juara", 0, 1)
+    basis = str(points_raw.get("basis",
+                               base["points"].get("basis", "round")) or "round").lower()
+    if basis not in POINTS_BASIS:
+        raise EventError("Basis poin harus round atau group")
+    # Per-group scoring only exists for qualification; finals already score
+    # each final tier separately.
+    if kind != "qualifying":
+        basis = "round"
+    table = _points_table(points_raw.get("table", base["points"].get("table")))
     dnq_mode = str(points_raw.get("dnq_mode",
                                   base["points"].get("dnq_mode", "last"))
                    or "last").lower()
@@ -429,8 +445,8 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         if not math.isfinite(number) or number < 0:
             raise EventError("Poin DNQ tidak boleh negatif")
         dnq_points = int(number) if number == int(number) else round(number, 3)
-    phase["points"] = {"winner": winner, "dnq_mode": dnq_mode,
-                       "dnq_points": dnq_points}
+    phase["points"] = {"winner": winner, "basis": basis, "table": table,
+                       "dnq_mode": dnq_mode, "dnq_points": dnq_points}
 
     groups_raw = raw.get("groups") or {}
     if not isinstance(groups_raw, dict):
@@ -458,6 +474,16 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         # The final is always a rank block taken from qualification.  There is
         # no random draw and no re-seed between legs.
         distribution = "block"
+    sizing_raw = groups_raw.get("sizing")
+    if sizing_raw in (None, ""):
+        # Old documents keep the layout they already used: qualification and
+        # finals fill the first group, while legacy heats stay balanced.
+        sizing = ("fill" if kind in ("qualifying", "final")
+                  or distribution == "block" else "even")
+    else:
+        sizing = str(sizing_raw).lower()
+        if sizing not in GROUP_SIZING:
+            raise EventError("Pembagian grup harus fill atau even")
     reseed = str(groups_raw.get("reseed", base["groups"].get("reseed", "none"))).lower()
     if reseed not in RESEED_MODES:
         raise EventError("Re-seed harus none, second, atau all")
@@ -483,6 +509,7 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         raise EventError("Format re-seed tidak sesuai cakupan")
     phase["groups"] = {"mode": mode, "min": min_size, "max": max_size,
                        "count": group_count, "distribution": distribution,
+                       "sizing": sizing,
                        "reseed": reseed, "reseed_scope": reseed_scope,
                        "reseed_format": reseed_format}
 
@@ -700,7 +727,9 @@ def event_regulations(event: dict) -> dict:
         groups = phase["groups"]
         format_lines.append(
             f"  Grup: {groups['mode']}, {groups['min']}–{groups['max']} driver "
-            f"per grup.")
+            f"per grup, "
+            + ("bagi rata." if groups.get("sizing") == "even"
+               else "isi grup awal dulu."))
         if phase["kind"] == "qualifying":
             reseed = {"none": "tidak ada", "second": "hanya ronde kedua",
                       "all": "setiap ronde"}.get(groups["reseed"], groups["reseed"])
@@ -730,11 +759,23 @@ def event_regulations(event: dict) -> dict:
                 "  Grid final: blok peringkat kualifikasi, tanpa re-seed.")
         points = phase.get("points") or {}
         winner = str(points.get("winner", 0)) == "1"
-        format_lines.append(
-            "  Poin: " + ("1, 2, 3, ..." if winner else "0, 2, 3, ... (IFMAR)")
-            + ("; DNQ/DNS memakai poin posisi terakhir."
-               if points.get("dnq_mode") != "penalty"
-               else f"; DNQ/DNS memakai {int(points.get('dnq_points') or 0)} poin."))
+        table = points.get("table") or []
+        if table:
+            shown = ", ".join(str(value) for value in table[:10])
+            if len(table) > 10:
+                shown += ", ..."
+            points_line = "  Poin: tabel kustom " + shown + "."
+        else:
+            points_line = ("  Poin: "
+                           + ("1, 2, 3, ..." if winner
+                              else "0, 2, 3, ... (IFMAR)") + ".")
+        if (phase["kind"] == "qualifying"
+                and str(points.get("basis") or "round") == "group"):
+            points_line += " Setiap grup dinilai sendiri."
+        points_line += (" DNQ/DNS memakai poin posisi terakhir."
+                        if points.get("dnq_mode") != "penalty"
+                        else f" DNQ/DNS memakai {int(points.get('dnq_points') or 0)} poin.")
+        format_lines.append(points_line)
         tiebreak = (phase.get("seed") or {}).get("tiebreak") or []
         if tiebreak:
             format_lines.append(
@@ -901,6 +942,11 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
             raise EventError("Status peserta tidak dikenal")
         transponder = item.get("transponder")
         transponder = _text(transponder, "Transponder", maxlen=20) if transponder not in (None, "") else ""
+        source = _text(item.get("source") or "local", "Sumber peserta", maxlen=20)
+        # Website registrations used to arrive as guest/cloud.  Fold them into
+        # one source so approval and pending badges work for old documents.
+        if source.lower() in ("guest", "cloud", "website"):
+            source = "online"
         entries.append({
             "id": entry_id,
             "class_id": class_id,
@@ -916,7 +962,7 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
             "car_brand": _text(item.get("car_brand"), "Merek mobil", maxlen=80),
             "car_model": _text(item.get("car_model"), "Model mobil", maxlen=80),
             "status": entry_status,
-            "source": _text(item.get("source") or "local", "Sumber peserta", maxlen=20),
+            "source": source,
             "detected_at": item.get("detected_at"),
             "approved_at": item.get("approved_at"),
             "rejected_at": item.get("rejected_at"),
@@ -1142,11 +1188,15 @@ def _block_sizes(total: int, groups: int, min_size: int,
 
 def split_groups(entry_ids, min_size: int, max_size: int, *,
                  group_count: Optional[int] = None,
-                 distribution: str = "snake") -> list:
+                 distribution: str = "snake",
+                 sizing: Optional[str] = None) -> list:
     """Split entries into legal groups.
 
     ``max_size`` is a hard limit.  ``min_size`` is also enforced here because
     an Event stage cannot start with a group below its declared minimum.
+    ``sizing`` chooses between filling the first group (``fill``) and making
+    every group as even as possible (``even``).  When omitted, the historical
+    behaviour is kept: block seeding fills, every other style is balanced.
     """
     entries = list(entry_ids or [])
     min_size = int(min_size)
@@ -1159,6 +1209,11 @@ def split_groups(entry_ids, min_size: int, max_size: int, *,
         raise EventValidationError("Minimum driver tidak boleh lebih besar dari maksimum")
     if distribution not in GROUP_DISTRIBUTIONS:
         raise EventValidationError("Distribusi grup tidak dikenal")
+    sizing = str(sizing or "").lower()
+    if not sizing:
+        sizing = "fill" if distribution == "block" else "even"
+    if sizing not in GROUP_SIZING:
+        raise EventValidationError("Pembagian grup tidak dikenal")
     if not entries:
         return []
     if group_count is None:
@@ -1171,7 +1226,7 @@ def split_groups(entry_ids, min_size: int, max_size: int, *,
             f"{len(entries)} driver tidak muat dalam {group_count} grup "
             f"dengan maksimum {max_size} driver")
     sizes = (_block_sizes(len(entries), group_count, min_size, max_size)
-             if distribution == "block"
+             if sizing == "fill"
              else _balanced_sizes(len(entries), group_count))
     too_small = [size for size in sizes if size < min_size]
     if too_small:
@@ -1234,7 +1289,8 @@ def validate_entry_distribution(format_data: Any, entry_count: int,
     group_count = groups["count"] if first["kind"] == "final" else groups["count"]
     try:
         split_groups(list(range(entry_count)), groups["min"], groups["max"],
-                     group_count=group_count, distribution=groups["distribution"])
+                     group_count=group_count, distribution=groups["distribution"],
+                     sizing=groups.get("sizing"))
     except EventError as exc:
         prefix = f"{class_name}: " if class_name else ""
         return [prefix + str(exc)]
@@ -1424,6 +1480,7 @@ def build_stages(event: dict) -> list:
                 distribution=("block" if first_phase["kind"] in
                               ("qualifying", "final")
                               else groups_cfg["distribution"]),
+                sizing=groups_cfg.get("sizing"),
             )
         except EventError as exc:
             name = str(klass.get("name") or class_id)
@@ -1732,7 +1789,8 @@ def advance_phase(event: dict, results_by_stage: dict, phase_id: str,
                     selected, groups_cfg["min"], groups_cfg["max"],
                     group_count=int(group_count),
                     distribution=("block" if next_phase["kind"] == "final"
-                                  else groups_cfg["distribution"]))
+                                  else groups_cfg["distribution"]),
+                    sizing=groups_cfg.get("sizing"))
         except EventError as exc:
             raise EventValidationError(f"{klass.get('name') or class_id_value}: {exc}")
         class_groups[class_id_value] = groups
@@ -1938,7 +1996,8 @@ def seed_round(event: dict, results_by_stage: dict, phase_id: str,
                 layout = split_groups(
                     groups, groups_cfg["min"], groups_cfg["max"],
                     group_count=len(target),
-                    distribution="snake" if seed_format == "snake" else "block")
+                    distribution="snake" if seed_format == "snake" else "block",
+                    sizing=groups_cfg.get("sizing"))
             except EventError as exc:
                 raise EventValidationError(str(exc))
         # Keep the same group count as the existing target cards.
@@ -2075,7 +2134,8 @@ def refresh_event_status(event: dict) -> dict:
 
 def entry_needs_approval(entry: dict) -> bool:
     """Online registrations stay pending until an operator approves them."""
-    return (str(entry.get("source") or "") == "online"
+    source = str(entry.get("source") or "").lower()
+    return (source in ("online", "guest", "cloud", "website")
             and str(entry.get("status") or "") == "registered")
 
 
@@ -2635,10 +2695,19 @@ def _direction(phase: dict) -> str:
 
 
 def _position_points(phase: dict, position: int) -> float:
-    """IFMAR position points: winner 0 (or 1), then one point per position."""
+    """Position points from a custom table, or the IFMAR low-point formula.
+
+    A custom table maps position 1..N to a value.  Positions beyond the table
+    safely reuse its last value, which keeps a short club table usable for a
+    larger final field.
+    """
     if position <= 0:
         return 0.0
     points_cfg = phase.get("points") or {}
+    table = points_cfg.get("table") or []
+    if table:
+        index = min(int(position), len(table)) - 1
+        return float(table[index])
     winner = int(points_cfg.get("winner", 0) or 0)
     if position == 1:
         return float(winner)
@@ -2812,10 +2881,19 @@ def _combined_round_points(round_stages: list, results_by_stage: dict,
 def score_round(phase_stages: list, results_by_stage: dict, phase: dict) -> dict:
     """Return scored rows for every stage in one round.
 
-    Qualification always combines every group in the same round into one
-    classification before assigning points, for both low and high point.
-    Finals keep their A/B/C order but still use one overall point table.
+    Qualification combines every group in the same round into one
+    classification by default.  With ``points.basis == "group"`` each group is
+    classified and scored on its own instead.  Finals keep their A/B/C order
+    but still use one overall point table.
     """
+    points_cfg = phase.get("points") or {}
+    if (phase.get("kind") == "qualifying"
+            and str(points_cfg.get("basis") or "round") == "group"):
+        return {
+            str(stage.get("id")): _plain_stage_points(
+                stage, results_by_stage.get(str(stage.get("id"))) or [], phase)
+            for stage in phase_stages
+        }
     if phase.get("kind") in ("qualifying", "heat"):
         return _combined_round_points(phase_stages, results_by_stage, phase)
     sizes = {str(stage.get("group") or "A"): len(stage.get("entry_ids") or [])

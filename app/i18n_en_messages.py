@@ -466,6 +466,7 @@ EXACT = {
     "Semua lap": "All laps",
     "Semua hasil dihitung": "All results count",
     "Semua grup digabung per ronde": "All groups combined per round",
+    "Tiap grup dinilai sendiri per ronde": "Each group is scored separately per round",
     "Semua pembalap memakai horn start yang sama.":
         "All drivers use the same start horn.",
     "Semua peserta · tanpa potong / re-seed":
