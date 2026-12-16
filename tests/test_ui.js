@@ -628,13 +628,18 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
 });
 
 test('Event setup exposes group sizing, points basis, and a custom points table editor',()=>{
- const p=pure(['eventIfmarTable','eventPointsMode','eventPointsSummary']);
+ const p=pure(['eventIfmarTable','eventPointsMode','eventPointsDirection','eventPointsDirectionText','eventPointsSummary']);
  assert.deepEqual([...p.eventIfmarTable(0,5)],[0,2,3,4,5]);
  assert.deepEqual([...p.eventIfmarTable(1,5)],[1,2,3,4,5]);
  assert.equal(p.eventPointsMode({winner:0,table:[]}),'ifmar0');
  assert.equal(p.eventPointsMode({winner:1,table:[]}),'ifmar1');
  assert.equal(p.eventPointsMode({winner:0,table:[100,90]}),'custom');
- assert.match(p.eventPointsSummary({points:{winner:0,table:[100,90]}}),/2 posisi/);
+ assert.equal(p.eventPointsDirection({table:[10,15,20]}),'low');
+ assert.equal(p.eventPointsDirection({table:[100,90,80]}),'high');
+ assert.equal(p.eventPointsDirection({table:[100,90,95]}),'');
+ assert.equal(p.eventPointsDirection({table:[10,10,10]}),'');
+ assert.match(p.eventPointsDirectionText({table:[100,90]}),/Poin besar menang/);
+ assert.match(p.eventPointsSummary({points:{winner:0,table:[100,90]}}),/poin besar menang/);
  assert.match(quick,/Pembagian grup/);
  assert.match(quick,/Isi grup awal/);
  assert.match(quick,/Bagi rata/);
@@ -647,8 +652,18 @@ test('Event setup exposes group sizing, points basis, and a custom points table 
  assert.match(quick,/data-ev-points-add/);
  assert.match(quick,/data-ev-points-mode/);
 });
-test('Event page refreshes website registrations without closing the Event',()=>{
- assert.match(quick,/async function refreshOpenEvent\(/);
+test('Event points matrix and drop follow the table direction',()=>{
+ const p=pure(['eventSafePosition','eventBuildMatrix','eventCountingSum']);
+ const rows=[
+  {entry_id:'a',position:1,points:200,results:[]},
+  {entry_id:'b',position:2,points:180,results:[]}
+ ];
+ const matrix=p.eventBuildMatrix(rows,[],new Map(),'high');
+ assert.deepEqual(matrix.map(row=>row.gap),[0,20]);
+ assert.equal(p.eventCountingSum([100,100,70],1,'high'),200);
+ assert.equal(p.eventCountingSum([10,15,20],1,'low'),25);
+});
+test('Event page refreshes website registrations without closing the Event',()=>{ assert.match(quick,/async function refreshOpenEvent\(/);
  assert.match(quick,/setInterval\(refreshOpenEvent,10000\)/);
  assert.match(quick,/DATA\.eventDirty \|\| DATA\.eventBusy/);
  assert.match(quick,/querySelector\('\.modal:not\(\[hidden\]\)'\)/);

@@ -157,6 +157,24 @@ class EventFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(EventError, "100 posisi"):
             normalize_format(raw)
 
+    def test_custom_points_table_must_move_in_one_direction(self):
+        low = default_format("ifmar")
+        low["phases"][0]["points"]["table"] = [10, 15, 20]
+        self.assertEqual(normalize_format(low)["phases"][0]["points"]["table"],
+                         [10, 15, 20])
+        high = default_format("ifmar")
+        high["phases"][0]["points"]["table"] = [100, 90, 80]
+        self.assertEqual(normalize_format(high)["phases"][0]["points"]["table"],
+                         [100, 90, 80])
+        mixed = default_format("ifmar")
+        mixed["phases"][0]["points"]["table"] = [100, 90, 95]
+        with self.assertRaisesRegex(EventError, "berurutan"):
+            normalize_format(mixed)
+        constant = default_format("ifmar")
+        constant["phases"][0]["points"]["table"] = [10, 10, 10]
+        with self.assertRaisesRegex(EventError, "semua sama"):
+            normalize_format(constant)
+
     def test_group_below_min_is_blocked(self):
         with self.assertRaisesRegex(EventValidationError, "minimum 6"):
             split_groups([str(i) for i in range(23)], 6, 7)
@@ -338,6 +356,57 @@ class EventStandingsModeTests(unittest.TestCase):
         rows = aggregate_phase(stages, results, phase)
         self.assertEqual([row["entry_id"] for row in rows], ["b", "a"])
         self.assertEqual([row["points"] for row in rows], [0, 2])
+
+    def test_custom_high_points_order_highest_total_first(self):
+        phase = normalize_format("3q3f")["phases"][1]
+        phase["points"]["table"] = [100, 90, 80]
+        stages = [{"id": "f1", "phase_id": "final", "kind": "final",
+                   "round": 1, "group": "A", "sequence": 1,
+                   "entry_ids": ["a", "b", "c"]}]
+        results = {"f1": [_result("a", 2), _result("b", 1), _result("c", 3)]}
+        rows = aggregate_phase(stages, results, phase)
+        self.assertEqual([row["entry_id"] for row in rows], ["b", "a", "c"])
+        self.assertEqual([row["points"] for row in rows], [100, 90, 80])
+
+    def test_custom_low_points_order_lowest_total_first(self):
+        phase = normalize_format("3q3f")["phases"][1]
+        phase["points"]["table"] = [10, 15, 20]
+        stages = [{"id": "f1", "phase_id": "final", "kind": "final",
+                   "round": 1, "group": "A", "sequence": 1,
+                   "entry_ids": ["a", "b", "c"]}]
+        results = {"f1": [_result("a", 2), _result("b", 1), _result("c", 3)]}
+        rows = aggregate_phase(stages, results, phase)
+        self.assertEqual([row["entry_id"] for row in rows], ["b", "a", "c"])
+        self.assertEqual([row["points"] for row in rows], [10, 15, 20])
+
+    def test_custom_high_points_drop_the_lowest_round(self):
+        phase = normalize_format("3q3f")["phases"][1]
+        phase["points"]["table"] = [100, 90, 70]
+        phase["drop"] = {"worst": 1}
+        stages = [
+            {"id": "f1", "phase_id": "final", "kind": "final",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["a", "b"]},
+            {"id": "f2", "phase_id": "final", "kind": "final",
+             "round": 2, "group": "A", "sequence": 2,
+             "entry_ids": ["a", "b"]},
+            {"id": "f3", "phase_id": "final", "kind": "final",
+             "round": 3, "group": "A", "sequence": 3,
+             "entry_ids": ["a", "b"]},
+        ]
+        results = {
+            "f1": [_result("a", 1), _result("b", 2)],
+            "f2": [_result("a", 1), _result("b", 2)],
+            "f3": [_result("a", 3), _result("b", 2)],
+        }
+        rows = {row["entry_id"]: row
+                for row in aggregate_phase(stages, results, phase)}
+        # a: 100 + 100 + 70 -> drop 70 -> 200
+        self.assertEqual(rows["a"]["points"], 200)
+        # b: 90 + 90 + 90 -> drop 90 -> 180
+        self.assertEqual(rows["b"]["points"], 180)
+        self.assertEqual(rows["a"]["position"], 1)
+        self.assertEqual(rows["a"]["dropped"], 1)
 
     def test_dnq_does_not_count_as_win_or_finish(self):
         phase = normalize_format("3q3f")["phases"][0]

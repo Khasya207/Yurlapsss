@@ -3080,10 +3080,29 @@ function eventPointsMode(points){
     ? 'custom'
     : (String(points?.winner ?? 0) === '1' ? 'ifmar1' : 'ifmar0');
 }
+function eventPointsDirection(points){
+  const table = Array.isArray(points?.table) ? points.table.map(Number) : [];
+  if(!table.length) return 'low';
+  let rises = false, falls = false;
+  for(let index = 1; index < table.length; index += 1){
+    if(table[index] > table[index - 1]) rises = true;
+    if(table[index] < table[index - 1]) falls = true;
+  }
+  if(rises && falls) return '';
+  if(!rises && !falls) return '';
+  return rises ? 'low' : 'high';
+}
+function eventPointsDirectionText(points){
+  const direction = eventPointsDirection(points);
+  if(direction === 'low') return 'Poin kecil menang, misalnya 10, 15, 20.';
+  if(direction === 'high') return 'Poin besar menang, misalnya 100, 90, 80.';
+  return 'Tabel harus berurutan naik atau turun. Tabel campuran atau semua sama ditolak.';
+}
 function eventPointsSummary(phase){
   const points = phase?.points || {};
   if(Array.isArray(points.table) && points.table.length)
-    return 'Tabel kustom · ' + points.table.length + ' posisi';
+    return 'Tabel kustom · ' + points.table.length + ' posisi · '
+      + (eventPointsDirection(points) === 'high' ? 'poin besar menang' : 'poin kecil menang');
   return String(points.winner ?? 0) === '1' ? '1, 2, 3, …' : '0, 2, 3, …';
 }
 
@@ -3819,11 +3838,11 @@ function eventPhaseScoring(phase, index, lock){
         <button class="btn xs" type="button" data-ev-points-reset="${index}"
           ${lock ? 'disabled' : ''}>Isi ulang IFMAR</button>
       </div>
-      <p class="note">Posisi setelah P${table.length} memakai poin terakhir (${esc(table[table.length - 1] ?? 0)}). Tabel maksimal 100 posisi.</p>
+      <p class="note">Posisi setelah P${table.length} memakai poin terakhir (${esc(table[table.length - 1] ?? 0)}). ${esc(eventPointsDirectionText(points))} Tabel maksimal 100 posisi.</p>
     </div>` : `<p class="ev-points-preview">${esc(preview)}</p>`;
   return `
     <div class="ev-form three">
-      <label class="ev-field"><span>Tabel poin ${evHelp('IFMAR 0: 0, 2, 3, 4, … IFMAR 1: 1, 2, 3, 4, … Kustom: isi poin tiap posisi, misalnya 100, 90, 80, …')}</span>
+      <label class="ev-field"><span>Tabel poin ${evHelp('IFMAR 0: 0, 2, 3, 4, … IFMAR 1: 1, 2, 3, 4, … Kustom: isi poin tiap posisi. Naik (10, 15, 20) berarti poin kecil menang; turun (100, 90, 80) berarti poin besar menang.')}</span>
         <select data-ev-points-mode="${index}" ${lock ? 'disabled' : ''}>
           ${evOptions([['ifmar0','IFMAR 0'],['ifmar1','IFMAR 1'],['custom','Kustom']], tableMode)}
         </select></label>
@@ -5353,6 +5372,11 @@ function eventClassificationRules(event, kind){
   if(!phase) return null;
   const points = phase.points || {};
   const winner = Number(points.winner ?? 0);
+  const table = Array.isArray(points.table) ? points.table : [];
+  const direction = eventPointsDirection(points);
+  const low = direction !== 'high';
+  const tablePreview = table.length
+    ? table.slice(0, 6).join(', ') + (table.length > 6 ? ', …' : '') : '';
   const dnqMode = points.dnq_mode === 'penalty' ? 'penalty' : 'last';
   const dnqPoints = dnqMode === 'penalty' ? Number(points.dnq_points ?? 0) : null;
   const dropWorst = Math.max(0, Number(phase.drop?.worst || 0));
@@ -5360,14 +5384,24 @@ function eventClassificationRules(event, kind){
     ? phase.seed.tiebreak.filter(Boolean) : [];
   const tiebreak = configured.length ? configured
     : (EVENT_DEFAULT_TIEBREAK[kind] || []);
+  const pointHints = {
+    points: low ? 'Poin terendah dari satu ronde yang dihitung.'
+      : 'Poin tertinggi dari satu ronde yang dihitung.',
+    second_points: low ? 'Poin terendah kedua dari ronde yang dihitung.'
+      : 'Poin tertinggi kedua dari ronde yang dihitung.',
+    third_points: low ? 'Poin terendah ketiga dari ronde yang dihitung.'
+      : 'Poin tertinggi ketiga dari ronde yang dihitung.'
+  };
   const criteria = [{
     key: 'total',
     label: 'Total poin',
-    hint: 'Jumlah poin dari hasil yang dihitung. Makin kecil makin baik.'
+    hint: table.length
+      ? `Tabel kustom ${tablePreview}. ${low ? 'Total kecil menang.' : 'Total besar menang.'}`
+      : `Jumlah poin dari hasil yang dihitung. ${low ? 'Makin kecil makin baik.' : 'Makin besar makin baik.'}`
   }, ...tiebreak.map(key => ({
     key,
     label: EVENT_TIEBREAK_LABEL[key] || String(key).replace(/_/g, ' '),
-    hint: EVENT_TIEBREAK_HINT[key] || ''
+    hint: pointHints[key] || EVENT_TIEBREAK_HINT[key] || ''
   }))];
   const staggerGap = Number(phase.stagger_gap_ms || 10000);
   return {
@@ -5378,7 +5412,10 @@ function eventClassificationRules(event, kind){
     rankLabel: EVENT_RANK_LABEL[phase.rank] || phase.rank || 'Hasil sesi',
     rankBasis: eventRankBasis(phase.rank),
     winner,
-    pointsText: `P1 = ${winner}, P2 = 2, P3 = 3, dst.`,
+    direction,
+    pointsText: table.length
+      ? `Tabel kustom (${low ? 'poin kecil menang' : 'poin besar menang'}): ${tablePreview}`
+      : `P1 = ${winner}, P2 = 2, P3 = 3, dst.`,
     dnqMode,
     dnqPoints,
     dnqText: dnqMode === 'penalty'
@@ -5475,6 +5512,7 @@ function eventRoundGroups(event, classId, kind){
   const summaries = eventStandingsSummaryIndex(kind);
   const stored = eventStageResultMap();
   const bump = eventIsBumpUp(phase);
+  const direction = eventPointsDirection(phase.points);
   const groups = new Map();
   stages.forEach(stage => {
     const round = Number(stage.round) || 1;
@@ -5514,7 +5552,9 @@ function eventRoundGroups(event, classId, kind){
     });
     rows.sort((a, b) =>
       (a.display_position || 100000000) - (b.display_position || 100000000)
-      || (Number(a.points) || 0) - (Number(b.points) || 0)
+      || (direction === 'high'
+        ? (Number(b.points) || 0) - (Number(a.points) || 0)
+        : (Number(a.points) || 0) - (Number(b.points) || 0))
       || String(a.entry_id || '').localeCompare(String(b.entry_id || '')));
     group.rows = rows;
     group.hasResults = resultStages > 0;
@@ -5547,7 +5587,7 @@ function eventBuildColumns(phase, groups){
     group: group.group
   }));
 }
-function eventBuildMatrix(standings, columns, stageMap){
+function eventBuildMatrix(standings, columns, stageMap, direction = 'low'){
   const rows = (standings || []).map(row => {
     const cells = {};
     columns.forEach(column => {
@@ -5588,8 +5628,12 @@ function eventBuildMatrix(standings, columns, stageMap){
   }).sort((a, b) =>
     (a.officialPosition || 100000000) - (b.officialPosition || 100000000));
   const leader = rows.length
-    ? Math.min(...rows.map(row => row.points)) : 0;
-  rows.forEach(row => { row.gap = row.points - leader; });
+    ? (direction === 'high'
+      ? Math.max(...rows.map(row => row.points))
+      : Math.min(...rows.map(row => row.points))) : 0;
+  rows.forEach(row => {
+    row.gap = direction === 'high' ? leader - row.points : row.points - leader;
+  });
   return rows;
 }
 function eventStandingsModel(event, classId, kind){
@@ -5609,12 +5653,14 @@ function eventStandingsModel(event, classId, kind){
   }
   const groups = eventRoundGroups(event, classId, kind);
   const columns = eventBuildColumns(phase, groups);
+  const direction = eventPointsDirection(phase.points);
   const stageMap = new Map((event.stages || []).map(stage =>
     [String(stage.id), stage]));
-  const matrix = eventBuildMatrix(standings, columns, stageMap);
+  const matrix = eventBuildMatrix(standings, columns, stageMap, direction);
   return {
     phase,
     kind,
+    direction,
     rules: eventClassificationRules(event, kind),
     groups,
     columns,
@@ -5945,8 +5991,8 @@ function eventStandingsPointsCard(event, model, block){
     `<th class="ev-std-sticky-name">${eventStandingsSortButton('matrix', model.kind, 'name', 'Pembalap', block.matrixSort, 'asc')}</th>`,
     showGroup ? `<th>${eventStandingsSortButton('matrix', model.kind, 'group', 'Grup', block.matrixSort, 'asc')}</th>` : '',
     ...model.columns.map(column =>
-      `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'col:' + column.key, column.shortLabel, block.matrixSort, 'asc', 'Urutkan berdasarkan poin ' + column.label)}</th>`),
-    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'total', 'Total', block.matrixSort, 'asc')}</th>`,
+      `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'col:' + column.key, column.shortLabel, block.matrixSort, model.direction === 'high' ? 'desc' : 'asc', 'Urutkan berdasarkan poin ' + column.label)}</th>`),
+    `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'total', 'Total', block.matrixSort, model.direction === 'high' ? 'desc' : 'asc')}</th>`,
     `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'gap', 'Gap', block.matrixSort, 'asc')}</th>`,
     `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'wins', 'Menang', block.matrixSort, 'desc')}</th>`,
     `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'best', 'Best lap', block.matrixSort, 'asc')}</th>`,
@@ -6013,10 +6059,12 @@ function eventStandingsPointsCard(event, model, block){
 function eventStandingsChartNote(text){
   return `<div class="ev-std-chartnote"><p>${esc(text)}</p></div>`;
 }
-function eventCountingSum(points, dropWorst){
+function eventCountingSum(points, dropWorst, direction = 'low'){
   const drop = Math.min(Math.max(0, dropWorst || 0),
     Math.max(0, points.length - 1));
-  const sorted = [...points].sort((a, b) => b - a);
+  const sorted = direction === 'high'
+    ? [...points].sort((a, b) => a - b)
+    : [...points].sort((a, b) => b - a);
   return sorted.slice(drop).reduce((sum, value) => sum + value, 0);
 }
 function eventBuildPositionSeries(event, rows, columns){
@@ -6034,7 +6082,7 @@ function eventBuildPositionSeries(event, rows, columns){
     }))
   };
 }
-function eventBuildPointsGapSeries(event, rows, columns, dropWorst){
+function eventBuildPointsGapSeries(event, rows, columns, dropWorst, direction = 'low'){
   const complete = (rows || []).filter(row => columns.every(column => {
     const cell = row.cells?.[column.key];
     return cell && cell.points !== null && cell.points !== undefined
@@ -6046,12 +6094,13 @@ function eventBuildPointsGapSeries(event, rows, columns, dropWorst){
     const values = [];
     columns.forEach(column => {
       points.push(Number(row.cells[column.key].points) || 0);
-      values.push(eventCountingSum(points, dropWorst));
+      values.push(eventCountingSum(points, dropWorst, direction));
     });
     return {row, values};
   });
-  const leaders = columns.map((_, index) =>
-    Math.min(...cumulative.map(item => item.values[index])));
+  const leaders = columns.map((_, index) => direction === 'high'
+    ? Math.max(...cumulative.map(item => item.values[index]))
+    : Math.min(...cumulative.map(item => item.values[index])));
   return {
     labels: columns.map(column => column.shortLabel),
     series: cumulative.map(({row, values}) => ({
@@ -6059,7 +6108,9 @@ function eventBuildPointsGapSeries(event, rows, columns, dropWorst){
       name: eventStandingsName(event, row),
       group: row.group || '',
       officialPosition: Number(row.officialPosition || row.position) || null,
-      values: values.map((value, index) => value - leaders[index])
+      values: values.map((value, index) => direction === 'high'
+        ? leaders[index] - value
+        : value - leaders[index])
     })),
     excluded: (rows || []).length - complete.length
   };
@@ -6258,7 +6309,7 @@ function eventStandingsCharts(event, model, block){
       : eventStandingsChartNote('Grafik posisi butuh minimal dua ronde. Peta hasil di atas sudah menampilkan ronde ini.');
   } else if(tab === 'points'){
     const data = eventBuildPointsGapSeries(event, rows, columns,
-      model.rules?.dropWorst || 0);
+      model.rules?.dropWorst || 0, model.direction || 'low');
     body = data
       ? columns.length > 1
         ? eventStandingsLineChart(event, data, 'points', {excluded:data.excluded})

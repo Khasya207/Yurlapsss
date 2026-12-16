@@ -136,6 +136,29 @@ def _int(value, label, low, high):
     return integer
 
 
+def _points_direction(table) -> Optional[str]:
+    """Infer the winning direction from a custom position table.
+
+    A table that grows with position (``10, 15, 20``) is low point: the
+    smallest total wins.  A table that shrinks (``100, 90, 80``) is high
+    point: the largest total wins.  Ties are allowed, but the table must move
+    in exactly one direction; mixed or constant tables are ambiguous and
+    rejected before they can produce a nonsensical classification.
+    """
+    numbers = [float(value) for value in (table or [])]
+    if not numbers:
+        return None
+    rises = any(later > earlier for earlier, later in zip(numbers, numbers[1:]))
+    falls = any(later < earlier for earlier, later in zip(numbers, numbers[1:]))
+    if rises and falls:
+        raise EventError("Tabel poin harus berurutan naik (poin kecil menang) "
+                         "atau turun (poin besar menang)")
+    if not rises and not falls:
+        raise EventError("Tabel poin tidak boleh semua sama karena arah juara "
+                         "tidak jelas")
+    return "low" if rises else "high"
+
+
 def _points_table(value):
     if value in (None, ""):
         return []
@@ -152,6 +175,7 @@ def _points_table(value):
         if not math.isfinite(number) or number < 0:
             raise EventError(f"Poin posisi {index} tidak boleh negatif")
         table.append(int(number) if number == int(number) else round(number, 3))
+    _points_direction(table)
     return table
 
 
@@ -2690,8 +2714,22 @@ def _group_index(label: str) -> int:
 
 
 def _direction(phase: dict) -> str:
-    """Every Phase uses IFMAR low point: the smallest total wins."""
-    return "low"
+    """Winning direction for a Phase.
+
+    Without a custom table every Phase uses IFMAR low point: the smallest
+    total wins.  A custom table decides its own direction from its monotonic
+    order so a club table such as 100, 90, 80 scores highest-first.
+    """
+    table = (phase.get("points") or {}).get("table") or []
+    if not table:
+        return "low"
+    try:
+        return _points_direction(table) or "low"
+    except EventError:
+        # Old documents may contain a table that was accepted before the
+        # monotonic rule existed.  Keep them readable with the IFMAR default
+        # instead of breaking their public page.
+        return "low"
 
 
 def _position_points(phase: dict, position: int) -> float:
@@ -3154,7 +3192,8 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict) -> list:
         summary["entry_id"] = entry_id
         summary["seed"] = seed_index.get(entry_id, 10**9)
         summaries.append(summary)
-    # Event phases always use IFMAR position points to order the summary.
+    # The summary follows the phase's points direction: lowest total wins for
+    # IFMAR and an increasing table, highest total wins for a decreasing table.
     summaries.sort(key=lambda item: _summary_key(item, phase))
     for index, summary in enumerate(summaries, 1):
         summary["position"] = index
