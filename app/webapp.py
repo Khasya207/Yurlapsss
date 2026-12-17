@@ -62,7 +62,8 @@ def _static_dir() -> Path:
 # file need enough room for a 5 MB file plus base64 overhead.
 BODY_JSON_LIMIT = 1_000_000
 BODY_UPLOAD_LIMIT = 8 * 1024 * 1024
-UPLOAD_BODY_PATHS = frozenset({"/api/event/flyer", "/api/sound/horn/upload"})
+UPLOAD_BODY_PATHS = frozenset({"/api/event/flyer", "/api/championship/flyer",
+                               "/api/sound/horn/upload"})
 
 
 def _body_limit(path: str) -> int:
@@ -680,6 +681,62 @@ def _project_event_public(store, event: dict) -> dict:
     return project_public_results(event, by_stage, laps)
 
 
+def _reset_unfinished_event_stages(event: dict) -> bool:
+    """Return active/live/uncommitted review cards to a resumable state."""
+    changed = False
+    for stage in event.get("stages") or []:
+        status = str(stage.get("status") or "")
+        if status in ("active", "live") or (
+                status == "review" and not stage.get("result_id")):
+            stage["status"] = "ready" if stage.get("entry_ids") else "planned"
+            stage["active_at"] = None
+            stage["race_started_at"] = None
+            changed = True
+    return changed
+
+
+def _release_event_timing(ctx, event_id: str,
+                          reason: str = "Event dihentikan") -> bool:
+    """Safely discard an Event's in-memory race and release decoder locks."""
+    event_id = str(event_id)
+    released = False
+    active = getattr(ctx, "active_event", None) or {}
+    if str(active.get("event_id") or "") == event_id:
+        race = ctx.race
+        try:
+            if race.status in ("live", "paused", "countdown"):
+                race.selesai(reason)
+            if race.status == "done":
+                race.buang()
+                race.reset()
+        except (ValueError, AttributeError):
+            try:
+                if race.status not in ("idle",):
+                    race.reset()
+            except (ValueError, AttributeError):
+                pass
+        ctx.active_event = None
+        released = True
+    selected = getattr(ctx, "event_stage", None) or {}
+    if str(selected.get("event_id") or "") == event_id:
+        ctx.event_stage = None
+        released = True
+    armed = getattr(ctx, "event_checkin", None) or {}
+    if str(armed.get("event_id") or "") == event_id:
+        ctx.event_checkin = None
+        released = True
+    return released
+
+
+def _event_progress_saved(store, event: dict) -> bool:
+    from .events import SAVED_STAGE_STATUSES
+    event_id = str(event.get("id") or "")
+    if any(str(stage.get("status") or "") in SAVED_STAGE_STATUSES
+           for stage in (event.get("stages") or [])):
+        return True
+    return bool(store.event_stage_results(event_id))
+
+
 def make_handler(ctx: AppContext):
     cfg = ctx.cfg
     engine = ctx.engine
@@ -1087,6 +1144,48 @@ def make_handler(ctx: AppContext):
                                    "event_stage": getattr(ctx, "event_stage", None),
                                    "active_event": getattr(ctx, "active_event", None)})
 
+            if path == "/api/championship/list":
+                from .championships import championship_summary
+                try:
+                    limit = int((qs.get("limit") or ["200"])[0])
+                except (TypeError, ValueError):
+                    limit = 200
+                all_events = ctx.club.events(500, archived=None)
+                return self._json({
+                    "ok": True,
+                    "championships": [
+                        championship_summary(doc, all_events)
+                        for doc in ctx.club.championships(limit)
+                    ],
+                })
+
+            if path == "/api/championship":
+                from .championships import (build_all_standings,
+                                            championship_summary)
+                from .events import event_summary
+                championship_id = (qs.get("id") or [""])[0]
+                if not championship_id:
+                    return self._err(400, "id Championship wajib diisi")
+                document = ctx.club.championship(championship_id)
+                if not document:
+                    return self._err(404, "Championship tidak ditemukan")
+                all_events = ctx.club.events(500, archived=None)
+                linked = [event_summary(item) for item in all_events
+                          if str(item.get("championship_id") or "")
+                          == str(championship_id)]
+                try:
+                    standings = build_all_standings(document, all_events,
+                                                    ctx.club)
+                except Exception:
+                    standings = {}
+                return self._json({
+                    "ok": True,
+                    "championship": document,
+                    "summary": championship_summary(document, all_events),
+                    "linked_events": linked,
+                    "standings": standings,
+                })
+
             if path == "/api/event/regulations":
                 from .events import event_regulations, normalize_event
                 event_id = (qs.get("id") or [""])[0]
@@ -1331,6 +1430,9 @@ def make_handler(ctx: AppContext):
                     return self._err(409, "Nonaktifkan sesi Event sebelum mengubah setup")
                 try:
                     event = normalize_event(payload)
+                    championship_id = str(event.get("championship_id") or "")
+                    if championship_id and not ctx.club.championship(championship_id):
+                        raise EventError("Championship tidak ditemukan")
                     track = event["track"]
                     if track.get("local_id"):
                         local = ctx.club.track(track["local_id"])
@@ -1495,12 +1597,18 @@ def make_handler(ctx: AppContext):
                     saved = ctx.club.save_event(event)
                 except (EventError, ValueError, TypeError) as exc:
                     return self._err(400, str(exc))
+                try:
+                    from .championships import refresh_published_standings
+                    refresh_published_standings(ctx.club)
+                except Exception:
+                    pass
                 if getattr(ctx, "cloud", None) is not None:
                     ctx.cloud.wake.set()
                 return self._json({"ok": True, "event": saved,
                                    "schedule_cleared": schedule_cleared})
 
             if path in ("/api/event/archive", "/api/event/delete"):
+                from .events import promote_ready_stages, refresh_event_status
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 if not event_id:
                     return self._err(400, "id Event wajib diisi")
@@ -1509,20 +1617,201 @@ def make_handler(ctx: AppContext):
                 existing = ctx.club.event(event_id)
                 if not existing:
                     return self._err(404, "Event tidak ditemukan")
-                active = getattr(ctx, "active_event", None) or {}
-                if archived and active.get("event_id") == event_id:
-                    return self._err(409, "Selesaikan sesi Event yang sedang berjalan")
-                if archived and str(existing.get("status") or "") == "running":
-                    return self._err(409, "Event yang sedang berjalan tidak dapat diarsipkan")
+                # Archiving is available from every status in the list.  If a
+                # race or selected/check-in lock belongs to this Event, release
+                # it safely before freezing the document; another Event's or
+                # Quick Race's running session is left untouched.
+                released = _release_event_timing(
+                    ctx, event_id,
+                    "Event ditutup" if archived else "Event dipulihkan")
+                stage_reset = _reset_unfinished_event_stages(existing)
+                if released or stage_reset:
+                    promote_ready_stages(existing)
+                    refresh_event_status(existing)
+                    _project_event_public(ctx.club, existing)
+                    ctx.club.save_event(existing)
                 if not ctx.club.archive_event(event_id, archived):
                     return self._err(404, "Event tidak ditemukan")
-                selected = getattr(ctx, "event_stage", None) or {}
-                if archived and selected.get("event_id") == event_id:
-                    ctx.event_stage = None
                 if getattr(ctx, "cloud", None) is not None:
                     ctx.cloud.wake.set()
+                ctx.bus.publish({"kind": "event_archive", "at": time.time(),
+                                 "event_id": event_id, "archived": archived})
+                ctx.tick()
                 return self._json({"ok": True, "event_id": event_id,
                                    "archived": archived})
+
+            if path == "/api/event/pause":
+                from .events import promote_ready_stages, refresh_event_status
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                if not event_id:
+                    return self._err(400, "id Event wajib diisi")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
+                if str(event.get("status") or "") == "paused":
+                    return self._err(409, "Event sudah dijeda")
+                active = getattr(ctx, "active_event", None) or {}
+                if str(active.get("event_id") or "") == event_id:
+                    return self._err(
+                        409, "Selesaikan atau batalkan sesi timing yang berjalan "
+                             "sebelum menjeda Event")
+                if str(event.get("status") or "") == "completed" or (
+                        event.get("stages") and all(
+                            str(stage.get("status") or "") in
+                            ("saved", "locked", "published")
+                            for stage in event.get("stages") or [])):
+                    return self._err(409, "Event sudah selesai dan tidak dapat dijeda")
+                if not (event.get("stages") or []):
+                    return self._err(409, "Event belum memiliki sesi untuk dijeda")
+                _release_event_timing(ctx, event_id, "Event dijeda")
+                _reset_unfinished_event_stages(event)
+                event["status"] = "paused"
+                promote_ready_stages(event)
+                refresh_event_status(event)
+                _project_event_public(ctx.club, event)
+                saved = ctx.club.save_event(event)
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
+                ctx.tick()
+                ctx.bus.publish({"kind": "event_pause", "at": time.time(),
+                                 "event_id": event_id})
+                return self._json({"ok": True, "event": saved,
+                                   "active_event": getattr(ctx, "active_event", None),
+                                   "race": ctx.race.snapshot(),
+                                   "checkin": getattr(ctx, "event_checkin", None)})
+
+            if path == "/api/event/resume":
+                from .events import promote_ready_stages, refresh_event_status
+                event_id = str(data.get("event_id") or data.get("id") or "")
+                if not event_id:
+                    return self._err(400, "id Event wajib diisi")
+                event = ctx.club.event(event_id)
+                if not event:
+                    return self._err(404, "Event tidak ditemukan")
+                if _event_locked(event):
+                    return self._err(409, _event_lock_message(event))
+                if str(event.get("status") or "") != "paused":
+                    return self._err(409, "Event tidak sedang dijeda")
+                active = getattr(ctx, "active_event", None) or {}
+                if str(active.get("event_id") or "") == event_id:
+                    return self._err(409, "Masih ada sesi timing Event yang berjalan")
+                _reset_unfinished_event_stages(event)
+                event["status"] = ("running" if _event_progress_saved(ctx.club, event)
+                                   else "scheduled")
+                promote_ready_stages(event)
+                refresh_event_status(event)
+                _project_event_public(ctx.club, event)
+                saved = ctx.club.save_event(event)
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
+                ctx.bus.publish({"kind": "event_resume", "at": time.time(),
+                                 "event_id": event_id})
+                return self._json({"ok": True, "event": saved})
+
+            if path in ("/api/championship/save", "/api/championship/delete",
+                        "/api/championship/publish", "/api/championship/flyer"):
+                from .championships import (ChampionshipError,
+                                            championship_summary,
+                                            publish_championship_class)
+                from .events import event_summary
+                if path == "/api/championship/save":
+                    payload = (data.get("championship")
+                               if isinstance(data.get("championship"), dict)
+                               else dict(data))
+                    if not isinstance(payload, dict):
+                        return self._err(400, "Dokumen Championship harus objek")
+                    payload = dict(payload)
+                    # Body envelopes like {"championship_id": ...} are not a
+                    # document field; only a nested payload carries the doc.
+                    if "championship" in data and not payload.get("id"):
+                        payload.pop("championship", None)
+                    if not payload.get("id"):
+                        payload["id"] = str(uuid.uuid4())
+                    try:
+                        saved = ctx.club.save_championship(payload)
+                    except (ChampionshipError, ValueError, TypeError) as exc:
+                        return self._err(400, str(exc))
+                    all_events = ctx.club.events(500, archived=None)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
+                    return self._json({
+                        "ok": True, "championship": saved,
+                        "summary": championship_summary(saved, all_events),
+                    })
+
+                if path == "/api/championship/delete":
+                    championship_id = str(data.get("championship_id")
+                                          or data.get("id") or "")
+                    if not championship_id:
+                        return self._err(400, "id Championship wajib diisi")
+                    if not ctx.club.delete_championship(championship_id):
+                        return self._err(404, "Championship tidak ditemukan")
+                    for linked_event in ctx.club.events(1000, archived=None):
+                        if (str(linked_event.get("championship_id") or "")
+                                == championship_id):
+                            linked_event["championship_id"] = None
+                            ctx.club.save_event(linked_event)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
+                    return self._json({"ok": True,
+                                       "deleted": championship_id})
+
+                if path == "/api/championship/publish":
+                    championship_id = str(data.get("championship_id")
+                                          or data.get("id") or "")
+                    class_id = str(data.get("class_id") or "")
+                    if not championship_id or not class_id:
+                        return self._err(400, "id Championship dan id kelas wajib diisi")
+                    published = data.get("published")
+                    published = True if published is None else bool(published)
+                    try:
+                        saved = publish_championship_class(
+                            ctx.club, championship_id, class_id, published)
+                    except (ChampionshipError, ValueError, TypeError) as exc:
+                        return self._err(409, str(exc))
+                    all_events = ctx.club.events(500, archived=None)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
+                    return self._json({
+                        "ok": True, "championship": saved,
+                        "summary": championship_summary(saved, all_events),
+                    })
+
+                if path == "/api/championship/flyer":
+                    if not self._cloud_local():
+                        return self._err(403, "Flyer hanya dapat diunggah di komputer YurLaps")
+                    championship_id = str(data.get("championship_id") or "")
+                    content_type = str(data.get("content_type") or "").lower()
+                    if not championship_id:
+                        return self._err(400, "id Championship wajib diisi")
+                    if content_type not in ("image/jpeg", "image/png", "image/webp"):
+                        return self._err(400, "Flyer harus JPG, PNG, atau WebP")
+                    raw = data.get("data")
+                    if not isinstance(raw, str) or not raw:
+                        return self._err(400, "File flyer tidak ditemukan")
+                    try:
+                        blob = base64.b64decode(raw, validate=True)
+                    except (ValueError, TypeError):
+                        return self._err(400, "Data flyer tidak valid")
+                    if len(blob) > 5 * 1024 * 1024:
+                        return self._err(413, "Ukuran flyer maksimal 5 MB")
+                    document = ctx.club.championship(championship_id)
+                    if not document:
+                        return self._err(404, "Championship tidak ditemukan")
+                    state = ctx.cloud.state
+                    if not state.get("refresh_token"):
+                        return self._err(401, "Login melalui website untuk mengunggah flyer")
+                    selected = str(state.get("selected_club") or "")
+                    if not selected or str(document.get("club_id") or "") != selected:
+                        return self._err(403, "Championship bukan milik club yang dipilih")
+                    try:
+                        url = ctx.cloud.upload_championship_flyer(
+                            championship_id, blob, content_type)
+                    except (UploadError, ValueError, OSError) as exc:
+                        return self._err(409, str(exc))
+                    return self._json({"ok": True, "url": url})
 
             if path == "/api/event/generate-stage":
                 from .events import (EventError, _renumber_stages, build_stages,
@@ -2522,6 +2811,11 @@ def make_handler(ctx: AppContext):
                 track_id = str((event.get("track") or {}).get("local_id") or "")
                 if track_id:
                     ctx.club.recompute_track_records(track_id)
+                try:
+                    from .championships import refresh_published_standings
+                    refresh_published_standings(ctx.club)
+                except Exception:
+                    pass
                 if getattr(ctx, "cloud", None) is not None:
                     ctx.cloud.wake.set()
                 return self._json({"ok": True, "event": saved,

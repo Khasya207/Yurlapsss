@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 21
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -211,6 +211,25 @@ CREATE TABLE IF NOT EXISTS event_meet (
 );
 CREATE INDEX IF NOT EXISTS idx_event_meet_club ON event_meet(club_id, updated_at);
 
+CREATE TABLE IF NOT EXISTS championship_meet (
+    id TEXT PRIMARY KEY,
+    club_id TEXT,
+    document_json TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    remote_revision INTEGER NOT NULL DEFAULT 0,
+    synced_revision INTEGER NOT NULL DEFAULT 0,
+    sync_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_championship_meet_club ON championship_meet(club_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS championship_delete (
+    id TEXT PRIMARY KEY,
+    club_id TEXT,
+    remote_id TEXT,
+    deleted_at REAL NOT NULL,
+    sync_error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS event_stage_result (
     id          TEXT PRIMARY KEY,
     event_id    TEXT NOT NULL,
@@ -340,6 +359,9 @@ class ClubStore:
                                "archived_by": "TEXT",
                                "archive_dirty": "INTEGER NOT NULL DEFAULT 0"},
                 "event_lap": {"reviewed": "INTEGER NOT NULL DEFAULT 0"},
+                "championship_meet": {"remote_revision": "INTEGER NOT NULL DEFAULT 0",
+                                      "synced_revision": "INTEGER NOT NULL DEFAULT 0",
+                                      "sync_error": "TEXT"},
             }
             for table, columns in additions.items():
                 present = {r[1] for r in conn.execute("PRAGMA table_info(" + table + ")")}
@@ -770,6 +792,160 @@ class ClubStore:
         track_id = str((track or {}).get("local_id") or "")
         if track_id:
             self.recompute_track_records(track_id)
+        try:
+            from .championships import refresh_published_standings
+            refresh_published_standings(self)
+        except Exception:
+            # A broken Championship must never block Event archive/restore.
+            pass
+        return True
+
+    @locked
+    def save_championship(self, document: dict) -> dict:
+        """Create or update a Championship document (local revision)."""
+        from .championships import normalize_championship
+        if not isinstance(document, dict):
+            raise ValueError("Dokumen Championship harus objek")
+        championship_id = str(document.get("id") or "").strip()
+        if not championship_id:
+            raise ValueError("ID Championship wajib diisi")
+        doc = normalize_championship(dict(document, id=championship_id))
+        now = time.time()
+        row = self._conn.execute(
+            "SELECT document_json FROM championship_meet WHERE id=?",
+            (championship_id,)).fetchone()
+        old = {}
+        if row:
+            try:
+                old = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                old = {}
+        current_class_ids = {str(item.get("id") or "")
+                             for item in (doc.get("classes") or [])}
+        if row and isinstance(old, dict):
+            publication_keys = ("published_standings", "published_classes")
+            explicit_empty = any(
+                key in document
+                and isinstance(document.get(key), (dict, list, tuple))
+                and not document.get(key)
+                for key in publication_keys)
+            if explicit_empty:
+                doc["published_standings"] = {}
+                doc["published_classes"] = {}
+                doc["published_at"] = None
+            elif not any(key in document for key in publication_keys):
+                # A normal editor save omits publication fields: keep the
+                # already-published per-class snapshots and timestamp intact.
+                for key in publication_keys:
+                    if key in old:
+                        preserved = copy.deepcopy(old.get(key))
+                        if isinstance(preserved, dict):
+                            preserved = {
+                                class_id: value
+                                for class_id, value in preserved.items()
+                                if str(class_id) in current_class_ids}
+                        doc[key] = preserved
+                if "published_at" in old:
+                    doc["published_at"] = old.get("published_at")
+                doc["status"] = ("published"
+                                 if doc.get("published_standings") else "draft")
+            else:
+                for key in publication_keys:
+                    if key not in document and key in old:
+                        preserved = copy.deepcopy(old.get(key))
+                        if isinstance(preserved, dict):
+                            preserved = {
+                                class_id: value
+                                for class_id, value in preserved.items()
+                                if str(class_id) in current_class_ids}
+                        doc[key] = preserved
+        if not doc.get("published_standings"):
+            doc["published_standings"] = {}
+            doc["published_classes"] = {}
+            doc["published_at"] = None
+            doc["status"] = "draft"
+        else:
+            doc["published_classes"] = {
+                str(class_id): True
+                for class_id in doc["published_standings"]}
+            if not doc.get("published_at"):
+                doc["published_at"] = float(old.get("published_at") or 0) or now
+            doc["status"] = "published"
+        old_revision = int(old.get("revision") or 0) if isinstance(old, dict) else 0
+        doc["revision"] = max(int(doc.get("revision") or 0), old_revision + 1)
+        doc["updated_at"] = now
+        doc["created_at"] = doc.get("created_at") or (old.get("created_at") if isinstance(old, dict) else None) or now
+        club_id = doc.get("club_id") or self.club().get("club_id")
+        doc["club_id"] = club_id
+        self._conn.execute(
+            "INSERT INTO championship_meet (id, club_id, document_json, updated_at,"
+            " remote_revision, synced_revision, sync_error)"
+            " VALUES (?,?,?,?,COALESCE((SELECT remote_revision FROM championship_meet WHERE id=?),0),"
+            " COALESCE((SELECT synced_revision FROM championship_meet WHERE id=?),0),NULL)"
+            " ON CONFLICT(id) DO UPDATE SET club_id=excluded.club_id,"
+            " document_json=excluded.document_json, updated_at=excluded.updated_at,"
+            " sync_error=NULL",
+            (championship_id, club_id, json.dumps(doc, ensure_ascii=False),
+             now, championship_id, championship_id),
+        )
+        self._conn.execute("DELETE FROM championship_delete WHERE id=?",
+                           (championship_id,))
+        self._conn.commit()
+        return self.championship(championship_id) or doc
+
+    @locked
+    def championships(self, limit: int = 200) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT document_json FROM championship_meet"
+            " ORDER BY updated_at DESC LIMIT ?", (int(limit),)).fetchall()
+        output = []
+        for row in rows:
+            try:
+                doc = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(doc, dict):
+                output.append(doc)
+        return output
+
+    @locked
+    def championship(self, championship_id: str) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT document_json FROM championship_meet WHERE id=?",
+            (str(championship_id),)).fetchone()
+        if not row:
+            return None
+        try:
+            doc = json.loads(row["document_json"] or "{}")
+        except (TypeError, ValueError):
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    @locked
+    def delete_championship(self, championship_id: str) -> bool:
+        championship_id = str(championship_id)
+        row = self._conn.execute(
+            "SELECT document_json FROM championship_meet WHERE id=?",
+            (championship_id,)).fetchone()
+        if not row:
+            return False
+        club_id = self.club().get("club_id")
+        try:
+            doc = json.loads(row["document_json"] or "{}")
+            if isinstance(doc, dict) and doc.get("club_id"):
+                club_id = doc.get("club_id")
+        except (TypeError, ValueError):
+            pass
+        self._conn.execute(
+            "DELETE FROM championship_meet WHERE id=?", (championship_id,))
+        self._conn.execute(
+            "INSERT INTO championship_delete (id, club_id, remote_id,"
+            " deleted_at, sync_error) VALUES (?,?,?,?,NULL)"
+            " ON CONFLICT(id) DO UPDATE SET club_id=excluded.club_id,"
+            " remote_id=excluded.remote_id, deleted_at=excluded.deleted_at,"
+            " sync_error=NULL",
+            (championship_id, club_id, None, time.time()))
+        self._conn.commit()
         return True
 
     @locked
@@ -780,6 +956,12 @@ class ClubStore:
         self._conn.execute("DELETE FROM event_lap WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap_history WHERE event_id=?", (event_id,))
         self._conn.commit()
+        if cur.rowcount > 0:
+            try:
+                from .championships import refresh_published_standings
+                refresh_published_standings(self)
+            except Exception:
+                pass
         return cur.rowcount > 0
 
     @locked

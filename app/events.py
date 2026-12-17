@@ -19,7 +19,7 @@ from .race_config import RANK_ALIASES, RANK_MIN_LAPS
 PHASE_KINDS = ("qualifying", "heat", "final")  # heat kept for legacy documents
 ACTIVE_PHASE_KINDS = ("qualifying", "final")
 EVENT_STATUSES = ("draft", "registration", "registration_closed", "scheduled",
-                  "running", "completed")
+                  "paused", "running", "completed")
 ENTRY_STATUSES = ("registered", "approved", "checked_in", "withdrawn",
                   "rejected")
 INACTIVE_ENTRY_STATUSES = ("withdrawn", "rejected")
@@ -915,8 +915,8 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
     eid = _text(event_id or raw.get("id"), "ID Event", maxlen=80)
     if not eid:
         raise EventError("ID Event wajib diisi")
-    if raw.get("championship_id") not in (None, ""):
-        raise EventError("Kejuaraan belum didukung; championship_id harus null")
+    championship_id = _text(raw.get("championship_id"), "ID Championship",
+                            maxlen=80) or None
 
     status = str(raw.get("status") or "draft").lower()
     if status not in EVENT_STATUSES:
@@ -1061,7 +1061,7 @@ def normalize_event(document: Any, *, event_id: Optional[str] = None) -> dict:
         "status": status,
         "flyer_url": flyer_url,
         "track": track,
-        "championship_id": None,
+        "championship_id": championship_id,
         "classes": classes,
         "entries": entries,
         "entry_conflicts": _copy(raw.get("entry_conflicts") or []),
@@ -1174,6 +1174,7 @@ def event_summary(document: dict) -> dict:
         "published_at": document.get("published_at"),
         "results_state": document.get("results_state"),
         "archived_at": document.get("archived_at"),
+        "championship_id": document.get("championship_id"),
         "format": summary,
         "revision": document.get("revision") or 0,
     }
@@ -2147,11 +2148,16 @@ def refresh_event_status(event: dict) -> dict:
         return event
     statuses = [str(stage.get("status") or "") for stage in stages]
     saved = [status in SAVED_STAGE_STATUSES for status in statuses]
+    paused = str(event.get("status") or "") == "paused"
     if all(saved):
         event["status"] = "completed"
+    elif paused:
+        # Pausing between sessions is an explicit operator decision; saving a
+        # stage edit must not silently resume the Event.
+        event["status"] = "paused"
     elif any(saved) or any(status in ("live", "review") for status in statuses):
         event["status"] = "running"
-    elif str(event.get("status") or "") in ("running", "completed"):
+    elif str(event.get("status") or "") in ("running", "completed", "paused"):
         event["status"] = "scheduled"
     return event
 

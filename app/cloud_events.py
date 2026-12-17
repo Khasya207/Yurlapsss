@@ -252,7 +252,16 @@ def _cloud_document(store, club_id: str, document: dict) -> dict:
     payload = json.loads(json.dumps(document))
     payload["id"] = remote_event_id(club_id, str(document.get("id") or ""))
     payload["club_id"] = club_id
-    payload["championship_id"] = None
+    championship_id = str(document.get("championship_id") or "").strip()
+    if championship_id:
+        try:
+            from .cloud_championships import remote_championship_id
+            payload["championship_id"] = remote_championship_id(
+                club_id, championship_id)
+        except Exception:
+            payload["championship_id"] = championship_id
+    else:
+        payload["championship_id"] = None
     track = payload.get("track") if isinstance(payload.get("track"), dict) else {}
     local_track = str(track.get("local_id") or "")
     if local_track and not track.get("remote_id"):

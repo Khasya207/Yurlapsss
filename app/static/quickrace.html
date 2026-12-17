@@ -502,6 +502,12 @@
         <path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg> Event
       <span class="n" id="eventBadge">0</span>
     </button>
+    <button class="tab" data-view="championship">
+      <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 4h8v4a4 4 0 0 1-8 0V4z"/><path d="M8 6H5v2a3 3 0 0 0 3 3M16 6h3v2a3 3 0 0 1-3 3"/>
+        <path d="M12 12v5M9 21h6M10 17h4"/></svg> Championship
+      <span class="n" id="championshipBadge">0</span>
+    </button>
     <button class="tab" data-view="history">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Hasil Quick Race
@@ -720,6 +726,8 @@
             <button class="btn" id="eventRegulations" type="button" aria-haspopup="dialog">Regulasi</button>
             <button class="btn" id="eventGenerate" type="button">Buat jadwal</button>
             <button class="btn primary" id="eventFinalize" type="button" style="display:none">Finalisasi Event</button>
+            <button class="btn" id="eventPause" type="button" hidden>Jeda Event</button>
+            <button class="btn" id="eventResume" type="button" hidden>Lanjutkan Event</button>
             <button class="btn danger" id="eventDelete" type="button">Arsipkan Event</button>
           </div>
         </div>
@@ -735,6 +743,39 @@
         <div class="event-tab-panel" id="eventTab-sesi" hidden></div>
         <div class="event-tab-panel" id="eventTab-timing" hidden></div>
         <div class="event-tab-panel" id="eventTab-klasemen" hidden></div>
+      </div>
+    </div>
+
+    <!-- ==================== CHAMPIONSHIP ==================== -->
+    <div class="page" id="view-championship" style="display:none">
+      <div id="championshipListPane">
+        <div class="head">
+          <div>
+            <h1>Championship</h1>
+            <div class="lead">Kumpulan Event final yang dihitung ke satu klasemen per kelas. Aturan poin, drop, dan tie-break disimpan di aplikasi; website hanya menampilkan kelas yang dipublikasikan.</div>
+          </div>
+          <div class="right">
+            <button class="btn primary" id="championshipNew" type="button">+ Championship baru</button>
+          </div>
+        </div>
+        <div class="event-list-summary" id="championshipSummary"></div>
+        <div id="championshipList" class="event-list"></div>
+      </div>
+
+      <div id="championshipDetailPane" hidden>
+        <div class="head event-detail-head">
+          <button class="btn icon event-back" id="championshipBack" type="button" title="Kembali ke daftar Championship" aria-label="Kembali ke daftar Championship">←</button>
+          <div class="event-detail-title">
+            <h1 id="championshipTitle">Championship</h1>
+            <div class="lead" id="championshipMeta">—</div>
+          </div>
+          <div class="right event-head-actions">
+            <span class="event-status" id="championshipStatus">Draft</span>
+            <button class="btn danger" id="championshipDelete" type="button">Hapus Championship</button>
+            <button class="btn primary" id="championshipSave" type="button">Simpan Championship</button>
+          </div>
+        </div>
+        <div id="championshipSetup"></div>
       </div>
     </div>
 

@@ -23,6 +23,7 @@ from .club import ClubStore
 from .cloud_credentials import CredentialStore
 from .cloud_entities import sync_entities, conflicts, refresh_classes
 from .cloud_events import sync_events
+from .cloud_championships import sync_championships
 from .member_sync import _read_all, refresh_members, refresh_visiting_drivers
 from .race_upload import SupabaseRaceClient, UploadError, upload_pending, upload_pending_practice, upload_pending_deletions
 
@@ -311,6 +312,26 @@ class CloudService:
         client.upload_bytes("avatars/" + path, blob, content_type)
         return client.public_storage_url("avatars/" + path)
 
+    def upload_championship_flyer(self, championship_id: str, blob: bytes,
+                                  content_type: str) -> str:
+        """Store one Championship flyer in the public avatars bucket."""
+        with self.state_lock:
+            uid = self.state.get("user_id")
+            club_id = self.state.get("selected_club")
+        if not uid or not club_id or not self.state.get("refresh_token"):
+            raise UploadError("Login melalui website untuk mengunggah flyer", 401)
+        extension = {"image/jpeg": "jpg", "image/png": "png",
+                     "image/webp": "webp"}.get(content_type, "jpg")
+        uid = str(uuid.UUID(str(uid)))
+        club_id = str(uuid.UUID(str(club_id)))
+        safe_id = "".join(ch for ch in str(championship_id)
+                          if ch.isalnum() or ch in "-_")[:80] or "championship"
+        client = self._client()
+        path = (f"{uid}/championship-{club_id}-{safe_id}-"
+                f"flyer-{int(time.time())}-{uuid.uuid4().hex[:6]}.{extension}")
+        client.upload_bytes("avatars/" + path, blob, content_type)
+        return client.public_storage_url("avatars/" + path)
+
     def sync_once(self):
         with self.operation:
             self.last_attempt = time.time()
@@ -380,6 +401,12 @@ class CloudService:
                             except Exception as exc:
                                 # Event sync is optional until the website
                                 # migration is installed; never block races.
+                                errors.append(str(exc))
+                            try:
+                                # Published Championship snapshots reference
+                                # the remote Event ids synced just above.
+                                sync_championships(store, club["id"], client)
+                            except Exception as exc:
                                 errors.append(str(exc))
                     except Exception as exc:
                         errors.append(str(exc))

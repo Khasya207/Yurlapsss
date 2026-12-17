@@ -578,10 +578,12 @@ test('driver install is disabled while a race is running',async()=>{
 
 test('Event redesign exposes class catalog, five tabs, sensor check-in, and modern timing without legacy heat UI',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- const order=['practice','quickrace','event','history','member','guest','track','class','decoder','sound']
+ const order=['practice','quickrace','event','championship','history','member','guest','track','class','decoder','sound']
   .map(v=>html.indexOf(`data-view="${v}"`));
  assert.ok(order.every(i=>i>=0),'semua menu utama ada');
  assert.deepEqual([...order].sort((a,b)=>a-b),order,'Class berada tepat setelah Track');
+ const pos=v=>html.indexOf(`data-view="${v}"`);
+ assert.ok(pos('championship')>pos('event')&&pos('championship')<pos('history'),'Championship berada setelah Event');
  for(const id of ['view-class','btnClassAdd','classList',
    'eventTab-setup','eventTab-peserta','eventTab-sesi','eventTab-timing','eventTab-klasemen',
    'modalGenerate','genClasses','modalEntry','entryForm','entryMode','entryCar'])
@@ -907,6 +909,160 @@ test('Event standings renderer mirrors classes, bump-up rounds, matrix, charts, 
  const migrated=JSON.stringify(api.DATA.eventStandingsView);
  assert.match(migrated,/"classId":"c1"/);
  assert.match(migrated,/"qualifyingOpen":true/);
+});
+
+test('Championship app menu, authoring editor, publish, flyer, and Event link are wired',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const css=fs.readFileSync(path.join(root,'yurlaps-ui.css'),'utf8');
+ for(const id of ['championshipBadge','view-championship','championshipListPane',
+   'championshipNew','championshipSummary','championshipList','championshipDetailPane',
+   'championshipBack','championshipTitle','championshipMeta','championshipStatus',
+   'championshipDelete','championshipSave','championshipSetup'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/data-view="championship"/);
+ for(const route of ['/api/championship/save','/api/championship/delete',
+   '/api/championship/publish','/api/championship/flyer','/api/event/pause',
+   '/api/event/resume','/api/event/archive'])
+  assert.ok(quick.includes(route),`rute ${route} dipakai UI`);
+ for(const marker of ['function champDefaultRules','function champNormalizeRuleForUi',
+   'function prepareChampionshipDocument','function champRuleEditorHtml',
+   'function champStandingsPreviewHtml','function renderChampionshipDetail',
+   'function renderChampionshipList','function renderChampionshipBadge',
+   'function ensureChampionshipOptions','function muatChampionshipPage',
+   'function openChampionship','function newChampionship','function saveChampionshipDraft',
+   'function publishChampionshipClass','function deleteCurrentChampionship',
+   'function uploadChampionshipFlyer','function handleChampionshipEdit',
+   'function handleChampionshipClick','data-champ-override','data-champ-publish',
+   'data-champ-class-add','data-champ-class-remove','data-champ-flyer-remove',
+   'data-champ-rule="points_mode"','data-champ-rule="points_table"',
+   'data-champ-rule="missing_points"','data-champ-rule="drop_worst"',
+   'data-champ-rule="drop_missing"','data-champ-rule="direction"'])
+  assert.ok(quick.includes(marker),`Championship UI: ${marker}`);
+ assert.match(quick,/published_classes.*published_standings/s);
+ assert.match(css,/\.champ-class-card\.published/);
+ assert.match(css,/\.champ-rules/);
+ assert.match(css,/\.event-status\.paused/);
+ assert.match(css,/\.event-back\.back-champ/);
+ // Event Setup links at most one Championship and Championship detail opens Events back.
+ assert.match(quick,/data-evt="championship_id"/);
+ assert.match(quick,/data-ev-open-championship/);
+ assert.match(quick,/Kembali ke Championship/);
+ assert.match(quick,/eventBackChampionship/);
+ assert.ok(quick.includes("if(path === 'championship_id') value = value || null;"));
+ assert.equal([...quick.matchAll(/path === 'championship_id'\) value = value \|\| null;/g)].length,1);
+});
+test('Championship scoring UI normalizes rules and builds save payloads correctly',async()=>{
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__CHAMP_TEST__={DATA,prepareChampionshipDocument,champNormalizeRuleForUi,champRulePayload,champRuleEditorHtml,champDirectionHint};\n})();');
+ const h=appHarness({},{source});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__CHAMP_TEST__;
+ const normalized=api.champNormalizeRuleForUi({points_mode:'event_points',direction:'low',drop_worst:99,drop_missing:'false',
+  tie_break:['wins','bogus','wins'],points_table:'100, 90, 80',missing_points:-4});
+ assert.equal(normalized.points_mode,'event_points');
+ assert.equal(normalized.direction,'low');
+ assert.deepEqual([...normalized.points_table],[100,90,80]);
+ assert.equal(normalized.drop_worst,50);
+ assert.equal(normalized.drop_missing,false);
+ assert.equal(normalized.missing_points,0);
+ assert.deepEqual([...normalized.tie_break],['wins']);
+ const empty=api.champNormalizeRuleForUi({});
+ assert.deepEqual([...empty.tie_break],['points','wins','best_finish','best_lap']);
+ assert.equal(empty.points_mode,'event_position');
+ // event_position derives direction from the table; event_points keeps the select.
+ const low=api.champNormalizeRuleForUi({points_mode:'event_position',points_table:[10,20,30]});
+ assert.equal(low.direction,'low');
+ const payload=api.prepareChampionshipDocument({
+  id:'champ-1',name:'Sumatera Series',flyer_url:null,
+  classes:[{id:'c1',name:'1/10 Buggy'},{id:'c2',name:'Truck'}],
+  rules:{default:{points_mode:'event_position',points_table:[10,20,30],
+    missing_points:2,drop_worst:1,drop_missing:false,
+    tie_break:['points','best_lap'],direction:'low'},
+   classes:{c1:{points_mode:'event_points',points_table:[],missing_points:0,
+    drop_worst:0,drop_missing:true,tie_break:['wins'],direction:'low'}}}
+ });
+ assert.deepEqual(Object.keys(payload).sort(),['classes','flyer_url','id','name','rules']);
+ assert.equal(payload.rules.default.direction,'low');
+ assert.equal(payload.rules.classes.c1.direction,'low');
+ assert.equal(payload.rules.classes.c2,undefined);
+ assert.equal(payload.published_standings,undefined);
+ assert.equal(payload.published_classes,undefined);
+ const html=api.champRuleEditorHtml({},'default',payload.rules.default);
+ assert.match(html,/data-champ-rule="points_mode"/);
+ assert.match(html,/data-champ-rule="points_table"/);
+ assert.match(html,/data-champ-rule="drop_missing"/);
+ assert.match(html,/data-champ-tb-add="default"/);
+ assert.match(html,/Poin kecil menang|poin kecil menang/);
+});
+
+test('Championship list/detail renderer shows publish state, preview matrix, and Event links',()=>{
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__CHAMP_RENDER_TEST__={DATA,renderChampionshipList,renderChampionshipDetail};\n})();');
+ const h=appHarness({},{source});
+ const api=h.context.window.__CHAMP_RENDER_TEST__;
+ api.DATA.championships=[{id:'champ-1',name:'Sumatera Series',status:'published',
+  class_count:2,published_class_count:1,event_count:2,official_event_count:1,flyer_url:'https://x/f.jpg'}];
+ api.DATA.classes=[{id:'c1',name:'1/10 Buggy'},{id:'c2',name:'Truck'},{id:'c3',name:'Mini'}];
+ api.DATA.championshipCurrent={id:'champ-1',name:'Sumatera Series',flyer_url:null,
+  classes:[{id:'c1',name:'1/10 Buggy'},{id:'c2',name:'Truck'}],
+  published_classes:{c1:true},published_standings:{c1:{}},
+  rules:{default:{points_mode:'event_position',points_table:[10,8,6,5,4,3,2,1],
+    missing_points:0,drop_worst:0,drop_missing:true,
+    tie_break:['points','wins','best_finish','best_lap'],direction:'high'},classes:{}},
+  status:'published',revision:2};
+ api.DATA.championshipLinked=[
+  {id:'ev1',name:'Round 1',date:'2026-01-01',status:'completed',results_state:'final',
+   track:'Track A',entry_count:12,published_at:123},
+  {id:'ev2',name:'Round 2',date:'2026-02-01',status:'running',track:'Track B',entry_count:8}
+ ];
+ api.DATA.championshipStandings={c1:{
+  columns:[{key:'ev1',label:'Round 1',shortLabel:'R1'}],
+  matrix:[{position:1,name:'Alpha',nick:'A',guest:false,points:10,
+    cells:{ev1:{points:10,missing:false,dropped:false}}},
+   {position:2,name:'Beta',nick:'B',guest:true,points:0,
+    cells:{ev1:{points:0,missing:true,dropped:false}}}],
+  events:[{id:'ev1',name:'Round 1'}]
+ }};
+ api.DATA.championshipDirty=true;
+ api.renderChampionshipList();
+ const list=h.nodes.get('championshipList').innerHTML;
+ assert.match(list,/data-championship-open="champ-1"/);
+ assert.match(list,/Sebagian terbit/);
+ assert.match(list,/1 dari 2 kelas terbit/);
+ api.renderChampionshipDetail();
+ const header=h.nodes.get('championshipSetup').innerHTML;
+ assert.match(header,/champNameInput/);
+ assert.match(header,/champFlyerInput/);
+ assert.match(header,/data-champ-class-add/);
+ assert.match(header,/data-champ-override="c1"/);
+ assert.match(header,/data-champ-publish="c1" data-champ-published="1"/);
+ assert.match(header,/Tarik dari website/);
+ assert.match(header,/data-champ-publish="c2" data-champ-published="0"/);
+ assert.match(header,/Publikasikan kelas/);
+ assert.match(header,/champ-preview-table/);
+ assert.match(header,/Alpha/);
+ assert.match(header,/DNS/);
+ assert.match(header,/Round 1/);
+ assert.match(header,/data-champ-event-open="ev1"/);
+ assert.match(header,/data-champ-event-open="ev2"/);
+ assert.match(header,/Belum dihitung/);
+ assert.match(header,/Perubahan Championship belum disimpan/);
+ assert.equal(h.nodes.get('championshipTitle').textContent,'Sumatera Series');
+ assert.equal(h.nodes.get('championshipStatus').textContent,'Sebagian terbit');
+});
+test('Event pause, resume, and archive controls are present in list and detail without running lock',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['eventPause','eventResume','eventDelete','eventArchiveWrap','eventArchivedList'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(quick,/paused:'Dijeda'/);
+ assert.match(quick,/data-event-pause/);
+ assert.match(quick,/data-event-resume/);
+ assert.match(quick,/data-event-archive/);
+ assert.match(quick,/function pauseEventById/);
+ assert.match(quick,/function resumeEventById/);
+ assert.match(quick,/function archiveEventById/);
+ assert.match(quick,/timing dihentikan sementara/);
+ assert.doesNotMatch(quick,/Event yang sedang berjalan tidak dapat diarsipkan/);
+ assert.match(quick,/Sesi timing aktif Event ini akan dihentikan dan decoder dilepas/);
 });
 
 test('confirm dialog replaces native Windows dialogs and restores focus',async()=>{

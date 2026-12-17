@@ -2460,3 +2460,66 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   .ev-std-rules-body, .ev-std-qual-body { padding: 11px; }
   .ev-std-tiebreak ol { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   CHAMPIONSHIP (app authoring) + paused Event status
+   ========================================================================== */
+.event-status.paused { color: #7a5410; background: var(--warn-l); border-color: #ecd39b; }
+.event-status.draft { color: var(--muted); background: #f4f8fa; border-color: var(--line); }
+.event-back.back-champ {
+  width: auto; min-width: 0; padding: 0 13px; display: inline-flex;
+  align-items: center; gap: 6px; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.champ-class-card.published { border-color: #b5ddc9; box-shadow: inset 3px 0 0 #12b76a; }
+.champ-class-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.champ-class-title .ev-class-mark { width: 34px; height: 34px; border-radius: 9px; font-size: 10.5px; flex: none; }
+.champ-class-title b { display: block; color: var(--ink); font-size: 13.5px; }
+.champ-class-title span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.champ-class-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+.champ-class-body { display: grid; gap: 12px; padding: 14px 17px 16px; }
+.champ-class-body .champ-rules .ev-form { padding: 0; border-bottom: 0; }
+.champ-class-body .champ-tb { padding: 0; }
+.champ-override { margin: 0; }
+.champ-inherit { margin: 0; }
+.champ-rules { display: grid; gap: 11px; }
+.champ-rules .ev-form { border-bottom: 1px dashed var(--line); }
+.champ-tb { display: grid; gap: 8px; padding: 0 17px 15px; }
+.champ-tb-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.champ-tb-head b { color: var(--ink); font-size: 12px; }
+.champ-tb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.champ-tb-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px;
+  border: 1px solid var(--line2); border-radius: 8px; background: #fbfdfe;
+}
+.champ-tb-n {
+  display: grid; place-items: center; width: 20px; height: 20px; flex: none;
+  border-radius: 50%; background: var(--blue-l); color: #075d85;
+  font-size: 10px; font-weight: 800;
+}
+.champ-tb-row b { flex: 1; color: var(--ink); font-size: 12px; }
+.champ-tb-tools { display: inline-flex; gap: 4px; }
+.champ-tb-empty { color: var(--muted); font-size: 11.5px; padding: 8px 0; }
+.champ-tb .ev-inline select { flex: 1 1 200px; min-height: 34px; padding: 6px 9px; font-size: 12px; }
+.champ-tb .btn { min-height: 34px; }
+.champ-preview { display: grid; gap: 8px; padding-top: 11px; border-top: 1px dashed var(--line); }
+.champ-preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.champ-preview-head b { color: var(--ink); font-size: 12px; }
+.champ-preview-head span { color: var(--muted); font-size: 10.5px; }
+.champ-preview-meta { color: var(--muted); font-size: 10.5px; }
+.champ-preview-table { border: 1px solid var(--line2); border-radius: 9px; }
+.champ-preview-table th { background: #f7fafc; }
+.champ-preview-table td small { display: inline; color: var(--muted); font-size: 9.5px; font-weight: 700; }
+.champ-preview-table td .champ-cell-note { color: #9a5b00; }
+.champ-preview-table td .champ-guest { color: #075d85; }
+.champ-linked-list { display: grid; gap: 9px; padding: 13px 17px 16px; }
+.champ-linked-event { padding: 12px 14px; }
+.champ-linked-event .event-card-main { cursor: default; }
+.champ-linked-event h3 { font-size: 14px; }
+.champ-list-flyer {
+  color: var(--muted); font-size: 10px; font-weight: 700;
+  letter-spacing: .35px; text-transform: uppercase;
+}
+@media (max-width: 700px) {
+  .champ-class-card .ev-card-head { flex-direction: column; align-items: stretch; }
+  .champ-class-actions { justify-content: flex-start; }
+}

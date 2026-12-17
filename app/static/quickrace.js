@@ -72,7 +72,10 @@ function mmss(v){
 const RUTE_POST = ['/api/practice/close','/api/practice/delete','/api/race/track','/api/race/cfg','/api/race/peserta',
   '/api/race/start','/api/race/go','/api/race/pass','/api/race/finish','/api/race/lap',
   '/api/race/reset','/api/race/resume','/api/race/save','/api/race/discard','/api/race/upload',
-  '/api/track','/api/track/delete','/api/tracks/sync','/api/preset','/api/preset/delete'];
+  '/api/track','/api/track/delete','/api/tracks/sync','/api/preset','/api/preset/delete',
+  '/api/event/pause','/api/event/resume','/api/event/archive',
+  '/api/championship/save','/api/championship/delete','/api/championship/publish',
+  '/api/championship/flyer'];
 async function api(path, body){
   const opt = { headers: {} };
   const route=path.split('?')[0];
@@ -116,7 +119,11 @@ const DATA = {
   eventStageFilter:'all', eventTimingStage:null, eventStageSelected:null,
   eventCheckin:null, eventTimingRenderKey:'', eventCheckinPollAt:0,
   eventTimingPollAt:0, eventStageSelecting:false, eventEntryEdit:null,
-  eventEntryMode:'member', eventTimingNotice:null
+  eventEntryMode:'member', eventTimingNotice:null,
+  championships:[], championshipCurrent:null, championshipDirty:false,
+  championshipBusy:false, championshipRuleTables:{}, championshipLinked:[],
+  championshipStandings:{}, championshipSummary:null,
+  eventBackChampionship:null, championshipReturnScroll:0
 };
 function clearEventLapCache(){
   DATA.eventStageLaps = {};
@@ -361,7 +368,12 @@ async function muatAwal(){
     || DATA.preset.find(p => p.name === c.nama);
   state.presetId = cocok ? cocok.id : ((DATA.preset[0] && DATA.preset[0].id) || null);
   pulihkanPeserta();
-  try { DATA.events = (await api('/api/event/list')).events || []; } catch(e) { DATA.events = []; }
+  try {
+    const list = await api('/api/event/list');
+    DATA.events = list.events || [];
+    DATA.archivedEvents = list.archived_events || [];
+  } catch(e) { DATA.events = []; DATA.archivedEvents = []; }
+  await ensureChampionshipOptions(true);
   renderAll();
   renderHistory();
 }
@@ -386,7 +398,7 @@ async function segarkanSesi(){
 /* ============================================================================
    NAVIGASI
    ========================================================================== */
-const VIEWS = ['practice','quickrace','event','history','member','guest','track','class','decoder','sound'];
+const VIEWS = ['practice','quickrace','event','championship','history','member','guest','track','class','decoder','sound'];
 async function show(v){
   if(v !== 'event' && DATA.eventDirty && $('eventDetailPane') && !$('eventDetailPane').hidden){
     if(!(await uiConfirm('Perubahan setup Event belum disimpan. Tinggalkan Event tanpa menyimpan?', {
@@ -395,6 +407,15 @@ async function show(v){
     DATA.eventDirty = false;
     $('eventDetailPane').hidden = true;
     $('eventListPane').hidden = false;
+  }
+  if(v !== 'championship' && DATA.championshipDirty
+      && $('championshipDetailPane') && !$('championshipDetailPane').hidden){
+    if(!(await uiConfirm('Perubahan Championship belum disimpan. Tinggalkan Championship tanpa menyimpan?', {
+      title:'Tinggalkan Championship?', okLabel:'Tinggalkan', danger:true
+    }))) return;
+    DATA.championshipDirty = false;
+    $('championshipDetailPane').hidden = true;
+    $('championshipListPane').hidden = false;
   }
   VIEWS.forEach(k => {
     const s = $('view-' + k);
@@ -411,6 +432,7 @@ async function show(v){
   if(v === 'history') renderHistory();
   if(v === 'practice'){renderPractice();refreshPractice();}
   if(v === 'event') muatEventPage().catch(gagal);
+  if(v === 'championship') muatChampionshipPage().catch(gagal);
   if(v === 'member') renderMember();
   if(v === 'guest') { renderGuest(); refreshGuestCapture(); }
   if(v === 'track') renderTrackPage();
@@ -2490,7 +2512,7 @@ function renderAll(){
   renderChips(); renderWarnings();
   $('nPeserta').textContent = state.peserta.length;
   renderBoard(); renderDetail(); renderLog(); renderTombol();renderRaceStatus();
-  renderEventLocked(); renderEventBadge();
+  renderEventLocked(); renderEventBadge(); renderChampionshipBadge();
   renderMember(); renderTrackPage();
   $('topClub').textContent = (DATA.club && DATA.club.name) || '—';
   const namaClub = (DATA.club && DATA.club.name) || 'Club';
@@ -2730,7 +2752,7 @@ $('sesiPdf').onclick=async()=>{
    ========================================================================== */
 const EVENT_STATUS_LABEL = {
   draft:'Draft', registration:'Pendaftaran', registration_closed:'Pendaftaran ditutup',
-  scheduled:'Terjadwal', running:'Berjalan', completed:'Selesai'
+  scheduled:'Terjadwal', paused:'Dijeda', running:'Berjalan', completed:'Selesai'
 };
 const EVENT_STAGE_LABEL = {
   planned:'Belum siap', ready:'Siap', active:'Aktif', live:'Live',
@@ -3138,6 +3160,14 @@ function updateEventHeader(){
   const entryCount = $('eventEntryCount');
   if(entryCount) entryCount.textContent = eventActiveEntries(event).length;
   const results = DATA.eventResults || [];
+  const back = $('eventBack');
+  if(back){
+    const toChampionship = !!DATA.eventBackChampionship;
+    back.textContent = toChampionship ? '← Kembali ke Championship' : '←';
+    back.classList.toggle('back-champ', toChampionship);
+    back.title = toChampionship ? 'Kembali ke Championship' : 'Kembali ke daftar Event';
+    back.setAttribute('aria-label', back.title);
+  }
   const generate = $('eventGenerate');
   const archived = !!event.archived_at;
   if(generate){
@@ -3155,12 +3185,28 @@ function updateEventHeader(){
   if(remove){
     remove.textContent = archived ? 'Pulihkan Event' : 'Arsipkan Event';
     remove.className = archived ? 'btn' : 'btn danger';
-    remove.disabled = DATA.eventBusy
-      || (!archived && (DATA.activeEvent?.event_id === event.id
-                        || String(event.status || '') === 'running'));
+    remove.disabled = DATA.eventBusy;
     remove.title = archived
       ? 'Tampilkan lagi Event ini di daftar dan website'
       : 'Sembunyikan Event dari daftar aktif dan website tanpa menghapus datanya';
+  }
+  const pause = $('eventPause');
+  if(pause){
+    const status = String(event.status || '');
+    const canPause = !archived && !eventFinal(event)
+      && status !== 'paused' && status !== 'completed'
+      && (event.stages || []).length > 0;
+    pause.hidden = !canPause;
+    pause.disabled = DATA.eventBusy || !canPause;
+    pause.title = 'Hentikan timing di antara sesi dan lepas decoder; progres sesi tersimpan untuk dilanjutkan';
+  }
+  const resume = $('eventResume');
+  if(resume){
+    const paused = !archived && !eventFinal(event)
+      && String(event.status || '') === 'paused';
+    resume.hidden = !paused;
+    resume.disabled = DATA.eventBusy || !paused;
+    resume.title = 'Lanjutkan Event yang dijeda dari sesi terakhir yang tersimpan';
   }
   const finalize = $('eventFinalize');
   if(finalize){
@@ -3206,6 +3252,9 @@ function eventCardMarkup(item, activeId, archived){
   const classes = (item.classes || []).map(c => c.name).filter(Boolean).join(', ');
   const active = !archived && String(item.id) === String(activeId);
   const status = eventFinal(item) ? 'completed' : (item.status || 'draft');
+  const paused = !archived && !eventFinal(item) && status === 'paused';
+  const canPause = !archived && !eventFinal(item) && !paused
+    && status !== 'completed' && Number(item.stage_count || 0) > 0;
   return `<article class="event-card${active ? ' active' : ''}${archived ? ' archived' : ''}" data-event-open="${esc(item.id)}" role="button" tabindex="0">
     <div class="event-card-main">
       <div class="event-card-eyebrow">
@@ -3213,6 +3262,7 @@ function eventCardMarkup(item, activeId, archived){
         ${archived ? '<span class="event-status completed">Diarsip</span>' : ''}
         <span class="note">${esc(item.date || '')}</span>
         ${active ? '<span class="event-status live">Sesi aktif</span>' : ''}
+        ${item.championship_id ? '<span class="event-status completed">Championship</span>' : ''}
       </div>
       <h3>${esc(item.name || 'Event')}</h3>
       <div class="event-sub">${esc(item.track || 'Track belum dipilih')}${classes ? ' · ' + esc(classes) : ''}</div>
@@ -3224,7 +3274,14 @@ function eventCardMarkup(item, activeId, archived){
         <div><span>Sesi</span><b>${item.saved_stages || 0}/${item.stage_count || 0}</b></div>
       </div>
       <div class="event-card-actions">
-        ${archived ? `<button class="btn sm" type="button" data-event-restore="${esc(item.id)}">Pulihkan</button>` : ''}
+        ${archived
+          ? `<button class="btn sm" type="button" data-event-restore="${esc(item.id)}">Pulihkan</button>`
+          : `${paused
+              ? `<button class="btn sm" type="button" data-event-resume="${esc(item.id)}">Lanjutkan</button>`
+              : (canPause
+                ? `<button class="btn sm" type="button" data-event-pause="${esc(item.id)}">Jeda</button>`
+                : '')}
+            <button class="btn sm" type="button" data-event-archive="${esc(item.id)}">Arsipkan</button>`}
         <button class="btn sm" type="button">Buka</button>
       </div>
     </div>
@@ -3232,19 +3289,33 @@ function eventCardMarkup(item, activeId, archived){
 }
 function bindEventCards(box){
   if(!box) return;
+  const stop = handler => event => {
+    event.stopPropagation();
+    if(event.target.closest) {
+      const btn = event.target.closest('button');
+      if(btn && btn.disabled) return;
+    }
+    handler();
+  };
   box.querySelectorAll('[data-event-restore]').forEach(node => {
-    node.onclick = event => {
-      event.stopPropagation();
-      restoreArchivedEvent(node.dataset.eventRestore).catch(gagal);
-    };
+    node.onclick = stop(() => restoreArchivedEvent(node.dataset.eventRestore).catch(gagal));
+  });
+  box.querySelectorAll('[data-event-archive]').forEach(node => {
+    node.onclick = stop(() => archiveEventById(node.dataset.eventArchive).catch(gagal));
+  });
+  box.querySelectorAll('[data-event-pause]').forEach(node => {
+    node.onclick = stop(() => pauseEventById(node.dataset.eventPause).catch(gagal));
+  });
+  box.querySelectorAll('[data-event-resume]').forEach(node => {
+    node.onclick = stop(() => resumeEventById(node.dataset.eventResume).catch(gagal));
   });
   box.querySelectorAll('[data-event-open]').forEach(node => {
     node.onclick = event => {
-      if(event.target.closest('[data-event-restore]')) return;
+      if(event.target.closest('[data-event-restore],[data-event-archive],[data-event-pause],[data-event-resume]')) return;
       openEvent(node.dataset.eventOpen).catch(gagal);
     };
     node.onkeydown = event => {
-      if(event.target.closest('[data-event-restore]')) return;
+      if(event.target.closest('[data-event-restore],[data-event-archive],[data-event-pause],[data-event-resume]')) return;
       if(event.key === 'Enter' || event.key === ' '){
         event.preventDefault();
         openEvent(node.dataset.eventOpen).catch(gagal);
@@ -3256,7 +3327,7 @@ function renderEventList(){
   const events = DATA.events || [];
   const archived = DATA.archivedEvents || [];
   const activeId = DATA.activeEvent?.event_id || '';
-  const counts = {draft:0, registration:0, scheduled:0, running:0, completed:0};
+  const counts = {draft:0, registration:0, registration_closed:0, scheduled:0, paused:0, running:0, completed:0};
   events.forEach(item => {
     const status = eventFinal(item) ? 'completed' : item.status;
     if(counts[status] != null) counts[status] += 1;
@@ -3267,6 +3338,7 @@ function renderEventList(){
       `<span class="chip"><b>${events.length}</b> Event</span>`
       + `<span class="chip"><b>${counts.registration}</b> pendaftaran</span>`
       + `<span class="chip"><b>${counts.scheduled}</b> terjadwal</span>`
+      + `<span class="chip"><b>${counts.paused}</b> dijeda</span>`
       + `<span class="chip"><b>${counts.running}</b> berjalan</span>`
       + `<span class="chip"><b>${counts.completed}</b> selesai</span>`
       + (DATA.activeEvent ? `<span class="chip warn"><b>Live</b> ${esc(DATA.activeEvent.event_name || 'Event')}</span>` : '');
@@ -3309,6 +3381,7 @@ async function ensureEventFormats(){
 }
 async function muatEventPage(){
   await ensureEventFormats();
+  await ensureChampionshipOptions(true);
   await muatEventList();
   if(DATA.eventCurrent && $('eventDetailPane') && !$('eventDetailPane').hidden){
     if(DATA.eventDirty) renderEventDetail();
@@ -3363,8 +3436,11 @@ function prepareEventTrack(event){
       postal_code: event.track.location?.postal_code || source.postal_code
     });
 }
-async function openEvent(eventId){
+async function openEvent(eventId, options){
   const data = await api('/api/event?id=' + encodeURIComponent(eventId));
+  await ensureChampionshipOptions(true);
+  DATA.eventBackChampionship = options?.fromChampionship
+    ? String(options.fromChampionship) : null;
   DATA.eventCurrent = data.event;
   DATA.eventResults = data.results || [];
   DATA.eventStandings = data.standings || [];
@@ -3422,10 +3498,17 @@ async function closeEventDetail(force){
   DATA.eventCheckin = null;
   DATA.eventClassFilter = null;
   DATA.eventStandingsView = {classId:null, qualifyingOpen:false, blocks:{}};
+  const backTo = DATA.eventBackChampionship;
+  DATA.eventBackChampionship = null;
   $('eventDetailPane').hidden = true;
   $('eventListPane').hidden = false;
   renderEventList();
   renderEventBadge();
+  if(backTo && typeof openChampionship === 'function'){
+    show('championship').then(() => openChampionship(backTo, {
+      scroll: DATA.championshipReturnScroll
+    })).catch(gagal);
+  }
 }
 async function newEvent(){
   if(DATA.eventBusy) return;
@@ -3635,6 +3718,11 @@ function renderEventSetup(){
   const phaseHtml = phases.map((phase, index) =>
     renderEventPhase(event, phase, index, lock)).join('')
     || '<div class="event-warning bad">Format tidak memiliki fase aktif. Buat Event baru dari template.</div>';
+  const champId = String(event.championship_id || '');
+  const championships = DATA.championships || [];
+  const champKnown = championships.some(item => String(item.id) === champId);
+  const champOptions = championships.map(item =>
+    `<option value="${esc(item.id)}"${String(item.id) === champId ? ' selected' : ''}>${esc(item.name || 'Championship')}</option>`).join('');
   $('eventTab-setup').innerHTML = `
     <div class="ev-setup">
       ${warningHtml}
@@ -3653,6 +3741,17 @@ function renderEventSetup(){
                   ${(DATA.track || []).map(item => `<option value="${esc(item.id)}"${String(item.id) === String(track.local_id) ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}
                 </select></label>
               <div class="ev-readonly span2"><span>Lokasi</span><b>${esc(locationText)}</b></div>
+              <label class="ev-field span2"><span>Championship ${evHelp('Tautkan Event ke paling banyak satu Championship. Hanya Event final dan tidak diarsip yang dihitung ke klasemen Championship.')}</span>
+                <div class="ev-inline">
+                  <select data-evt="championship_id" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
+                    <option value="">— Tidak ditautkan —</option>
+                    ${champId && !champKnown ? `<option value="${esc(champId)}" selected>${esc(champId)}</option>` : ''}
+                    ${champOptions}
+                  </select>
+                  ${champId ? `<button class="btn sm" type="button" data-ev-open-championship="${esc(champId)}">Buka Championship</button>` : ''}
+                </div>
+                <small class="ev-hint">Satu Event paling banyak tertaut ke satu Championship. Kelola Championship di menu Championship.</small>
+              </label>
               <div class="ev-field span2"><span>Flyer Event ${evHelp('Flyer portrait tampil di halaman publik Event. File diunggah ke website saat Event disinkronkan.')}</span>
                 <div class="ev-flyer-row">
                   <div class="ev-flyer-preview">${event.flyer_url
@@ -4751,28 +4850,119 @@ async function restoreArchivedEvent(eventId){
   }
 }
 
-async function archiveCurrentEvent(){
-  const event = DATA.eventCurrent;
-  if(!event || DATA.eventBusy) return;
-  if(event.archived_at) return restoreArchivedEvent(event.id);
-  if(DATA.activeEvent?.event_id === event.id
-      || String(event.status || '') === 'running'){
-    toast('Event yang sedang berjalan tidak dapat diarsipkan');
-    return;
-  }
-  if(!(await uiConfirm('Arsipkan Event ' + (event.name || '') + '? Hasil Event, medali, dan rekor Event disembunyikan dari website. Data tetap tersimpan dan dapat dipulihkan.',{title:'Arsipkan Event?',okLabel:'Arsipkan',danger:true}))) return;
+async function archiveEventById(eventId){
+  if(!eventId || DATA.eventBusy) return;
+  const item = (DATA.events || []).find(row => String(row.id) === String(eventId))
+    || (String(DATA.eventCurrent?.id || '') === String(eventId)
+      ? DATA.eventCurrent : null);
+  if(!item) return;
+  if(item.archived_at) return restoreArchivedEvent(eventId);
+  if(!(await uiConfirm(archiveEventPrompt(item), {
+    title:'Arsipkan Event?', okLabel:'Arsipkan', danger:true
+  }))) return;
   DATA.eventBusy = true;
+  const wasOpen = String(DATA.eventCurrent?.id || '') === String(eventId)
+    && $('eventDetailPane') && !$('eventDetailPane').hidden;
   try {
-    await api('/api/event/archive', {event_id:event.id, archived:true});
+    await api('/api/event/archive', {event_id:eventId, archived:true});
+    await refreshAfterTimingRelease(eventId);
     await muatEventList();
-    closeEventDetail(true);
+    if(wasOpen) closeEventDetail(true);
     toast('Event diarsipkan');
   } catch(e) {
     gagal(e);
   } finally {
     DATA.eventBusy = false;
-    updateEventHeader();
+    if(DATA.eventCurrent) updateEventHeader();
   }
+}
+function archiveEventPrompt(event){
+  const active = String(DATA.activeEvent?.event_id || '') === String(event.id)
+    || String(event.status || '') === 'running';
+  return 'Arsipkan Event ' + (event.name || '') + '?'
+    + (active ? ' Sesi timing aktif Event ini akan dihentikan dan decoder dilepas.' : '')
+    + ' Hasil Event, medali, dan rekor Event disembunyikan dari website. Data tetap tersimpan dan dapat dipulihkan.';
+}
+async function refreshAfterTimingRelease(eventId){
+  const wasActive = String(DATA.activeEvent?.event_id || '') === String(eventId);
+  const running = !!(sesi && ['live','countdown','paused'].includes(sesi.status));
+  if(wasActive || running){
+    try {
+      await segarkanSesi();
+      renderAll();
+      renderRaceStatus();
+    } catch(e) {
+      if(wasActive) DATA.activeEvent = null;
+      renderEventLocked();
+    }
+  } else if(wasActive) {
+    DATA.activeEvent = null;
+    renderEventLocked();
+  }
+  if(wasActive && DATA.activeEvent && String(DATA.activeEvent.event_id) === String(eventId)){
+    DATA.activeEvent = null;
+    renderEventLocked();
+  }
+}
+async function pauseEventById(eventId){
+  if(!eventId || DATA.eventBusy) return;
+  const item = (DATA.events || []).find(row => String(row.id) === String(eventId))
+    || (String(DATA.eventCurrent?.id || '') === String(eventId)
+      ? DATA.eventCurrent : null);
+  if(!item) return;
+  if(eventLocked(item) && !item.archived_at){ toast(eventLockedMessage(item)); return; }
+  if(String(item.status || '') === 'paused'){ toast('Event sudah dijeda'); return; }
+  if(!(await uiConfirm('Jeda Event ' + (item.name || '') + '? Sesi timing yang sedang berjalan akan dihentikan dan decoder dilepas. Progres sesi tersimpan; Event dapat dilanjutkan kapan saja.', {
+    title:'Jeda Event?', okLabel:'Jeda', danger:true
+  }))) return;
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/pause', {event_id:eventId});
+    sesi = data.race || sesi;
+    DATA.activeEvent = data.active_event || null;
+    DATA.eventCheckin = data.checkin || null;
+    if(window.YurLapsEvents) window.YurLapsEvents.race(sesi, DATA.activeEvent);
+    await muatEventList();
+    if(String(DATA.eventCurrent?.id || '') === String(eventId)
+        && $('eventDetailPane') && !$('eventDetailPane').hidden){
+      DATA.eventCurrent = data.event || DATA.eventCurrent;
+      await reloadCurrentEvent(true);
+    }
+    renderAll();
+    renderRaceStatus();
+    toast('Event dijeda · timing dihentikan sementara');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    if(DATA.eventCurrent) updateEventHeader();
+  }
+}
+async function resumeEventById(eventId){
+  if(!eventId || DATA.eventBusy) return;
+  DATA.eventBusy = true;
+  try {
+    const data = await api('/api/event/resume', {event_id:eventId});
+    await muatEventList();
+    if(String(DATA.eventCurrent?.id || '') === String(eventId)
+        && $('eventDetailPane') && !$('eventDetailPane').hidden){
+      DATA.eventCurrent = data.event || DATA.eventCurrent;
+      await reloadCurrentEvent(true);
+    }
+    renderAll();
+    toast('Event dilanjutkan');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.eventBusy = false;
+    if(DATA.eventCurrent) updateEventHeader();
+  }
+}
+async function archiveCurrentEvent(){
+  const event = DATA.eventCurrent;
+  if(!event || DATA.eventBusy) return;
+  if(event.archived_at) return restoreArchivedEvent(event.id);
+  await archiveEventById(event.id);
 }
 
 function eventTimingStage(){
@@ -6739,6 +6929,7 @@ function handleEventEdit(e){
     updateEventHeader();
     return;
   }
+  if(path === 'championship_id') value = value || null;
   if(path.endsWith('.stagger_gap_ms') && value != null) value = Math.round(value * 1000);
   setEventPath(event, path, value);
   const phaseMatch = path.match(/^format\.phases\.(\d+)\./);
@@ -6803,6 +6994,11 @@ function handleEventClick(e){
     return;
   }
   if(button.dataset.evRegulations != null){ openEventRegulations(); return; }
+  if(button.dataset.evOpenChampionship != null){
+    const championshipId = button.dataset.evOpenChampionship;
+    show('championship').then(() => openChampionship(championshipId)).catch(gagal);
+    return;
+  }
   if(button.dataset.evGenerate != null){ openGenerateModal(); return; }
   if(button.dataset.evPresetManage != null){
     const index = Number(button.dataset.evPresetManage);
@@ -7064,6 +7260,8 @@ $('modalRegulations').addEventListener('click', event => {
   if(event.target.id === 'modalRegulations') $('modalRegulations').hidden = true;
 });
 $('eventDelete').onclick = () => archiveCurrentEvent();
+$('eventPause').onclick = () => pauseEventById(DATA.eventCurrent?.id);
+$('eventResume').onclick = () => resumeEventById(DATA.eventCurrent?.id);
 $('genAll').onchange = () => {
   const checked = $('genAll').checked;
   $('genClasses').querySelectorAll('input[data-gen-class]').forEach(box => {
@@ -7113,6 +7311,939 @@ $('entryForm').onsubmit = event => {
   event.preventDefault();
   saveEventEntry();
 };
+
+/* ============================================================================
+   CHAMPIONSHIP
+   Aturan dan snapshot klasemen dihitung aplikasi; website hanya menampilkan
+   kelas yang dipublikasikan. Satu Event paling banyak tertaut ke satu
+   Championship lewat Setup Event.
+   ========================================================================== */
+const CHAMP_POINTS_MODES = [
+  ['event_position', 'Posisi klasemen akhir Event'],
+  ['event_points', 'Total poin akhir Event']
+];
+const CHAMP_TIEBREAK_OPTIONS = [
+  ['points', 'Poin ronde terbaik'],
+  ['wins', 'Jumlah kemenangan'],
+  ['best_finish', 'Posisi finis terbaik'],
+  ['best_lap', 'Lap tercepat'],
+  ['best_finish_time', 'Waktu finis terbaik'],
+  ['best_round_time', 'Lap/waktu ronde terbaik'],
+  ['seed', 'Urutan kualifikasi']
+];
+const CHAMP_TIEBREAK_LABEL = {
+  points:'Poin ronde terbaik', wins:'Jumlah kemenangan',
+  best_finish:'Posisi finis terbaik', best_lap:'Lap tercepat',
+  best_finish_time:'Waktu finis terbaik',
+  best_round_time:'Lap/waktu ronde terbaik', seed:'Urutan kualifikasi'
+};
+function champDefaultRules(){
+  return {
+    points_mode:'event_position',
+    points_table:[10, 8, 6, 5, 4, 3, 2, 1],
+    missing_points:0,
+    drop_worst:0,
+    drop_missing:true,
+    tie_break:['points', 'wins', 'best_finish', 'best_lap'],
+    direction:'high'
+  };
+}
+function champDirectionForTable(table){
+  const values = Array.isArray(table) ? table.map(Number) : [];
+  if(values.length < 2) return 'high';
+  let rises = false, falls = false;
+  for(let index = 1; index < values.length; index += 1){
+    if(values[index] > values[index - 1]) rises = true;
+    if(values[index] < values[index - 1]) falls = true;
+  }
+  return rises && !falls ? 'low' : 'high';
+}
+function champNormalizeRuleForUi(raw, base){
+  const defaults = Object.assign({}, champDefaultRules(),
+    base && typeof base === 'object' ? cloneEvent(base) : {});
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const merged = Object.assign({}, defaults, src);
+  let table = merged.points_table;
+  if(typeof table === 'string')
+    table = table.split(/[\s,;]+/).filter(Boolean).map(Number);
+  if(!Array.isArray(table)) table = [];
+  merged.points_table = table.map(value => {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : 0;
+  }).slice(0, 200);
+  merged.points_mode = merged.points_mode === 'event_points'
+    ? 'event_points' : 'event_position';
+  merged.missing_points = Math.max(0, Number(merged.missing_points) || 0);
+  merged.drop_worst = Math.max(0, Math.min(50,
+    Math.round(Number(merged.drop_worst) || 0)));
+  merged.drop_missing = merged.drop_missing !== false
+    && merged.drop_missing !== 0 && merged.drop_missing !== '0'
+    && merged.drop_missing !== 'false';
+  const tieRaw = Array.isArray(merged.tie_break)
+    ? merged.tie_break
+    : (typeof merged.tie_break === 'string'
+      ? merged.tie_break.split(',') : []);
+  const tie = [];
+  tieRaw.forEach(item => {
+    const key = String(item || '').trim();
+    if(CHAMP_TIEBREAK_LABEL[key] && !tie.includes(key)) tie.push(key);
+  });
+  merged.tie_break = tie.length ? tie : ['points', 'wins', 'best_finish', 'best_lap'];
+  if(merged.points_mode === 'event_position')
+    merged.direction = champDirectionForTable(merged.points_table);
+  else if(!['high', 'low'].includes(merged.direction))
+    merged.direction = 'high';
+  return merged;
+}
+function champEnsureRules(doc){
+  if(!doc) return;
+  doc.rules = doc.rules && typeof doc.rules === 'object' ? doc.rules : {};
+  doc.rules.default = champNormalizeRuleForUi(doc.rules.default || {});
+  const overrides = doc.rules.classes && typeof doc.rules.classes === 'object'
+    ? doc.rules.classes : {};
+  const classIds = new Set((doc.classes || []).map(item => String(item.id)));
+  const next = {};
+  Object.keys(overrides).forEach(classId => {
+    if(!classIds.has(String(classId))) return;
+    next[String(classId)] = champNormalizeRuleForUi(overrides[classId],
+      doc.rules.default);
+  });
+  doc.rules.classes = next;
+  doc.classes = Array.isArray(doc.classes) ? doc.classes : [];
+}
+function champHasOverride(doc, classId){
+  return !!(doc?.rules?.classes
+    && Object.prototype.hasOwnProperty.call(doc.rules.classes, String(classId)));
+}
+function champClassPublished(doc, classId){
+  const key = String(classId || '');
+  if(doc?.published_classes
+      && Object.prototype.hasOwnProperty.call(doc.published_classes, key))
+    return !!doc.published_classes[key];
+  return !!(doc?.published_standings
+    && Object.prototype.hasOwnProperty.call(doc.published_standings, key));
+}
+function champRulesForScope(doc, scope){
+  if(!doc) return null;
+  if(!scope || scope === 'default') return doc.rules.default;
+  return doc.rules.classes?.[scope] || null;
+}
+function champParsePoints(raw){
+  const text = String(raw == null ? '' : raw).trim();
+  if(!text) return [];
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  if(parts.length > 200) return null;
+  const table = [];
+  for(const part of parts){
+    const number = Number(part);
+    if(!Number.isFinite(number) || number < 0) return null;
+    table.push(number);
+  }
+  return table;
+}
+function champRulePayload(rules){
+  const normalized = champNormalizeRuleForUi(rules);
+  const payload = {
+    points_mode: normalized.points_mode,
+    points_table: normalized.points_table.slice(),
+    missing_points: normalized.missing_points,
+    drop_worst: normalized.drop_worst,
+    drop_missing: normalized.drop_missing,
+    tie_break: normalized.tie_break.slice()
+  };
+  payload.direction = payload.points_mode === 'event_position'
+    ? champDirectionForTable(payload.points_table)
+    : (normalized.direction === 'low' ? 'low' : 'high');
+  return payload;
+}
+function prepareChampionshipDocument(doc){
+  champEnsureRules(doc);
+  const classes = (doc.classes || []).map(item => ({
+    id:String(item.id), name:String(item.name || 'Kelas')
+  }));
+  const rules = {default: champRulePayload(doc.rules.default), classes: {}};
+  classes.forEach(item => {
+    if(champHasOverride(doc, item.id))
+      rules.classes[item.id] = champRulePayload(doc.rules.classes[item.id]);
+  });
+  return {
+    id: doc.id,
+    name: String(doc.name || '').trim() || 'Championship',
+    flyer_url: doc.flyer_url || null,
+    classes,
+    rules
+  };
+}
+function champFormatPoints(value){
+  const number = Number(value);
+  if(!Number.isFinite(number)) return '0';
+  return String(Math.round(number * 100) / 100);
+}
+function champDirectionHint(table){
+  const values = Array.isArray(table) && table.length ? table : [10, 8, 6, 5, 4, 3, 2, 1];
+  const label = champDirectionForTable(values) === 'low'
+    ? 'poin kecil menang' : 'poin besar menang';
+  return (Array.isArray(table) && table.length
+    ? String(table.length) + ' posisi · ' : 'Kosong memakai 10, 8, 6, 5, 4, 3, 2, 1 · ')
+    + label;
+}
+function champRuleEditorHtml(doc, scope, rules){
+  const safeScope = esc(scope);
+  const tableKey = scope + ':points_table';
+  const rawTable = DATA.championshipRuleTables[tableKey] != null
+    ? DATA.championshipRuleTables[tableKey]
+    : (rules.points_table || []).join(', ');
+  const mode = rules.points_mode === 'event_points'
+    ? 'event_points' : 'event_position';
+  const direction = rules.direction === 'low' ? 'low' : 'high';
+  const tie = rules.tie_break || [];
+  const tieRows = tie.map((item, index) => `<li class="champ-tb-row">
+      <span class="champ-tb-n">${index + 1}</span>
+      <b>${esc(CHAMP_TIEBREAK_LABEL[item] || item)}</b>
+      <span class="champ-tb-tools">
+        <button class="btn xs" type="button" data-champ-tb-up="${safeScope}:${index}" ${index === 0 ? 'disabled' : ''} title="Naikkan" aria-label="Naikkan tie-break">↑</button>
+        <button class="btn xs" type="button" data-champ-tb-down="${safeScope}:${index}" ${index === tie.length - 1 ? 'disabled' : ''} title="Turunkan" aria-label="Turunkan tie-break">↓</button>
+        <button class="btn xs danger" type="button" data-champ-tb-del="${safeScope}:${index}" ${tie.length <= 1 ? 'disabled' : ''} title="Hapus" aria-label="Hapus tie-break">×</button>
+      </span>
+    </li>`).join('');
+  const remaining = CHAMP_TIEBREAK_OPTIONS.filter(([key]) => !tie.includes(key));
+  return `<div class="champ-rules">
+    <div class="ev-form two">
+      <label class="ev-field"><span>Mode poin ${evHelp('Posisi klasemen akhir Event: poin diambil dari posisi akhir pembalap di klasemen Event memakai tabel poin kustom. Total poin akhir Event: jumlahkan poin akhir Event apa adanya.')}</span>
+        <select data-champ-rule="points_mode" data-champ-scope="${safeScope}">
+          ${CHAMP_POINTS_MODES.map(([value, label]) => `<option value="${value}"${mode === value ? ' selected' : ''}>${esc(label)}</option>`).join('')}
+        </select></label>
+      ${mode === 'event_points'
+        ? `<label class="ev-field"><span>Arah poin ${evHelp('Poin besar menang bila total poin lebih tinggi menang. Poin kecil menang bila total poin lebih rendah menang.')}</span>
+            <select data-champ-rule="direction" data-champ-scope="${safeScope}">
+              <option value="high"${direction === 'high' ? ' selected' : ''}>Poin besar menang</option>
+              <option value="low"${direction === 'low' ? ' selected' : ''}>Poin kecil menang</option>
+            </select></label>`
+        : `<div class="ev-readonly"><span>Arah poin mengikuti tabel</span><b>${champDirectionForTable(rules.points_table) === 'low' ? 'Poin kecil menang' : 'Poin besar menang'}</b></div>`}
+      <label class="ev-field span2"><span>Tabel poin posisi ${evHelp('Isi poin untuk P1, P2, P3, dan seterusnya, pisahkan dengan koma. Contoh 10, 8, 6, 5, 4, 3, 2, 1. Tabel naik berarti poin kecil menang; tabel turun berarti poin besar menang.')}</span>
+        <input class="event-points-input" data-champ-rule="points_table" data-champ-scope="${safeScope}" value="${esc(rawTable)}" placeholder="10, 8, 6, 5, 4, 3, 2, 1" autocomplete="off">
+        <small class="ev-hint">${mode === 'event_points'
+          ? 'Diabaikan saat mode Total poin akhir Event.'
+          : esc(champDirectionHint(rules.points_table))}</small>
+      </label>
+      <label class="ev-field"><span>Poin ronde terlewat ${evHelp('Poin yang diberikan bila peserta tidak ikut ronde atau kelasnya tidak ada di Event tersebut.')}</span>
+        <input type="number" min="0" step="1" data-champ-rule="missing_points" data-champ-scope="${safeScope}" value="${esc(String(Number(rules.missing_points) || 0))}"></label>
+      <label class="ev-field"><span>Buang hasil terburuk ${evHelp('Jumlah hasil ronde terburuk yang tidak dihitung. Hasil tersimpan tidak pernah dibuang semuanya; minimal satu hasil tersimpan tetap dihitung.')}</span>
+        <input type="number" min="0" max="50" step="1" data-champ-rule="drop_worst" data-champ-scope="${safeScope}" value="${esc(String(Number(rules.drop_worst) || 0))}"></label>
+      <label class="ev-check span2"><input type="checkbox" data-champ-rule="drop_missing" data-champ-scope="${safeScope}"${rules.drop_missing ? ' checked' : ''}>
+        <span>Boleh membuang ronde terlewat ${evHelp('Bila aktif, ronde yang tidak diikuti dapat ikut dibuang sebagai hasil terburuk. Bila mati, hanya ronde yang benar-benar diikuti yang dapat dibuang.')}</span></label>
+    </div>
+    <div class="champ-tb">
+      <div class="champ-tb-head"><b>Tie-break</b><span class="note">Urutan kriteria setelah total poin; yang atas dipakai lebih dulu.</span></div>
+      <ol class="champ-tb-list">${tieRows || '<li class="champ-tb-empty">Belum ada tie-break.</li>'}</ol>
+      <div class="ev-inline">
+        <select id="champTbPick-${safeScope}" data-champ-tb-pick="${safeScope}" ${remaining.length ? '' : 'disabled'}>
+          ${remaining.length
+            ? remaining.map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join('')
+            : '<option value="">Semua tie-break sudah dipakai</option>'}
+        </select>
+        <button class="btn sm" type="button" data-champ-tb-add="${safeScope}" ${remaining.length ? '' : 'disabled'}>+ Tambah tie-break</button>
+      </div>
+    </div>
+  </div>`;
+}
+function champStandingsPreviewHtml(doc, classItem){
+  const classId = String(classItem.id || '');
+  const model = (DATA.championshipStandings || {})[classId];
+  const columns = model?.columns || [];
+  const matrix = model?.matrix || [];
+  if(!model || !matrix.length)
+    return '<div class="event-empty-soft">Belum ada hasil. Hanya Event final, tidak diarsip, dengan peserta di kelas ini yang dihitung.</div>';
+  const head = `<tr><th>#</th><th>Driver</th>${columns.map(col =>
+    `<th class="r">${esc(col.shortLabel || col.label || col.key)}</th>`).join('')}<th class="r">Total</th></tr>`;
+  const rows = matrix.map((row, index) => {
+    const cells = columns.map(col => {
+      const cell = row.cells?.[col.key];
+      if(!cell) return '<td class="r">—</td>';
+      const marks = [];
+      if(cell.missing) marks.push('DNS');
+      if(cell.dropped) marks.push('drop');
+      return `<td class="r">${esc(champFormatPoints(cell.points))}${marks.length
+        ? ` <small class="champ-cell-note">${esc(marks.join(' · '))}</small>` : ''}</td>`;
+    }).join('');
+    return `<tr><td>${Number(row.position) || index + 1}</td>
+      <td><b>${esc(row.name || 'Driver')}</b>${row.guest
+        ? ' <small class="champ-guest">guest</small>' : ''}${row.nick
+        ? ` <small>${esc(row.nick)}</small>` : ''}</td>
+      ${cells}
+      <td class="r"><b>${esc(champFormatPoints(row.points))}</b></td></tr>`;
+  }).join('');
+  const eventNames = (model.events || []).map(item => item.name)
+    .filter(Boolean).join(', ');
+  return `<div class="champ-preview-meta">${esc(columns.length + ' ronde · '
+      + matrix.length + ' pembalap' + (eventNames ? ' · ' + eventNames : ''))}</div>
+    <div class="table-scroll"><table class="ev-table champ-preview-table">
+      <thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+}
+function championshipClassCardHtml(doc, item){
+  const classId = String(item.id || '');
+  const published = champClassPublished(doc, classId);
+  const override = champHasOverride(doc, classId);
+  const rules = override ? doc.rules.classes[classId] : doc.rules.default;
+  const safeId = esc(classId);
+  return `<section class="ev-card champ-class-card${published ? ' published' : ''}" data-champ-class="${safeId}">
+    <div class="ev-card-head">
+      <div class="champ-class-title">
+        <span class="ev-class-mark">${esc((item.name || 'K').slice(0, 2).toUpperCase())}</span>
+        <div><b>${esc(item.name || 'Kelas')}</b>
+          <span>${published
+            ? 'Terbit di website · snapshot klasemen tersimpan'
+            : 'Draft · belum tampil di website'}</span></div>
+      </div>
+      <div class="champ-class-actions">
+        <button class="btn sm${published ? '' : ' primary'}" type="button" data-champ-publish="${safeId}" data-champ-published="${published ? '1' : '0'}">${published ? 'Tarik dari website' : 'Publikasikan kelas'}</button>
+        <button class="btn sm danger" type="button" data-champ-class-remove="${safeId}">Keluarkan kelas</button>
+      </div>
+    </div>
+    <div class="champ-class-body">
+      <label class="ev-check champ-override"><input type="checkbox" data-champ-override="${safeId}"${override ? ' checked' : ''}>
+        <span>Aturan khusus kelas ini ${evHelp('Aktif: kelas memakai aturan poin, drop, dan tie-break sendiri. Mati: kelas mengikuti aturan default Championship.')}</span></label>
+      ${override
+        ? champRuleEditorHtml(doc, classId, rules)
+        : '<p class="note champ-inherit">Kelas ini mengikuti aturan default Championship di bawah.</p>'}
+      <div class="champ-preview">
+        <div class="champ-preview-head"><b>Pratinjau klasemen</b>
+          <span>Dihitung dari aturan dan Event final tersimpan; simpan Championship untuk memperbarui.</span></div>
+        ${champStandingsPreviewHtml(doc, item)}
+      </div>
+    </div>
+  </section>`;
+}
+function champLinkedEventsHtml(events){
+  const rows = events || [];
+  if(!rows.length)
+    return '<div class="event-empty-soft">Belum ada Event tertaut. Buka Event, pilih Championship di Setup, lalu simpan setup Event. Satu Event hanya dapat tertaut ke satu Championship.</div>';
+  return rows.map(event => {
+    const final = eventFinal(event);
+    const archived = !!event.archived_at;
+    const status = final ? 'completed' : (event.status || 'draft');
+    return `<div class="event-card champ-linked-event${archived ? ' archived' : ''}">
+      <div class="event-card-main">
+        <div class="event-card-eyebrow">
+          <span class="event-status ${esc(status)}">${esc(final ? 'Final' : eventStatusLabel(status))}</span>
+          ${archived ? '<span class="event-status">Diarsip</span>' : ''}
+          ${!final && !archived ? '<span class="event-status draft">Belum dihitung</span>' : ''}
+          <span class="note">${esc(event.date || '')}</span>
+        </div>
+        <h3>${esc(event.name || 'Event')}</h3>
+        <div class="event-sub">${esc(event.track || 'Track belum dipilih')} · ${esc(String(event.entry_count || 0) + ' peserta')}${archived ? ' · Event diarsip tidak dihitung' : ''}</div>
+      </div>
+      <div class="event-card-side"><div class="event-card-actions">
+        <button class="btn sm" type="button" data-champ-event-open="${esc(event.id)}">Buka Event</button>
+      </div></div>
+    </div>`;
+  }).join('');
+}
+function renderChampionshipHeader(){
+  const doc = DATA.championshipCurrent;
+  if(!doc) return;
+  const title = $('championshipTitle');
+  if(title) title.textContent = doc.name || 'Championship';
+  const classes = doc.classes || [];
+  const published = classes.filter(item => champClassPublished(doc, item.id)).length;
+  const linked = DATA.championshipLinked || [];
+  const finalCount = linked.filter(item => eventFinal(item) && !item.archived_at).length;
+  const meta = $('championshipMeta');
+  if(meta) meta.textContent = classes.length + ' kelas · ' + published
+    + ' kelas terbit · ' + finalCount + ' Event final tertaut'
+    + (DATA.championshipDirty ? ' · Perubahan belum disimpan' : '');
+  const badge = $('championshipStatus');
+  if(badge){
+    badge.textContent = published > 0
+      ? (published === classes.length && classes.length ? 'Terbit' : 'Sebagian terbit')
+      : 'Draft';
+    badge.className = 'event-status ' + (published > 0 ? 'completed' : 'draft');
+  }
+  const save = $('championshipSave');
+  if(save) save.disabled = DATA.championshipBusy;
+  const remove = $('championshipDelete');
+  if(remove) remove.disabled = DATA.championshipBusy;
+}
+function renderChampionshipDetail(){
+  const doc = DATA.championshipCurrent;
+  if(!doc) return;
+  champEnsureRules(doc);
+  renderChampionshipHeader();
+  const box = $('championshipSetup');
+  if(!box) return;
+  const classes = doc.classes || [];
+  const published = classes.filter(item => champClassPublished(doc, item.id)).length;
+  const catalog = DATA.classes || [];
+  const available = catalog.filter(item =>
+    !classes.some(klass => String(klass.id) === String(item.id)));
+  const classRows = classes.map(item =>
+    championshipClassCardHtml(doc, item)).join('');
+  const classPicker = `<div class="ev-inline">
+    <select id="champClassPick" ${available.length ? '' : 'disabled'}>
+      ${available.length
+        ? available.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')
+        : `<option value="">${catalog.length ? 'Semua kelas katalog sudah masuk' : 'Belum ada kelas di katalog club'}</option>`}
+    </select>
+    <button class="btn sm" type="button" data-champ-class-add ${available.length ? '' : 'disabled'}>+ Tambah kelas</button>
+  </div>${catalog.length ? '' : '<p class="note">Buat katalog kelas dari dashboard club di website lalu muat ulang.</p>'}`;
+  const linked = DATA.championshipLinked || [];
+  box.innerHTML = `<div class="ev-setup champ-setup">
+    ${DATA.championshipDirty
+      ? '<div class="event-warning">Perubahan Championship belum disimpan. Simpan untuk menerapkan aturan, kelas, flyer, dan publikasi.</div>'
+      : ''}
+    <div class="ev-main">
+      <section class="ev-card">
+        <div class="ev-card-head"><div><b>Informasi Championship</b>
+          <span>Nama dan flyer tampil di website setelah minimal satu kelas dipublikasikan.</span></div>
+          <span class="ev-pill">${published > 0 ? published + ' kelas terbit' : 'Draft'}</span></div>
+        <div class="ev-form two">
+          <label class="ev-field"><span>Nama Championship ${evHelp('Nama ini tampil di daftar Championship, klasemen, dan halaman publik website.')}</span>
+            <input id="champNameInput" data-champ-field="name" maxlength="120" value="${esc(doc.name || '')}" ${DATA.championshipBusy ? 'disabled' : ''}></label>
+          <div class="ev-readonly"><span>Status website</span>
+            <b>${published > 0 ? published + ' dari ' + classes.length + ' kelas terbit' : 'Belum ada kelas terbit'}</b></div>
+          <div class="ev-field span2"><span>Flyer Championship ${evHelp('Flyer portrait tampil di halaman publik Championship. File diunggah ke website; simpan Championship untuk menerapkan URL flyer.')}</span>
+            <div class="ev-flyer-row">
+              <div class="ev-flyer-preview">${doc.flyer_url
+                ? `<img src="${esc(doc.flyer_url)}" alt="Flyer Championship">`
+                : 'Belum ada flyer'}</div>
+              <div class="ev-flyer-controls">
+                <input type="file" id="champFlyerInput" accept="image/jpeg,image/png,image/webp" ${DATA.championshipBusy ? 'disabled' : ''}>
+                <small class="ev-hint">Portrait 3:4. JPG, PNG, atau WebP. Maksimal 5 MB.</small>
+                ${doc.flyer_url ? '<button class="btn sm" type="button" data-champ-flyer-remove>Hapus flyer</button>' : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="ev-card">
+        <div class="ev-card-head"><div><b>Kelas Championship</b>
+          <span>Ambil kelas dari katalog club agar cocok dengan kelas Event. Publikasi dilakukan per kelas.</span></div>
+          <span class="ev-pill">${classes.length} kelas · ${published} terbit</span></div>
+        <div class="ev-class-list">${classRows
+          || '<div class="event-empty-soft">Belum ada kelas di Championship. Tambahkan kelas dari katalog club di bawah.</div>'}</div>
+        <div class="ev-card-foot">${classPicker}</div>
+      </section>
+
+      <section class="ev-card">
+        <div class="ev-card-head"><div><b>Aturan default Championship</b>
+          <span>Dipakai semua kelas yang tidak memiliki aturan khusus.</span></div>
+          <span class="ev-pill">Default</span></div>
+        ${champRuleEditorHtml(doc, 'default', doc.rules.default)}
+      </section>
+
+      <section class="ev-card">
+        <div class="ev-card-head"><div><b>Event tertaut</b>
+          <span>Hanya Event final dan tidak diarsip yang dihitung ke klasemen. Tautkan atau lepas Event dari Setup Event (maksimal satu Championship per Event).</span></div>
+          <span class="ev-pill">${linked.length} Event</span></div>
+        <div class="champ-linked-list">${champLinkedEventsHtml(linked)}</div>
+      </section>
+    </div>
+  </div>`;
+}
+function renderChampionshipBadge(){
+  const badge = $('championshipBadge');
+  if(!badge) return;
+  const count = (DATA.championships || []).length;
+  badge.textContent = count;
+  badge.classList.toggle('on', count > 0);
+}
+function renderChampionshipList(){
+  const rows = DATA.championships || [];
+  const published = rows.filter(row => Number(row.published_class_count || 0) > 0
+    || row.status === 'published').length;
+  const classes = rows.reduce((total, row) => total + Number(row.class_count || 0), 0);
+  const events = rows.reduce((total, row) => total + Number(row.official_event_count || 0), 0);
+  const summary = $('championshipSummary');
+  if(summary){
+    summary.innerHTML =
+      `<span class="chip"><b>${rows.length}</b> Championship</span>`
+      + `<span class="chip"><b>${published}</b> terbit</span>`
+      + `<span class="chip"><b>${rows.length - published}</b> draft</span>`
+      + `<span class="chip"><b>${classes}</b> kelas</span>`
+      + `<span class="chip"><b>${events}</b> Event final</span>`;
+  }
+  const box = $('championshipList');
+  if(!box) return;
+  if(!rows.length){
+    box.innerHTML = '<div class="event-empty-soft"><b style="display:block;color:var(--ink);margin-bottom:4px">Belum ada Championship</b>'
+      + 'Buat Championship, tautkan Event final dari Setup Event, lalu publikasikan kelas yang siap tampil di website.</div>';
+    return;
+  }
+  box.innerHTML = rows.map(item => {
+    const isPublished = Number(item.published_class_count || 0) > 0
+      || item.status === 'published';
+    const classCount = Number(item.class_count || 0);
+    const pubCount = Number(item.published_class_count || 0);
+    return `<article class="event-card championship-card" data-championship-open="${esc(item.id)}" role="button" tabindex="0">
+      <div class="event-card-main">
+        <div class="event-card-eyebrow">
+          <span class="event-status ${isPublished ? 'completed' : 'draft'}">${isPublished
+            ? (classCount > 0 && pubCount >= classCount ? 'Terbit' : 'Sebagian terbit')
+            : 'Draft'}</span>
+          <span class="note">${esc(pubCount + ' dari ' + classCount + ' kelas terbit')}</span>
+        </div>
+        <h3>${esc(item.name || 'Championship')}</h3>
+        <div class="event-sub">${esc(String(item.official_event_count || 0) + ' Event final · '
+          + String(item.event_count || 0) + ' Event tertaut · ' + String(pubCount) + ' kelas di website')}</div>
+      </div>
+      <div class="event-card-side">
+        <div class="event-card-actions">
+          ${item.flyer_url ? '<span class="champ-list-flyer" aria-hidden="true">Flyer</span>' : ''}
+          <button class="btn sm" type="button">Buka</button>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+  bindChampionshipList(box);
+}
+function bindChampionshipList(box){
+  if(!box) return;
+  box.querySelectorAll('[data-championship-open]').forEach(node => {
+    node.onclick = () => openChampionship(node.dataset.championshipOpen).catch(gagal);
+    node.onkeydown = event => {
+      if(event.key === 'Enter' || event.key === ' '){
+        event.preventDefault();
+        openChampionship(node.dataset.championshipOpen).catch(gagal);
+      }
+    };
+  });
+}
+async function ensureChampionshipOptions(force){
+  if(!force && (DATA.championships || []).length) return DATA.championships;
+  try {
+    const data = await api('/api/championship/list');
+    DATA.championships = Array.isArray(data.championships) ? data.championships : [];
+  } catch(e) {
+    if(!Array.isArray(DATA.championships)) DATA.championships = [];
+  }
+  renderChampionshipBadge();
+  return DATA.championships;
+}
+async function muatChampionshipList(){
+  const data = await api('/api/championship/list');
+  DATA.championships = Array.isArray(data.championships) ? data.championships : [];
+  renderChampionshipList();
+  renderChampionshipBadge();
+}
+function applyChampionshipDetail(data){
+  DATA.championshipCurrent = data?.championship || null;
+  DATA.championshipLinked = Array.isArray(data?.linked_events) ? data.linked_events : [];
+  DATA.championshipStandings = data?.standings && typeof data.standings === 'object'
+    ? data.standings : {};
+  DATA.championshipSummary = data?.summary || null;
+  DATA.championshipDirty = false;
+  DATA.championshipRuleTables = {};
+  if(DATA.championshipCurrent) champEnsureRules(DATA.championshipCurrent);
+}
+async function reloadChampionship(){
+  const id = DATA.championshipCurrent?.id;
+  if(!id) return;
+  const data = await api('/api/championship?id=' + encodeURIComponent(id));
+  applyChampionshipDetail(data);
+  renderChampionshipDetail();
+}
+async function openChampionship(championshipId, options){
+  if(!championshipId) return;
+  const data = await api('/api/championship?id=' + encodeURIComponent(championshipId));
+  applyChampionshipDetail(data);
+  $('championshipListPane').hidden = true;
+  $('championshipDetailPane').hidden = false;
+  renderChampionshipDetail();
+  window.scrollTo(0, options && Number.isFinite(Number(options.scroll))
+    ? Number(options.scroll) : 0);
+}
+async function muatChampionshipPage(){
+  await muatChampionshipList();
+  if(DATA.championshipCurrent && $('championshipDetailPane')
+      && !$('championshipDetailPane').hidden){
+    if(DATA.championshipDirty) renderChampionshipDetail();
+    else {
+      try { await reloadChampionship(); }
+      catch(e) { renderChampionshipDetail(); }
+    }
+  }
+}
+async function closeChampionshipDetail(force){
+  if(!force && DATA.championshipDirty
+      && !(await uiConfirm('Perubahan Championship belum disimpan. Kembali ke daftar tanpa menyimpan?', {
+        title:'Kembali tanpa menyimpan?', okLabel:'Kembali', danger:true
+      }))) return;
+  DATA.championshipDirty = false;
+  DATA.championshipCurrent = null;
+  DATA.championshipLinked = [];
+  DATA.championshipStandings = {};
+  DATA.championshipSummary = null;
+  DATA.championshipRuleTables = {};
+  $('championshipDetailPane').hidden = true;
+  $('championshipListPane').hidden = false;
+  renderChampionshipList();
+  renderChampionshipBadge();
+}
+function newChampionship(){
+  if(DATA.championshipBusy) return;
+  const doc = {
+    id: eventUid(),
+    club_id: DATA.club?.club_id || null,
+    name: 'Championship Baru',
+    flyer_url: null,
+    status: 'draft',
+    published_at: null,
+    published_classes: {},
+    published_standings: {},
+    classes: [],
+    rules: {default: champDefaultRules(), classes: {}},
+    revision: 0
+  };
+  champEnsureRules(doc);
+  DATA.championshipCurrent = doc;
+  DATA.championshipLinked = [];
+  DATA.championshipStandings = {};
+  DATA.championshipSummary = null;
+  DATA.championshipRuleTables = {};
+  DATA.championshipDirty = true;
+  $('championshipListPane').hidden = true;
+  $('championshipDetailPane').hidden = false;
+  renderChampionshipDetail();
+  const input = $('champNameInput');
+  if(input){ input.focus(); input.select(); }
+  window.scrollTo(0, 0);
+}
+function champMarkDirty(){
+  if(DATA.championshipDirty) return;
+  DATA.championshipDirty = true;
+  renderChampionshipHeader();
+}
+async function saveChampionshipDraft(silent){
+  const doc = DATA.championshipCurrent;
+  if(!doc || DATA.championshipBusy) return false;
+  if(!String(doc.name || '').trim()){
+    toast('Nama Championship wajib diisi');
+    return false;
+  }
+  DATA.championshipBusy = true;
+  renderChampionshipHeader();
+  try {
+    const payload = prepareChampionshipDocument(doc);
+    const data = await api('/api/championship/save', {championship: payload});
+    DATA.championshipCurrent = data.championship || doc;
+    champEnsureRules(DATA.championshipCurrent);
+    DATA.championshipDirty = false;
+    DATA.championshipRuleTables = {};
+    try {
+      const detail = await api('/api/championship?id='
+        + encodeURIComponent(DATA.championshipCurrent.id));
+      applyChampionshipDetail(detail);
+    } catch(e) {
+      DATA.championshipSummary = data.summary || DATA.championshipSummary;
+    }
+    await muatChampionshipList();
+    renderChampionshipDetail();
+    if(!silent) toast('Championship disimpan');
+    return true;
+  } catch(e) {
+    gagal(e);
+    return false;
+  } finally {
+    DATA.championshipBusy = false;
+    renderChampionshipHeader();
+  }
+}
+async function publishChampionshipClass(classId, published){
+  let doc = DATA.championshipCurrent;
+  if(!doc || DATA.championshipBusy) return;
+  const exists = (DATA.championships || []).some(item =>
+    String(item.id) === String(doc.id));
+  if(DATA.championshipDirty || !exists){
+    const saved = await saveChampionshipDraft(true);
+    if(!saved) return;
+    doc = DATA.championshipCurrent;
+    if(!doc) return;
+  }
+  DATA.championshipBusy = true;
+  renderChampionshipHeader();
+  try {
+    const data = await api('/api/championship/publish', {
+      championship_id: doc.id, class_id: classId, published: !!published
+    });
+    DATA.championshipCurrent = data.championship || doc;
+    champEnsureRules(DATA.championshipCurrent);
+    DATA.championshipDirty = false;
+    DATA.championshipRuleTables = {};
+    try {
+      const detail = await api('/api/championship?id='
+        + encodeURIComponent(DATA.championshipCurrent.id));
+      applyChampionshipDetail(detail);
+    } catch(e) {
+      DATA.championshipSummary = data.summary || DATA.championshipSummary;
+    }
+    await muatChampionshipList();
+    renderChampionshipDetail();
+    toast(published ? 'Kelas dipublikasikan ke website' : 'Kelas ditarik dari website');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.championshipBusy = false;
+    renderChampionshipHeader();
+  }
+}
+async function deleteCurrentChampionship(){
+  const doc = DATA.championshipCurrent;
+  if(!doc || DATA.championshipBusy) return;
+  if(!(await uiConfirm('Hapus Championship ' + (doc.name || '') + '? Event yang tertaut akan dilepas dan snapshot website dihapus. Data Event tidak ikut terhapus.', {
+    title:'Hapus Championship?', okLabel:'Hapus', danger:true
+  }))) return;
+  const exists = (DATA.championships || []).some(item =>
+    String(item.id) === String(doc.id));
+  DATA.championshipBusy = true;
+  renderChampionshipHeader();
+  try {
+    if(exists) await api('/api/championship/delete', {championship_id: doc.id});
+    DATA.championshipCurrent = null;
+    DATA.championshipDirty = false;
+    await closeChampionshipDetail(true);
+    await muatChampionshipList();
+    toast('Championship dihapus');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.championshipBusy = false;
+  }
+}
+async function uploadChampionshipFlyer(file){
+  const doc = DATA.championshipCurrent;
+  if(!file || !doc || DATA.championshipBusy) return;
+  if(!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)){
+    toast('Flyer harus JPG, PNG, atau WebP');
+    return;
+  }
+  if(file.size > 5 * 1024 * 1024){
+    toast('Ukuran flyer maksimal 5 MB');
+    return;
+  }
+  const exists = (DATA.championships || []).some(item =>
+    String(item.id) === String(doc.id));
+  if(DATA.championshipDirty || !exists){
+    const saved = await saveChampionshipDraft(true);
+    if(!saved) return;
+  }
+  DATA.championshipBusy = true;
+  renderChampionshipHeader();
+  try {
+    const raw = await readFileBase64(file);
+    const result = await api('/api/championship/flyer', {
+      championship_id: DATA.championshipCurrent.id,
+      content_type: file.type,
+      data: raw
+    });
+    DATA.championshipCurrent.flyer_url = result.url;
+    champMarkDirty();
+    renderChampionshipDetail();
+    toast('Flyer diunggah. Simpan Championship untuk menerapkan.');
+  } catch(e) {
+    gagal(e);
+  } finally {
+    DATA.championshipBusy = false;
+    renderChampionshipHeader();
+  }
+}
+function handleChampionshipEdit(e){
+  const field = e.target;
+  const doc = DATA.championshipCurrent;
+  if(!field || !doc || !field.matches) return;
+  if(field.id === 'champFlyerInput'){
+    uploadChampionshipFlyer(field.files?.[0]);
+    return;
+  }
+  if(field.dataset.champField === 'name'){
+    doc.name = field.value;
+    const title = $('championshipTitle');
+    if(title) title.textContent = doc.name || 'Championship';
+    champMarkDirty();
+    return;
+  }
+  const fromInput = e.type === 'input';
+  if(fromInput && field.matches('select, input[type="checkbox"], input[type="radio"]'))
+    return;
+  if(field.dataset.champOverride != null){
+    const classId = String(field.dataset.champOverride);
+    doc.rules.classes = doc.rules.classes || {};
+    if(field.checked){
+      if(!doc.rules.classes[classId])
+        doc.rules.classes[classId] = champNormalizeRuleForUi(
+          cloneEvent(doc.rules.default));
+    } else {
+      delete doc.rules.classes[classId];
+    }
+    champMarkDirty();
+    renderChampionshipDetail();
+    return;
+  }
+  const rule = field.dataset.champRule;
+  if(rule){
+    const scope = field.dataset.champScope || 'default';
+    const rules = champRulesForScope(doc, scope);
+    if(!rules) return;
+    if(rule === 'points_table'){
+      DATA.championshipRuleTables[scope + ':points_table'] = field.value;
+      champMarkDirty();
+      if(fromInput) return;
+      const parsed = champParsePoints(field.value);
+      if(parsed == null){
+        toast('Tabel poin harus angka 0 atau lebih');
+        return;
+      }
+      rules.points_table = parsed;
+      delete DATA.championshipRuleTables[scope + ':points_table'];
+      if(rules.points_mode === 'event_position')
+        rules.direction = champDirectionForTable(parsed);
+      champMarkDirty();
+      renderChampionshipDetail();
+      return;
+    }
+    if(rule === 'points_mode'){
+      rules.points_mode = field.value === 'event_points'
+        ? 'event_points' : 'event_position';
+      if(rules.points_mode === 'event_position')
+        rules.direction = champDirectionForTable(rules.points_table);
+      champMarkDirty();
+      renderChampionshipDetail();
+      return;
+    }
+    if(rule === 'direction'){
+      rules.direction = field.value === 'low' ? 'low' : 'high';
+      champMarkDirty();
+      return;
+    }
+    if(rule === 'missing_points'){
+      const number = Number(field.value);
+      rules.missing_points = Number.isFinite(number) && number > 0 ? number : 0;
+      champMarkDirty();
+      return;
+    }
+    if(rule === 'drop_worst'){
+      const number = Number(field.value);
+      rules.drop_worst = Number.isFinite(number) && number > 0
+        ? Math.max(0, Math.min(50, Math.round(number))) : 0;
+      champMarkDirty();
+      return;
+    }
+    if(rule === 'drop_missing'){
+      rules.drop_missing = !!field.checked;
+      champMarkDirty();
+      return;
+    }
+  }
+}
+async function handleChampionshipClick(e){
+  const doc = DATA.championshipCurrent;
+  if(!doc) return;
+  const button = e.target && e.target.closest
+    ? e.target.closest('button') : null;
+  if(!button || !button.dataset) return;
+  const d = button.dataset;
+  if(d.champFlyerRemove != null){
+    doc.flyer_url = null;
+    champMarkDirty();
+    renderChampionshipDetail();
+    toast('Flyer dihapus. Simpan Championship untuk menerapkan.');
+    return;
+  }
+  if(d.champEventOpen != null){
+    const champId = doc.id;
+    DATA.championshipReturnScroll = (typeof window !== 'undefined' && window.scrollY) || 0;
+    await show('event');
+    await openEvent(String(d.champEventOpen), {fromChampionship: champId});
+    return;
+  }
+  if(d.champClassAdd != null){
+    const pick = $('champClassPick');
+    const classId = pick?.value;
+    if(!classId){ toast('Pilih kelas dari katalog'); return; }
+    const item = (DATA.classes || []).find(row => String(row.id) === String(classId));
+    if(!item){ toast('Kelas tidak ditemukan'); return; }
+    doc.classes = doc.classes || [];
+    if(doc.classes.some(klass => String(klass.id) === String(item.id))){
+      toast('Kelas sudah ada di Championship');
+      return;
+    }
+    doc.classes.push({id:item.id, name:item.name});
+    champMarkDirty();
+    renderChampionshipDetail();
+    toast('Kelas ditambahkan ke Championship');
+    return;
+  }
+  if(d.champClassRemove != null){
+    const classId = String(d.champClassRemove);
+    const klass = (doc.classes || []).find(item => String(item.id) === classId);
+    const published = champClassPublished(doc, classId);
+    if(published && !(await uiConfirm('Keluarkan kelas ' + (klass?.name || '') + ' dari Championship? Snapshot website kelas ini ikut dihapus saat Championship disimpan.', {
+      title:'Keluarkan kelas?', okLabel:'Keluarkan', danger:true
+    }))) return;
+    doc.classes = (doc.classes || []).filter(item => String(item.id) !== classId);
+    if(doc.rules.classes) delete doc.rules.classes[classId];
+    if(doc.published_classes) delete doc.published_classes[classId];
+    if(doc.published_standings) delete doc.published_standings[classId];
+    champMarkDirty();
+    renderChampionshipDetail();
+    toast('Kelas dikeluarkan. Simpan Championship untuk menerapkan.');
+    return;
+  }
+  if(d.champPublish != null){
+    const classId = String(d.champPublish);
+    const currently = d.champPublished === '1'
+      || champClassPublished(doc, classId);
+    await publishChampionshipClass(classId, !currently);
+    return;
+  }
+  if(d.champTbAdd != null){
+    const scope = String(d.champTbAdd);
+    const rules = champRulesForScope(doc, scope);
+    if(!rules) return;
+    const pick = document.getElementById('champTbPick-' + scope)
+      || $('champTbPick-' + scope);
+    const key = pick?.value;
+    if(!key) return;
+    rules.tie_break = (rules.tie_break || []).slice();
+    if(!rules.tie_break.includes(key)) rules.tie_break.push(key);
+    champMarkDirty();
+    renderChampionshipDetail();
+    return;
+  }
+  if(d.champTbDel != null || d.champTbUp != null
+      || d.champTbDown != null || d.champTbReset != null){
+    const raw = String(d.champTbDel ?? d.champTbUp ?? d.champTbDown
+      ?? d.champTbReset ?? '');
+    const cut = raw.lastIndexOf(':');
+    if(cut < 0) return;
+    const scope = raw.slice(0, cut);
+    const index = Number(raw.slice(cut + 1));
+    const rules = champRulesForScope(doc, scope);
+    if(!rules) return;
+    const list = (rules.tie_break || []).slice();
+    if(d.champTbDel != null){
+      if(list.length <= 1){ toast('Minimal satu tie-break'); return; }
+      if(index >= 0 && index < list.length) list.splice(index, 1);
+    } else {
+      const delta = d.champTbUp != null ? -1 : 1;
+      const target = index + delta;
+      if(index < 0 || index >= list.length || target < 0 || target >= list.length)
+        return;
+      [list[index], list[target]] = [list[target], list[index]];
+    }
+    rules.tie_break = list;
+    champMarkDirty();
+    renderChampionshipDetail();
+    return;
+  }
+}
+$('championshipNew').onclick = () => newChampionship();
+$('championshipBack').onclick = () => closeChampionshipDetail(false);
+$('championshipSave').onclick = () => saveChampionshipDraft(false);
+$('championshipDelete').onclick = () => deleteCurrentChampionship();
+$('championshipSetup').addEventListener('input', handleChampionshipEdit);
+$('championshipSetup').addEventListener('change', handleChampionshipEdit);
+$('championshipSetup').addEventListener('click', handleChampionshipClick);
 
 (async function init(){
   try{
