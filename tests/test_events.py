@@ -504,7 +504,7 @@ class IfmarContractTests(unittest.TestCase):
         self.assertEqual(scored["b"]["status"], "DNS")
         self.assertEqual(scored["c"]["status"], "DNQ")
 
-    def test_dns_round_can_be_the_dropped_worst(self):
+    def test_qualifying_dns_round_is_never_the_dropped_worst(self):
         phase = normalize_format("ifmar")["phases"][0]
         phase["drop"] = {"worst": 1}
         stages = [
@@ -521,11 +521,41 @@ class IfmarContractTests(unittest.TestCase):
         }
         by_entry = {row["entry_id"]: row
                     for row in aggregate_phase(stages, results, phase)}
-        self.assertEqual(by_entry["a"]["points"], 0)
+        # a: 0 + DNS(2) + 0.  The DNS round stays counted, one attended 0 drops.
+        self.assertEqual(by_entry["a"]["points"], 2)
         self.assertEqual(by_entry["a"]["dropped"], 1)
         dropped = [row for row in by_entry["a"]["rounds"]
                    if row.get("dropped")]
-        self.assertEqual(dropped[0]["status"], "DNS")
+        self.assertEqual(dropped[0]["status"], "FIN")
+        dns_rows = [row for row in by_entry["a"]["rounds"]
+                    if row["status"] == "DNS"]
+        self.assertTrue(dns_rows)
+        self.assertTrue(all(not row["dropped"] for row in dns_rows))
+
+    def test_qualifying_drop_keeps_at_least_one_attended_round(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["drop"] = {"worst": 2}
+        stages = [
+            {"id": f"q{round_no}", "phase_id": "qualifying",
+             "kind": "qualifying", "round": round_no, "group": "A",
+             "sequence": round_no, "entry_ids": ["a", "b"]}
+            for round_no in (1, 2, 3)
+        ]
+        results = {
+            "q1": [_result("a", 1), _result("b", 2)],
+            "q2": [_result("b", 1)],
+            "q3": [_result("b", 2)],
+        }
+        by_entry = {row["entry_id"]: row
+                    for row in aggregate_phase(stages, results, phase)}
+        # a missed q2 and q3 (both DNS/last) and has only one attended round.
+        # Drop must keep that attended round; DNS rounds also stay counted.
+        a = by_entry["a"]
+        self.assertEqual(a["dropped"], 0)
+        self.assertEqual(a["points"], 0 + 2 + 2)
+        self.assertTrue(all(not row["dropped"] for row in a["rounds"]))
+        self.assertEqual(sum(1 for row in a["rounds"]
+                             if row["status"] == "DNS"), 2)
 
     def test_q1_is_a_sequential_block_from_the_seed_order(self):
         event = _event("ifmar", entries=12, min_size=4)
@@ -1358,6 +1388,108 @@ class EventEntryEditTests(unittest.TestCase):
         final["status"] = "saved"
         self.assertFalse(can_edit_stage_entries(event, final, override=True)[0])
 
+    def test_manual_entries_only_before_qualifying_race_starts(self):
+        event = _event("3q3f", entries=2)
+        event["stages"] = build_stages(event)
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1)
+        q1["status"] = "planned"
+        self.assertEqual(can_edit_stage_entries(event, q1), (True, ""))
+        q1["status"] = "ready"
+        self.assertEqual(can_edit_stage_entries(event, q1), (True, ""))
+        q1["status"] = "active"
+        q1["race_started_at"] = None
+        self.assertEqual(can_edit_stage_entries(event, q1), (True, ""))
+        q1["race_started_at"] = 200.0
+        allowed, reason = can_edit_stage_entries(event, q1)
+        self.assertFalse(allowed)
+        self.assertEqual(reason,
+                         "Peserta hanya dapat diubah sebelum sesi dimulai")
+        q1["race_started_at"] = None
+        for status in ("live", "review", "saved", "locked", "published"):
+            q1["status"] = status
+            allowed, reason = can_edit_stage_entries(event, q1)
+            self.assertFalse(allowed)
+            self.assertEqual(reason,
+                             "Peserta hanya dapat diubah sebelum sesi dimulai")
+
+    def test_manual_entries_blocked_for_heat_readonly_live_and_later_round(self):
+        heat_event = _event("2h-final", entries=4, min_size=4)
+        heat_event["stages"] = build_stages(heat_event)
+        heat = next(stage for stage in heat_event["stages"]
+                    if stage["kind"] == "heat")
+        heat["status"] = "ready"
+        allowed, reason = can_edit_stage_entries(heat_event, heat)
+        self.assertFalse(allowed)
+        self.assertIn("hanya tersedia untuk kualifikasi", reason)
+
+        event = _event("3q3f", entries=4)
+        event["stages"] = build_stages(event)
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1)
+        q2 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 2)
+        q2["status"] = "planned"
+        q2["entry_ids"] = []
+        event["published_at"] = 100.0
+        allowed, reason = can_edit_stage_entries(event, q1)
+        self.assertFalse(allowed)
+        self.assertIn("dipublikasikan", reason)
+        event.pop("published_at")
+
+        q2["status"] = "live"
+        allowed, reason = can_edit_stage_entries(event, q1)
+        self.assertFalse(allowed)
+        self.assertEqual(reason, "Masih ada race Event yang berjalan")
+        q2["status"] = "planned"
+        self.assertEqual(can_edit_stage_entries(event, q1), (True, ""))
+
+        q2["status"] = "saved"
+        allowed, reason = can_edit_stage_entries(event, q1)
+        self.assertFalse(allowed)
+        self.assertIn("Sesi setelahnya sudah dimulai", reason)
+
+    def test_start_stage_rejects_duplicate_entries_in_group_or_round(self):
+        event = _event("3q3f", entries=4)
+        event["stages"] = build_stages(event)
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1)
+        q1["entry_ids"] = ["e1", "e2", "e1"]
+        with self.assertRaisesRegex(EventValidationError,
+                                    "Peserta sesi tidak boleh ganda"):
+            start_stage(event, q1["id"])
+        self.assertEqual(q1["status"], "ready")
+
+        q1["entry_ids"] = ["e1", "e2"]
+        sibling = {
+            "id": "q1b",
+            "phase_id": q1["phase_id"],
+            "kind": "qualifying",
+            "round": q1["round"],
+            "group": "B",
+            "name": "Q1B",
+            "class_id": q1["class_id"],
+            "status": "ready",
+            "entry_ids": ["e2", "e4"],
+            "grid": ["e2", "e4"],
+            "seed": {"source": "manual", "order": ["e2", "e4"],
+                     "locked_at": None},
+            "sequence": int(q1["sequence"]) + 1,
+        }
+        event["stages"].append(sibling)
+        with self.assertRaisesRegex(
+                EventValidationError,
+                "tidak boleh berada di lebih dari satu grup"):
+            start_stage(event, q1["id"])
+        self.assertEqual(q1["status"], "ready")
+
+        sibling["entry_ids"] = ["e3", "e4"]
+        sibling["grid"] = ["e3", "e4"]
+        sibling["seed"]["order"] = ["e3", "e4"]
+        start_stage(event, q1["id"])
+        self.assertEqual(q1["status"], "live")
+        self.assertIsNotNone(q1.get("race_started_at"))
+
 
 class ClassCatalogTests(EventStorageTests):
     def test_class_catalog_stable_ids_and_delete_guard(self):
@@ -1374,6 +1506,571 @@ class ClassCatalogTests(EventStorageTests):
         self.store.save_event(event)
         with self.assertRaisesRegex(ValueError, "dipakai Event"):
             self.store.delete_class(saved["id"])
+
+
+class ClassificationModeTests(unittest.TestCase):
+    def _time_stages(self):
+        return [{
+            "id": f"q{round_no}",
+            "phase_id": "qualifying",
+            "kind": "qualifying",
+            "round": round_no,
+            "group": "A",
+            "name": f"Q{round_no}A",
+            "class_id": "c1",
+            "sequence": round_no,
+            "entry_ids": ["a", "b", "c", "d"],
+        } for round_no in (1, 2, 3)]
+
+    def test_default_and_time_mode_normalization(self):
+        fmt = default_format("3q3f")
+        self.assertEqual(fmt["phases"][0]["classification"],
+                         {"mode": "points_drop"})
+        self.assertEqual(fmt["phases"][1]["classification"],
+                         {"mode": "points_drop"})
+        raw = default_format("ifmar")
+        raw["phases"][0]["classification"] = {"mode": "best_round"}
+        raw["phases"][1]["classification"] = {"mode": "best_lap"}
+        normalized = normalize_format(raw)
+        self.assertEqual(normalized["phases"][0]["classification"],
+                         {"mode": "best_round"})
+        self.assertEqual(normalized["phases"][1]["classification"],
+                         {"mode": "points_drop"})
+        legacy = default_format("ifmar")
+        legacy["phases"][0].pop("classification", None)
+        self.assertEqual(
+            normalize_format(legacy)["phases"][0]["classification"],
+            {"mode": "points_drop"})
+        raw["phases"][0]["classification"] = {"mode": "bogus"}
+        with self.assertRaisesRegex(EventError, "Mode klasifikasi tidak dikenal"):
+            normalize_format(raw)
+
+    def test_best_lap_classification_uses_fastest_valid_lap(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["classification"] = {"mode": "best_lap"}
+        results = {
+            "q1": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=9500),
+                   _result("c", 3, best_ms=9500),
+                   _result("d", 4, status="DNS", best_ms=None)],
+            "q2": [_result("a", 1, best_ms=9000),
+                   _result("b", 2, best_ms=10000),
+                   _result("c", 3, best_ms=11000),
+                   _result("d", 4, status="DNS", best_ms=None)],
+            "q3": [_result("a", 1, best_ms=12000),
+                   _result("b", 2, best_ms=10100),
+                   _result("c", 3, status="DNS", best_ms=None),
+                   _result("d", 4, status="DNS", best_ms=None)],
+        }
+        rows = aggregate_phase(self._time_stages(), results, phase)
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["a", "b", "c", "d"])
+        self.assertTrue(all(row["points"] == 0 for row in rows))
+        self.assertTrue(all(row["dropped"] == 0 for row in rows))
+        self.assertTrue(all(row["classification_mode"] == "best_lap"
+                            for row in rows))
+        a, b, c, d = rows
+        self.assertEqual((a["best_lap"], a["second_best_lap"],
+                          a["best_round_stage_id"]),
+                         (9000, 10000, "q2"))
+        self.assertEqual(
+            [(r["round"], r["status"], r["counted"], r["best_round"])
+             for r in a["rounds"]],
+            [(1, "FIN", True, False), (2, "FIN", True, True),
+             (3, "FIN", True, False)])
+        self.assertEqual((b["best_lap"], b["second_best_lap"],
+                          b["best_round_stage_id"]),
+                         (9500, 10000, "q1"))
+        self.assertEqual((c["best_lap"], c["second_best_lap"],
+                          c["best_round_stage_id"]),
+                         (9500, 11000, "q1"))
+        self.assertEqual([r["counted"] for r in c["rounds"]],
+                         [True, True, False])
+        self.assertEqual(c["rounds"][2]["status"], "DNS")
+        self.assertIsNone(d["best_lap"])
+        self.assertIsNone(d["best_round_stage_id"])
+        self.assertEqual([r["counted"] for r in d["rounds"]],
+                         [False, False, False])
+
+    def test_best_round_classification_uses_fastest_full_round(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["classification"] = {"mode": "best_round"}
+        results = {
+            "q1": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=12000),
+                   _result("c", 3, best_ms=11000),
+                   _result("d", 4, status="DNS", best_ms=None)],
+            "q2": [_result("a", 1, best_ms=11000),
+                   _result("b", 2, best_ms=11500),
+                   _result("c", 3, best_ms=9000),
+                   _result("d", 4, status="DNS", best_ms=None)],
+            "q3": [{"entry_id": "a", "position": 1, "status": "FIN",
+                    "best_ms": 9000, "total_ms": None, "laps": 0},
+                   _result("b", 2, status="DNS", best_ms=None),
+                   _result("c", 3, best_ms=9000),
+                   _result("d", 4, status="DNS", best_ms=None)],
+        }
+        results["q1"][1]["total_ms"] = 48000
+        results["q1"][2]["total_ms"] = 48000
+        results["q2"][0]["total_ms"] = 49000
+        results["q2"][1]["total_ms"] = 48000
+        results["q2"][2]["total_ms"] = 60000
+        results["q3"][2]["total_ms"] = 60000
+        rows = aggregate_phase(self._time_stages(), results, phase)
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["c", "b", "a", "d"])
+        self.assertTrue(all(row["points"] == 0 for row in rows))
+        self.assertTrue(all(row["dropped"] == 0 for row in rows))
+        self.assertTrue(all(row["classification_mode"] == "best_round"
+                            for row in rows))
+        c, b, a, d = rows
+        self.assertEqual(c["best_round_time"], (-5, 48000, 11000))
+        self.assertEqual(c["best_round_stage_id"], "q1")
+        self.assertEqual(b["best_round_time"], (-5, 48000, 11500))
+        self.assertEqual(b["best_round_stage_id"], "q2")
+        self.assertEqual(a["best_round_time"], (-5, 49000, 11000))
+        self.assertEqual(a["best_round_stage_id"], "q2")
+        self.assertEqual([(r["round"], r["status"], r["counted"],
+                           r["best_round"]) for r in a["rounds"]],
+                         [(1, "FIN", True, False), (2, "FIN", True, True),
+                          (3, "DNQ", False, False)])
+        self.assertEqual(c["rounds"][0]["best_round"], True)
+        self.assertEqual([r["best_round"] for r in c["rounds"]],
+                         [True, False, False])
+        self.assertEqual(b["rounds"][1]["best_round"], True)
+        self.assertIsNone(d["best_round_time"])
+        self.assertIsNone(d["best_round_stage_id"])
+        self.assertEqual([r["counted"] for r in d["rounds"]],
+                         [False, False, False])
+
+    def test_regulations_describe_time_modes_without_points(self):
+        event = _event("3q3f", entries=2)
+        for mode, classification_line, drop_line, tie_line in (
+            ("best_lap",
+             "Klasifikasi kualifikasi: Best lap — satu lap tercepat sah "
+             "dari semua ronde; drop tidak dipakai.",
+             "Drop worst: diabaikan untuk klasifikasi Best lap.",
+             "Tie-breaker: Lap tercepat → lap tercepat kedua → urutan seeding."),
+            ("best_round",
+             "Klasifikasi kualifikasi: Waktu ronde terbaik — satu ronde "
+             "penuh tercepat dari semua ronde; drop tidak dipakai.",
+             "Drop worst: diabaikan untuk klasifikasi waktu ronde terbaik.",
+             "Tie-breaker: Waktu ronde terbaik → lap tercepat → urutan seeding."),
+        ):
+            event["format"]["phases"][0]["classification"] = {"mode": mode}
+            sheet = event_regulations(event)
+            text = "\n".join(line for section in sheet["sections"]
+                             for line in section["lines"])
+            self.assertIn(classification_line, text)
+            self.assertIn(drop_line, text)
+            self.assertIn("  Poin: tidak dipakai untuk klasifikasi "
+                          "1 hasil terbaik.", text)
+            self.assertIn(tie_line, text)
+            self.assertNotIn("0, 2, 3, ... (IFMAR). DNQ/DNS memakai poin "
+                             "posisi terakhir.", text.split("Final:")[0])
+        event["format"]["phases"][0]["classification"] = {
+            "mode": "points_drop"}
+        text = "\n".join(line for section in event_regulations(event)["sections"]
+                         for line in section["lines"])
+        self.assertIn("Poin: 0, 2, 3, ... (IFMAR). DNQ/DNS memakai poin "
+                      "posisi terakhir.", text)
+
+    def test_points_mode_entry_without_rounds_sorts_last(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": "q1a", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["z", "y"]},
+            {"id": "q1b", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "B", "sequence": 2, "entry_ids": ["a"]},
+        ]
+        results = {"q1a": [_result("y", 1, best_ms=10000),
+                           _result("z", 2, best_ms=11000)]}
+        rows = aggregate_phase(stages, results, phase, roster=["y", "z", "a"])
+        self.assertEqual([row["entry_id"] for row in rows], ["y", "z", "a"])
+        self.assertEqual(rows[0]["points"], 0.0)
+        self.assertEqual(rows[1]["points"], 2.0)
+        self.assertEqual(rows[2]["rounds"], [])
+        del phase
+        from app.events import _summary_key
+        zero_round = {"entry_id": "a", "points": 0, "rounds": [],
+                      "seed": 1, "best_round_time": None, "best_lap": None,
+                      "second_best_lap": None}
+        one_round = {"entry_id": "y", "points": 5, "rounds": [{}], "seed": 2,
+                     "best_round_time": None, "best_lap": None,
+                     "second_best_lap": None}
+        ranked = sorted([zero_round, one_round],
+                        key=lambda row: _summary_key(
+                            row, normalize_format("ifmar")["phases"][0]))
+        self.assertEqual([row["entry_id"] for row in ranked], ["y", "a"])
+
+
+class QualifyingRosterTests(unittest.TestCase):
+    def _qualifying_only_format(self, sessions=1):
+        fmt = normalize_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = sessions
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        fmt["phases"][0]["groups"]["min"] = 1
+        return fmt
+
+    def test_late_entry_keeps_missed_round_dns_and_drops_only_attended(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": "q1", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["a", "b"]},
+            {"id": "q2", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 2, "group": "A", "sequence": 2,
+             "entry_ids": ["a", "b", "c"]},
+            {"id": "q3", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 3, "group": "A", "sequence": 3,
+             "entry_ids": ["a", "b", "c"]},
+        ]
+        results = {
+            "q1": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=11000)],
+            "q2": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=11000),
+                   _result("c", 3, best_ms=12000)],
+            "q3": [_result("c", 1, best_ms=9000),
+                   _result("a", 2, best_ms=10000),
+                   _result("b", 3, best_ms=11000)],
+        }
+        rows = aggregate_phase(stages, results, phase, roster=["a", "b", "c"])
+        self.assertEqual([row["entry_id"] for row in rows], ["a", "c", "b"])
+        by_id = {row["entry_id"]: row for row in rows}
+        self.assertEqual(by_id["a"]["points"], 0.0)
+        self.assertEqual(by_id["b"]["points"], 4.0)
+        self.assertEqual(by_id["c"]["points"], 3.0)
+        c = by_id["c"]
+        self.assertEqual(c["dropped"], 1)
+        self.assertEqual(
+            [(r["round"], r["status"], r["points"], r["dropped"],
+              r["stage_id"]) for r in c["rounds"]],
+            [(1, "DNS", 3.0, False, None),
+             (2, "FIN", 3.0, True, "q2"),
+             (3, "FIN", 0.0, False, "q3")])
+        b = by_id["b"]
+        self.assertEqual([r["dropped"] for r in b["rounds"]],
+                         [False, False, True])
+        self.assertEqual(b["rounds"][2]["points"], 3.0)
+        a = by_id["a"]
+        self.assertEqual([r["dropped"] for r in a["rounds"]],
+                         [False, False, True])
+
+    def test_qualifying_standings_use_active_roster_and_skip_empty_classes(self):
+        fmt = self._qualifying_only_format()
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        classes = [{"id": "c1", "name": "Buggy"},
+                   {"id": "c2", "name": "Truck"}]
+        event = {
+            "id": "ev1", "club_id": "club1", "name": "T",
+            "status": "running", "classes": classes,
+            "entries": [
+                {"id": "e1", "class_id": "c1", "status": "checked_in",
+                 "name": "D1"},
+                {"id": "e2", "class_id": "c1", "status": "checked_in",
+                 "name": "D2"},
+                {"id": "e3", "class_id": "c1", "status": "withdrawn",
+                 "name": "D3"},
+                {"id": "e4", "class_id": "c1", "status": "rejected",
+                 "name": "D4"},
+                {"id": "e5", "class_id": "c1", "status": "checked_in",
+                 "name": "D5"},
+                {"id": "t1", "class_id": "c2", "status": "checked_in",
+                 "name": "T1"},
+            ],
+            "format": fmt, "stages": [],
+        }
+        event["stages"] = [{
+            "id": "q1", "phase_id": "qualifying", "kind": "qualifying",
+            "round": 1, "group": "A", "sequence": 1, "class_id": "c1",
+            "entry_ids": ["e1", "e2", "e3"],
+        }]
+        results = {"q1": [_result("e1", 2, best_ms=10000),
+                          _result("e2", 1, best_ms=9000),
+                          _result("e3", 3, best_ms=8000)]}
+        rows = qualifying_standings(event, results)
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["e2", "e1", "e5"])
+        self.assertTrue(all(row["provisional"] for row in rows))
+        self.assertTrue(all(row["class_id"] == "c1" for row in rows))
+        self.assertEqual(rows[0]["class_name"], "Buggy")
+        self.assertEqual([row["points"] for row in rows], [2.0, 3.0, 4.0])
+        self.assertEqual(rows[2]["rounds"][0]["status"], "DNS")
+        self.assertIsNone(rows[2]["rounds"][0]["stage_id"])
+        standings = event_standings(event, results)
+        self.assertEqual([row["entry_id"] for row in standings],
+                         ["e2", "e1", "e5"])
+        self.assertTrue(all(row["phase_id"] == "qualifying"
+                            for row in standings))
+
+    def test_final_phase_ignores_roster(self):
+        final = normalize_format("ifmar")["phases"][1]
+        stages = [{
+            "id": "f1", "phase_id": "final", "kind": "final", "round": 1,
+            "group": "A", "sequence": 1, "class_id": "c1",
+            "entry_ids": ["e1", "e2"],
+        }]
+        results = {"f1": [_result("e1", 1, best_ms=9000),
+                          _result("e2", 2, best_ms=9500)]}
+        rows = aggregate_phase(stages, results, final,
+                               roster=["e1", "e2", "ghost"])
+        self.assertEqual([row["entry_id"] for row in rows], ["e1", "e2"])
+        self.assertEqual(rows[0]["points"], 0.0)
+
+        event = {
+            "id": "ev2", "club_id": "club1", "name": "T",
+            "status": "running", "classes": [{"id": "c1", "name": "Buggy"}],
+            "entries": [
+                {"id": "e1", "class_id": "c1", "status": "checked_in",
+                 "name": "D1"},
+                {"id": "e2", "class_id": "c1", "status": "checked_in",
+                 "name": "D2"},
+                {"id": "e3", "class_id": "c1", "status": "checked_in",
+                 "name": "D3"},
+            ],
+            "format": normalize_format("ifmar"),
+            "stages": [
+                {"id": "q1", "phase_id": "qualifying", "kind": "qualifying",
+                 "round": 1, "group": "A", "sequence": 1, "class_id": "c1",
+                 "entry_ids": ["e1", "e2"]},
+                {"id": "f1", "phase_id": "final", "kind": "final",
+                 "round": 1, "group": "A", "sequence": 2, "class_id": "c1",
+                 "entry_ids": ["e1", "e2"]},
+            ],
+        }
+        standings = event_standings(event, {
+            "q1": [_result("e1", 1, best_ms=9000),
+                   _result("e2", 2, best_ms=9500)],
+            "f1": results["f1"],
+        })
+        self.assertEqual([row["entry_id"] for row in standings], ["e1", "e2"])
+        self.assertTrue(all(row["phase_id"] == "final" for row in standings))
+
+    def test_same_round_duplicate_rows_use_best_metric_then_earliest(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        phase["drop"] = {"worst": 0}
+        stages = [
+            {"id": "q1a", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["a", "b"]},
+            {"id": "q1b", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "B", "sequence": 2,
+             "entry_ids": ["a", "c"]},
+        ]
+        results = {
+            "q1a": [_result("a", 2, best_ms=11000),
+                    _result("b", 1, best_ms=10000)],
+            "q1b": [_result("a", 1, best_ms=9000),
+                    _result("c", 2, best_ms=12000)],
+        }
+        rows = aggregate_phase(stages, results, phase)
+        self.assertEqual([row["entry_id"] for row in rows], ["a", "b", "c"])
+        by_id = {row["entry_id"]: row for row in rows}
+        self.assertEqual([(r["stage_id"], r["best_ms"])
+                          for r in by_id["a"]["rounds"]],
+                         [("q1b", 9000)])
+        self.assertEqual(by_id["a"]["points"], 0.0)
+
+        results = {
+            "q1a": [_result("a", 1, best_ms=10000),
+                    _result("b", 2, best_ms=11000)],
+            "q1b": [_result("a", 1, best_ms=10000),
+                    _result("c", 2, best_ms=12000)],
+        }
+        rows = aggregate_phase(stages, results, phase)
+        by_id = {row["entry_id"]: row for row in rows}
+        self.assertEqual([(r["stage_id"], r["best_ms"])
+                          for r in by_id["a"]["rounds"]],
+                         [("q1a", 10000)])
+
+    def test_unsaved_stage_suppresses_dns_and_future_rounds_not_invented(self):
+        phase = normalize_format("ifmar")["phases"][0]
+        stages = [
+            {"id": "q1a", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "A", "sequence": 1,
+             "entry_ids": ["e1", "e2"]},
+            {"id": "q1b", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 1, "group": "B", "sequence": 2,
+             "entry_ids": ["e3", "e4"]},
+            {"id": "q2", "phase_id": "qualifying", "kind": "qualifying",
+             "round": 2, "group": "A", "sequence": 3,
+             "entry_ids": ["e1", "e2", "e3", "e4"]},
+        ]
+        results = {"q1a": [_result("e1", 1, best_ms=9000),
+                           _result("e2", 2, best_ms=10000)]}
+        rows = aggregate_phase(stages, results, phase,
+                               roster=["e1", "e2", "e3", "e4"])
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["e1", "e2", "e3", "e4"])
+        by_id = {row["entry_id"]: row for row in rows}
+        self.assertEqual([r["round"] for r in by_id["e1"]["rounds"]], [1])
+        self.assertEqual(by_id["e3"]["rounds"], [])
+        self.assertEqual(by_id["e4"]["rounds"], [])
+        self.assertEqual(by_id["e3"]["points"], 0)
+
+    def test_seed_round_and_advance_include_late_active_entries_last(self):
+        event = _event("3q3f", entries=2, min_size=1)
+        event["stages"] = build_stages(event)
+        event["entries"].append({"id": "e3", "class_id": "c1",
+                                 "status": "checked_in", "name": "Driver 3"})
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 1)
+        q1["status"] = "saved"
+        q1["result_id"] = "r1"
+        results = {q1["id"]: [_result("e1", 1, best_ms=9000),
+                              _result("e2", 2, best_ms=9500)]}
+        seed_round(event, results, "qualifying", 2)
+        q2 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying" and stage["round"] == 2)
+        self.assertEqual(q2["entry_ids"], ["e1", "e2", "e3"])
+        self.assertEqual(q2["status"], "ready")
+
+        fmt = self._qualifying_only_format()
+        fmt["phases"].append(normalize_format("3q3f")["phases"][1])
+        fmt["phases"][1]["groups"]["min"] = 1
+        event = _event(fmt, entries=2)
+        event["stages"] = build_stages(event)
+        event["entries"].append({"id": "e3", "class_id": "c1",
+                                 "status": "checked_in", "name": "Driver 3"})
+        q1 = next(stage for stage in event["stages"]
+                  if stage["kind"] == "qualifying")
+        q1["status"] = "saved"
+        q1["result_id"] = "r1"
+        results = {q1["id"]: [_result("e1", 1, best_ms=9000),
+                              _result("e2", 2, best_ms=9500)]}
+        from app.events import advance_phase
+        advance_phase(event, results, "qualifying")
+        final = next(stage for stage in event["stages"]
+                     if stage["kind"] == "final")
+        self.assertEqual(final["entry_ids"], ["e1", "e2", "e3"])
+        self.assertEqual(final["status"], "ready")
+
+
+class TrackRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = ClubStore(Path(self.temp.name) / "club.sqlite3")
+        self.addCleanup(self.store.close)
+        self.store.save_track({"id": "track1", "name": "Track 1",
+                               "active": True})
+        self.store.save_track({"id": "track2", "name": "Track 2",
+                               "active": True})
+        self.store.save_class({"id": "cls-a", "name": "Buggy"})
+        self.store.save_class({"id": "cls-b", "name": "Truck"})
+
+    def _race(self, rid, class_id, class_name, best_ms, name, *,
+              track_id="track1"):
+        self.store.simpan_race({
+            "id": rid, "name": rid, "track_id": track_id,
+            "track_name": "Track", "started_at": 1, "ended_at": 2,
+            "status": "saved",
+            "cfg": {"class_id": class_id, "class_name": class_name},
+            "drivers": [{"name": name, "nick": name, "best_ms": best_ms}],
+        })
+
+    def _published_event(self, event_id, laps, *, classes=None,
+                         track_id="track1"):
+        return {
+            "id": event_id, "name": "Event", "club_id": "club1",
+            "status": "completed", "published_at": 123.0,
+            "results_state": "final",
+            "track": {"local_id": track_id, "name": "Track"},
+            "classes": classes or [{"id": "cls-a", "name": "Buggy"}],
+            "entries": [], "format": "3q3f", "stages": [],
+            "published_best_laps": laps,
+        }
+
+    @staticmethod
+    def _records(track):
+        return [(item["class_id"], item["best_ms"], item["holder"])
+                for item in track["records"]]
+
+    def test_archived_event_and_unknown_class_do_not_leak_records(self):
+        self._race("r1", "cls-a", "Buggy", 9000, "Alpha")
+        self._race("r2", "cls-ghost", "Ghost", 7000, "Ghost")
+        self._race("r3", "", "Tanpa kelas", 12000, "Old")
+        self.store.save_event(self._published_event("ev-pub", [
+            {"entry_id": "e1", "class_id": "cls-a", "class_name": "Buggy",
+             "best_ms": 8500, "name": "Beta"},
+            {"entry_id": "e2", "class_id": "cls-ghost",
+             "class_name": "Ghost", "best_ms": 6000, "name": "GhostEv"},
+        ]))
+        self.store.recompute_track_records("track1")
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-a", 8500, "Beta"), ("", 12000, "Old")])
+        self.assertEqual((track["best_ms"], track["holder"]), (8500, "Beta"))
+
+        self.store.archive_event("ev-pub", True)
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-a", 9000, "Alpha"), ("", 12000, "Old")])
+        self.assertEqual((track["best_ms"], track["holder"]), (9000, "Alpha"))
+
+        self.store.archive_event("ev-pub", False)
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-a", 8500, "Beta"), ("", 12000, "Old")])
+        self.assertEqual((track["best_ms"], track["holder"]), (8500, "Beta"))
+        self.store.delete_event("ev-pub")
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-a", 9000, "Alpha"), ("", 12000, "Old")])
+        self.assertEqual((track["best_ms"], track["holder"]), (9000, "Alpha"))
+
+    def test_archive_and_delete_event_refresh_tracks_from_event_laps(self):
+        self._race("r1", "cls-a", "Buggy", 9000, "Alpha")
+        self.store.save_event(self._published_event("ev-pub", []))
+        self.store.save_event_stage_result(
+            "ev-pub", "stage-x", "cls-a", [], track_id="track2",
+            laps=[{"entry_id": "e1", "lap_ms": 9000, "valid": True}])
+        self.store.perbarui_rekor("track2", 5000, "Stale",
+                                  class_id="cls-a", class_name="Buggy")
+        self.assertEqual(self._records(self.store.track("track2")),
+                         [("cls-a", 5000, "Stale")])
+        self.store.archive_event("ev-pub", True)
+        self.assertEqual(self.store.track("track2")["records"], [])
+        self.assertIsNone(self.store.track("track2")["best_ms"])
+        self.store.archive_event("ev-pub", False)
+        self.store.perbarui_rekor("track2", 5000, "Stale",
+                                  class_id="cls-a", class_name="Buggy")
+        self.store.delete_event("ev-pub")
+        self.assertEqual(self.store.track("track2")["records"], [])
+        self.assertIsNone(self.store.track("track2")["best_ms"])
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [("cls-a", 9000, "Alpha")])
+        self.assertEqual((track["best_ms"], track["holder"]), (9000, "Alpha"))
+
+    def test_delete_class_clears_track_records_everywhere(self):
+        self._race("r3", "", "Tanpa kelas", 12000, "Old")
+        self._race("r-cb", "cls-b", "Truck", 8500, "BetaB")
+        self.store.save_event(self._published_event("ev-class", [
+            {"entry_id": "e1", "class_id": "cls-a", "class_name": "Buggy",
+             "best_ms": 5000, "name": "GhostA"},
+            {"entry_id": "e2", "class_id": "cls-b", "class_name": "Truck",
+             "best_ms": 8000, "name": "BetaB"},
+        ], classes=[{"id": "cls-b", "name": "Truck"}]))
+        self.store.recompute_track_records("track1")
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-a", 5000, "GhostA"), ("cls-b", 8000, "BetaB"),
+            ("", 12000, "Old")])
+        self.store.perbarui_rekor("track2", 7000, "OldA",
+                                  class_id="cls-a", class_name="Buggy")
+        self.store.perbarui_rekor("track2", 7500, "OldB",
+                                  class_id="cls-b", class_name="Truck")
+        self.assertTrue(self.store.delete_class("cls-a"))
+        track = self.store.track("track1")
+        self.assertEqual(self._records(track), [
+            ("cls-b", 8000, "BetaB"), ("", 12000, "Old")])
+        self.assertEqual((track["best_ms"], track["holder"]), (8000, "BetaB"))
+        self.assertEqual(self.store.track("track2")["records"], [])
+        self.assertIsNone(self.store.track("track2")["best_ms"])
+        self.assertIsNone(self.store.track("track2")["holder"])
 
 
 if __name__ == "__main__":

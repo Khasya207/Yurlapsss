@@ -110,6 +110,30 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 200, activated)
         return activated
 
+    def grouped_qualifying_event(self, event_id="event-1"):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 1
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        fmt["phases"][0]["groups"].update({
+            "mode": "manual", "count": 2, "min": 1, "max": 2,
+            "sizing": "fill",
+        })
+        event = self.event(event_id=event_id, format_data=fmt, min_size=1)
+        event["entries"].append({
+            "id": "entry-c", "class_id": "c1", "member_id": "member-c",
+            "name": "Gamma", "transponder": "33", "status": "checked_in",
+        })
+        return self.save_and_generate(event)
+
+    @staticmethod
+    def grouped_stages(event):
+        qa = next(stage for stage in event["stages"]
+                  if stage["group"] == "A")
+        qb = next(stage for stage in event["stages"]
+                  if stage["group"] == "B")
+        return qa, qb
+
     def test_save_list_and_detail(self):
         status, saved = self.post("/api/event/save", {"event": self.event()})
         self.assertEqual(status, 200, saved)
@@ -301,7 +325,7 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual([len(stage["direct_entry_ids"]) for stage in finals],
                          [0, 0])
 
-    def test_adding_entry_clears_unstarted_schedule(self):
+    def test_adding_entry_keeps_existing_schedule(self):
         generated = self.save_and_generate()
         self.assertTrue(generated["stages"])
         event = generated
@@ -311,33 +335,24 @@ class EventApiTests(unittest.TestCase):
         })
         status, saved = self.post("/api/event/save", {"event": event})
         self.assertEqual(status, 200, saved)
-        self.assertTrue(saved["schedule_cleared"])
-        self.assertEqual(saved["event"]["stages"], [])
-        self.assertEqual(saved["event"]["status"], "registration_closed")
-        self.assertFalse(saved["event"]["settings"]["online_registration"])
+        self.assertFalse(saved["schedule_cleared"])
+        self.assertEqual(saved["event"]["stages"], generated["stages"])
+        self.assertEqual(saved["event"]["status"], "scheduled")
 
-    def test_cleared_schedule_allows_class_change_in_same_save(self):
+    def test_staged_entry_class_change_is_blocked(self):
         event = self.event()
         event["classes"].append({"id": "c2", "name": "1/10 Truck"})
         event["entries"].append({
-            "id": "entry-c", "class_id": "c2", "name": "Gamma",
-            "transponder": "33", "status": "checked_in",
-        })
-        generated = self.save_and_generate(event)
-        generated["entries"].append({
             "id": "entry-d", "class_id": "c2", "name": "Delta",
             "transponder": "44", "status": "checked_in",
         })
+        generated = self.save_and_generate(event)
         generated["entries"][0]["class_id"] = "c2"
-        status, saved = self.post("/api/event/save", {"event": generated})
-        self.assertEqual(status, 200, saved)
-        self.assertTrue(saved["schedule_cleared"])
-        moved = next(item for item in saved["event"]["entries"]
-                     if item["id"] == "entry-a")
-        self.assertEqual(moved["class_id"], "c2")
-        self.assertEqual(saved["event"]["stages"], [])
+        status, refused = self.post("/api/event/save", {"event": generated})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("Kelas peserta tidak dapat diubah", refused["error"])
 
-    def test_adding_entry_after_start_is_rejected(self):
+    def test_adding_entry_after_start_is_allowed(self):
         generated = self.save_and_generate()
         event_id = generated["id"]
         document = self.store.event(event_id)
@@ -348,9 +363,11 @@ class EventApiTests(unittest.TestCase):
             "id": "entry-c", "class_id": "c1", "name": "Gamma",
             "transponder": "33", "status": "checked_in",
         })
-        status, refused = self.post("/api/event/save", {"event": event})
-        self.assertEqual(status, 409, refused)
-        self.assertIn("sudah berjalan", refused["error"])
+        status, saved = self.post("/api/event/save", {"event": event})
+        self.assertEqual(status, 200, saved)
+        self.assertFalse(saved["schedule_cleared"])
+        self.assertTrue(saved["event"]["stages"])
+        self.assertIn("entry-c", [item["id"] for item in saved["event"]["entries"]])
 
     def test_publish_builds_public_projection_and_locks_event(self):
         fmt = default_format("3q3f")
@@ -704,15 +721,16 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 409, refused)
         self.assertIn("terkunci", refused["error"])
 
-    def test_entry_cannot_be_added_after_schedule(self):
-        self.save_and_generate()
-        status, refused = self.post("/api/event/entry", {
+    def test_entry_can_be_added_after_schedule(self):
+        generated = self.save_and_generate()
+        status, saved = self.post("/api/event/entry", {
             "event_id": "event-1",
             "entry": {"id": "entry-c", "class_id": "c1", "name": "Gamma",
                       "transponder": "33"},
         })
-        self.assertEqual(status, 409, refused)
-        self.assertIn("Buat ulang jadwal", refused["error"])
+        self.assertEqual(status, 200, saved)
+        self.assertIn("entry-c", [item["id"] for item in saved["event"]["entries"]])
+        self.assertEqual(saved["event"]["stages"], generated["stages"])
 
     def test_review_stage_can_save_after_auto_finish(self):
         event = self.save_and_generate()
@@ -1013,6 +1031,303 @@ class EventApiTests(unittest.TestCase):
                       "best_ms": 9000, "total_ms": 45000, "laps": 5}]})
         self.assertEqual(status, 409)
         self.assertIn("dipublikasikan", locked["error"])
+
+    def test_stage_entries_moves_between_groups_one_group_per_round(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.assertEqual(qa["entry_ids"], ["entry-a", "entry-b"])
+        self.assertEqual(qb["entry_ids"], ["entry-c"])
+
+        status, moved = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qb["id"],
+            "entry_ids": ["entry-b", "entry-c"],
+        })
+        self.assertEqual(status, 200, moved)
+        self.assertTrue(moved["ok"])
+        stages = {stage["id"]: stage for stage in moved["event"]["stages"]}
+        self.assertEqual(stages[qa["id"]]["entry_ids"], ["entry-a"])
+        self.assertEqual(stages[qa["id"]]["status"], "ready")
+        self.assertEqual(stages[qb["id"]]["entry_ids"],
+                         ["entry-b", "entry-c"])
+        self.assertEqual(stages[qb["id"]]["status"], "ready")
+        for key in ("results", "standings", "qualifying"):
+            self.assertIn(key, moved)
+
+        status, duplicate = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qb["id"],
+            "entry_ids": ["entry-b", "entry-b"],
+        })
+        self.assertEqual(status, 400, duplicate)
+        self.assertIn("tidak boleh ganda", duplicate["error"])
+
+        status, invalid = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qb["id"],
+            "entry_ids": ["entry-b", "entry-ghost"],
+        })
+        self.assertEqual(status, 400, invalid)
+        self.assertIn("tidak aktif", invalid["error"])
+
+        status, full = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qb["id"],
+            "entry_ids": ["entry-a", "entry-b", "entry-c"],
+        })
+        self.assertEqual(status, 400, full)
+        self.assertIn("maksimal 2", full["error"])
+        stored = self.store.event("event-1")
+        stored_stages = {stage["id"]: stage for stage in stored["stages"]}
+        self.assertEqual(stored_stages[qa["id"]]["entry_ids"], ["entry-a"])
+        self.assertEqual(stored_stages[qb["id"]]["entry_ids"],
+                         ["entry-b", "entry-c"])
+
+    def test_stage_entries_active_source_stays_active_with_remaining(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.activate("event-1", qa["id"])
+        active_doc = self.store.event("event-1")
+        active_stage = next(stage for stage in active_doc["stages"]
+                            if stage["id"] == qa["id"])
+        active_at = active_stage["active_at"]
+        self.assertIsNotNone(active_at)
+
+        status, moved = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qb["id"],
+            "entry_ids": ["entry-b", "entry-c"],
+        })
+        self.assertEqual(status, 200, moved)
+        stages = {stage["id"]: stage for stage in moved["event"]["stages"]}
+        self.assertEqual(stages[qa["id"]]["status"], "active")
+        self.assertEqual(stages[qa["id"]]["active_at"], active_at)
+        self.assertEqual(stages[qa["id"]]["entry_ids"], ["entry-a"])
+        self.assertEqual(stages[qb["id"]]["status"], "ready")
+        self.assertEqual(stages[qb["id"]]["entry_ids"],
+                         ["entry-b", "entry-c"])
+
+    def test_stage_entries_emptying_active_source_returns_planned(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.activate("event-1", qb["id"])
+        active_doc = self.store.event("event-1")
+        active_stage = next(stage for stage in active_doc["stages"]
+                            if stage["id"] == qb["id"])
+        self.assertIsNotNone(active_stage["active_at"])
+
+        status, moved = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 200, moved)
+        stages = {stage["id"]: stage for stage in moved["event"]["stages"]}
+        self.assertEqual(stages[qb["id"]]["entry_ids"], [])
+        self.assertEqual(stages[qb["id"]]["status"], "planned")
+        self.assertIsNone(stages[qb["id"]]["active_at"])
+        self.assertEqual(stages[qa["id"]]["entry_ids"],
+                         ["entry-a", "entry-c"])
+        self.assertEqual(stages[qa["id"]]["status"], "ready")
+
+    def test_stage_entries_keeps_active_target_active(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.activate("event-1", qa["id"])
+        active_doc = self.store.event("event-1")
+        active_stage = next(stage for stage in active_doc["stages"]
+                            if stage["id"] == qa["id"])
+        active_at = active_stage["active_at"]
+
+        status, moved = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 200, moved)
+        stages = {stage["id"]: stage for stage in moved["event"]["stages"]}
+        self.assertEqual(stages[qa["id"]]["status"], "active")
+        self.assertEqual(stages[qa["id"]]["active_at"], active_at)
+        self.assertEqual(stages[qa["id"]]["entry_ids"],
+                         ["entry-a", "entry-c"])
+        self.assertEqual(stages[qb["id"]]["entry_ids"], [])
+        self.assertEqual(stages[qb["id"]]["status"], "planned")
+
+    def test_stage_entries_guards_and_preserve_manual_timing(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+
+        self.ctx.active_event = {"event_id": "event-1"}
+        try:
+            status, refused = self.post("/api/event/stage-entries", {
+                "event_id": "event-1", "stage_id": qb["id"],
+                "entry_ids": ["entry-b", "entry-c"],
+            })
+        finally:
+            self.ctx.active_event = None
+        self.assertEqual(status, 409, refused)
+        self.assertIn("sesi Event yang aktif", refused["error"])
+
+        self.ctx.race.status = "live"
+        try:
+            status, refused = self.post("/api/event/stage-entries", {
+                "event_id": "event-1", "stage_id": qb["id"],
+                "entry_ids": ["entry-b", "entry-c"],
+            })
+        finally:
+            self.ctx.race.status = "idle"
+        self.assertEqual(status, 409, refused)
+        self.assertIn("Selesaikan race", refused["error"])
+
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["id"] == qb["id"]:
+                stage["status"] = "review"
+        self.store.save_event(document)
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn(f"{qb['name']} masih berjalan", refused["error"])
+
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["id"] == qb["id"]:
+                stage["status"] = "live"
+        self.store.save_event(document)
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn("Masih ada race Event yang berjalan", refused["error"])
+
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["id"] == qb["id"]:
+                stage["status"] = "ready"
+            if stage["id"] == qa["id"]:
+                stage["status"] = "live"
+        self.store.save_event(document)
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-b"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn("sebelum sesi dimulai", refused["error"])
+
+        document = self.store.event("event-1")
+        for stage in document["stages"]:
+            if stage["id"] in (qa["id"], qb["id"]):
+                stage["status"] = "ready"
+                stage["active_at"] = None
+        self.store.save_event(document)
+        self.store.save_event_stage_result("event-1", qb["id"], "c1", [{
+            "entry_id": "entry-c", "position": 1, "status": "FIN",
+            "best_ms": 9000, "total_ms": 45000, "laps": 5,
+        }])
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-1", "stage_id": qa["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn(f"Gamma sudah memiliki hasil di {qb['name']}",
+                      refused["error"])
+        stored = self.store.event("event-1")
+        stored_qb = next(stage for stage in stored["stages"]
+                         if stage["id"] == qb["id"])
+        self.assertEqual(stored_qb["entry_ids"], ["entry-c"])
+        rows = self.store.event_stage_result("event-1", qb["id"])["rows"]
+        self.assertEqual([row["entry_id"] for row in rows], ["entry-c"])
+
+        generated2 = self.grouped_qualifying_event("event-2")
+        qa2, qb2 = self.grouped_stages(generated2)
+        self.store.save_event_stage_result(
+            "event-2", qb2["id"], "c1", [], track_id="track-1",
+            laps=[{"entry_id": "entry-c", "lap_ms": 9000, "valid": True}])
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-2", "stage_id": qa2["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn(f"Gamma sudah memiliki hasil di {qb2['name']}",
+                      refused["error"])
+
+        generated3 = self.grouped_qualifying_event("event-3")
+        qa3, qb3 = self.grouped_stages(generated3)
+        self.store.save_event_stage_result("event-3", qb3["id"], "c1", [{
+            "entry_id": "entry-c", "position": 99, "status": "DNS",
+            "best_ms": None, "total_ms": None, "laps": 0,
+        }])
+        status, moved = self.post("/api/event/stage-entries", {
+            "event_id": "event-3", "stage_id": qa3["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 200, moved)
+        stages = {stage["id"]: stage for stage in moved["event"]["stages"]}
+        self.assertEqual(stages[qa3["id"]]["entry_ids"],
+                         ["entry-a", "entry-c"])
+        self.assertEqual(stages[qb3["id"]]["entry_ids"], [])
+        self.assertEqual(stages[qb3["id"]]["status"], "planned")
+        self.assertEqual(
+            self.store.event_stage_result("event-3", qb3["id"])["rows"], [])
+
+        document = self.store.event("event-3")
+        document["published_at"] = 123.0
+        self.store.save_event(document)
+        status, refused = self.post("/api/event/stage-entries", {
+            "event_id": "event-3", "stage_id": qa3["id"],
+            "entry_ids": ["entry-a", "entry-c"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertIn("dipublikasikan", refused["error"])
+
+    def test_start_requires_race_checkin_and_manual_checkin_sets_it(self):
+        event = self.save_and_generate()
+        stage = event["stages"][0]
+        self.activate("event-1", stage["id"])
+
+        status, refused = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["missing"], ["Alpha", "Beta"])
+        self.assertIn("Belum check-in race: Alpha, Beta", refused["error"])
+        self.assertIsNone(self.ctx.active_event)
+        self.assertEqual(self.ctx.race.status, "idle")
+        stored = self.store.event("event-1")
+        self.assertEqual(stored["stages"][0]["status"], "active")
+
+        status, checked = self.post("/api/event/entry-status", {
+            "event_id": "event-1", "entry_id": "entry-a",
+            "action": "checkin",
+        })
+        self.assertEqual(status, 200, checked)
+        alpha = next(entry for entry in checked["event"]["entries"]
+                     if entry["id"] == "entry-a")
+        self.assertIsNotNone(alpha["race_checkin_at"])
+        self.assertEqual(alpha["status"], "checked_in")
+        self.assertEqual(alpha["checkin_source"], "manual")
+
+        status, refused = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"],
+        })
+        self.assertEqual(status, 409, refused)
+        self.assertEqual(refused["missing"], ["Beta"])
+        self.assertIn("Belum check-in race: Beta", refused["error"])
+
+        status, checked = self.post("/api/event/checkin", {
+            "event_id": "event-1", "action": "checkin",
+            "entry_ids": ["entry-b"],
+        })
+        self.assertEqual(status, 200, checked)
+        beta = next(entry for entry in checked["event"]["entries"]
+                    if entry["id"] == "entry-b")
+        self.assertIsNotNone(beta["race_checkin_at"])
+
+        status, started = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"],
+        })
+        self.assertEqual(status, 200, started)
+        self.assertEqual(started["race"]["status"], "countdown")
+        self.assertEqual(started["event"]["stages"][0]["status"], "live")
+        self.assertEqual((self.ctx.active_event or {}).get("stage_id"),
+                         stage["id"])
 
 
 if __name__ == "__main__":

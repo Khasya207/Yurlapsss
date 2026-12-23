@@ -138,6 +138,11 @@ UI Setup menampilkan template sebagai pilihan utama, bukan menu tersembunyi:
   kompatibilitas, bukan pilihan yang disarankan untuk Event baru.
 - `bump-up` — 3 kualifikasi + final bertingkat satu leg; 2 driver teratas
   dari setiap final naik ke final di atasnya.
+- Setiap fase hasil normalisasi memiliki `classification.mode`. Default dan
+  dokumen lama memakai `points_drop` (Poin + drop terburuk). Hanya
+  kualifikasi yang dapat memilih mode 1 hasil terbaik: `best_lap` (Best lap)
+  atau `best_round` (Waktu ronde terbaik); final dan heat arsip selalu
+  dipaksa `points_drop`.
 
 Template hanya dapat diganti selama Event belum memiliki sesi. Setelah jadwal
 dibuat, pilihan format dikunci agar sesi dan hasil yang sudah ada tidak
@@ -226,7 +231,8 @@ Urutan lomba dan hasil:
       "groups": {},
       "seed": {"mode": "registration", "best_of": null, "tiebreak": []},
       "drop": {"worst": 1},
-      "advance": {"mode": "rank"}
+      "advance": {"mode": "rank"},
+      "classification": {"mode": "points_drop"}
     },
     {
       "id": "final",
@@ -251,7 +257,8 @@ Urutan lomba dan hasil:
       "groups": {},
       "seed": {"mode": "standings", "best_of": null, "tiebreak": []},
       "drop": {"worst": 1},
-      "advance": null
+      "advance": null,
+      "classification": {"mode": "points_drop"}
     }
   ]
 }
@@ -279,6 +286,13 @@ Final:
 4. Pembagian grup
 5. Scoring
 6. Tie-breaker
+
+Langkah **Scoring** kualifikasi memuat pilihan **Mode klasifikasi**:
+`Poin + drop terburuk` (default), atau grup `1 hasil terbaik` berisi
+`Best lap` dan `Waktu ronde terbaik`. Pada mode 1 hasil terbaik, kontrol
+poin, basis poin, dan drop tidak dipakai di tampilan; nilainya tetap tersimpan
+bila operator kembali ke mode poin. Final selalu menampilkan mode klasifikasi
+read-only `Poin + drop terburuk`.
 
 Tidak ada panel `Pengaturan lanjutan`. Field milik preset bersifat read-only
 per fase: target, value, rank, finish mode, start mode, stagger mode/gap,
@@ -311,11 +325,17 @@ countdown, random GO, dan sound.
   `fill`, heat arsip `even`.
 - Distribusi `snake` dan `random` mengatur urutan peserta; `block` memakai
   urutan berurutan. Q1 selalu dibagi berurutan dari urutan seeding awal.
-- Ronde kualifikasi secara default menggabungkan seluruh grup dalam satu
-  klasemen ronde sebelum memberi poin. `points.basis = group` menilai tiap
-  grup sendiri (juara setiap grup mendapat poin juara).
+- Ronde kualifikasi mode `points_drop` secara default menggabungkan seluruh
+  grup dalam satu klasemen ronde sebelum memberi poin. `points.basis = group`
+  menilai tiap grup sendiri (juara setiap grup mendapat poin juara). Mode
+  `best_lap`/`best_round` tidak memakai poin.
 - Final memakai `distribution = block` dari klasemen kualifikasi. Tidak ada
   undian acak dan tidak ada re-seed antar leg.
+- Satu peserta hanya boleh berada di satu grup dalam satu ronde. Aturan ini
+  dijaga saat start sesi (ID ganda atau irisan dengan sesi saudara satu
+  kelas/fase/ronde ditolak) dan saat memindahkan peserta manual
+  (`POST /api/event/stage-entries` otomatis mencabut peserta dari grup asal
+  pada ronde yang sama).
 
 ### Seeding
 
@@ -368,9 +388,32 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
   menampilkan modal regulasi, tanpa tombol atau elemen aplikasi lain.
 - Isi lembar selalu mengikuti format tersimpan. Setelah format diubah,
   operator harus menyimpan setup sebelum regulasi mencerminkan format baru.
+- Mode klasifikasi kualifikasi tercermin di lembar: `best_lap`/`best_round`
+  menulis klasifikasi 1 hasil terbaik, drop diabaikan, poin tidak dipakai,
+  dan tie-breaker sesuai mode, tanpa klausul poin/DNQ kualifikasi. Catatan
+  race day menyebut peserta manual hanya untuk kualifikasi dan satu grup per
+  ronde, serta peserta yang melewatkan ronde kualifikasi dihitung DNS di
+  belakang.
 
 ### Scoring
 
+- `classification.mode` hanya berlaku untuk kualifikasi:
+  - `points_drop` (default, juga dokumen lama; final/heat selalu dipaksa
+    ini) — total poin ronde yang dihitung setelah drop terburuk.
+  - `best_lap` — satu lap tercepat sah dari semua ronde kualifikasi
+    (`best_ms > 0`, status bukan DNS). Ronde tanpa lap sah tidak dihitung.
+    Seri dipecah oleh lap tercepat kedua, lalu urutan seeding.
+  - `best_round` — satu ronde penuh tercepat dari semua ronde kualifikasi
+    dengan kunci waktu ronde (lap terbanyak, lalu total waktu, lalu lap
+    tercepat). Ronde sah bila `total_ms` ada, atau `laps > 0` dan `best_ms`
+    ada; ronde tidak sah tidak dihitung. Seri dipecah oleh lap tercepat,
+    lalu urutan seeding.
+  - Nilai mode tak dikenal ditolak saat normalisasi.
+- Mode `best_lap`/`best_round` tidak memakai poin maupun drop: poin selalu
+  `0` dan `dropped` selalu `0`. Ringkasan menyertakan `classification_mode`,
+  `best_round_stage_id`, serta penanda per ronde `counted` (ronde yang masuk
+  perhitungan) dan `best_round` (ronde pemenang). Ringkasan mode poin juga
+  menyertakan `classification_mode = "points_drop"`.
 - `points.table` kosong (default) memakai rumus IFMAR:
   - `points.winner = 0` → 0, 2, 3, 4, …
   - `points.winner = 1` → 1, 2, 3, 4, …
@@ -381,10 +424,12 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
     `last` juga memakai nilai terakhir.
   - UI menyediakan `IFMAR 0`, `IFMAR 1`, dan `Kustom`, dengan tombol
     `+ 5 posisi`, `− 5 posisi`, dan `Isi ulang IFMAR`.
-- `points.basis` hanya untuk kualifikasi:
+- `points.basis` hanya untuk kualifikasi mode poin:
   - `round` (default): semua grup dalam satu ronde digabung, lalu diberi poin.
   - `group`: setiap grup diberi poin sendiri.
-- Kemenangan rendah (low point): total poin terkecil menang.
+- Arah poin mengikuti tabel: tanpa tabel selalu low point (total terkecil
+  menang); tabel kustom naik (mis. 0, 2, 3) low point, tabel turun
+  (mis. 100, 90, 80) high point (total terbesar menang).
 - DNQ/DNS:
   - `dnq_mode = last` → semua DNQ/DNS mendapat poin posisi terakhir.
   - `dnq_mode = penalty` → semua DNQ/DNS mendapat `dnq_points`.
@@ -396,12 +441,20 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
   - `DNS` — tidak pernah mulai.
   - `DSQ`/`NC` lama dilipat menjadi `DNQ`.
 - DNQ/DNS tidak dihitung sebagai kemenangan atau best finish.
-- Drop worst: `0..(sessions - 1)`. Semua baris boleh menjadi hasil terburuk
-  yang dibuang, termasuk DNQ dan DNS.
+- Drop worst: `0..(sessions - 1)`.
+  - Kualifikasi mode poin: ronde DNS (termasuk ronde yang terlewat karena
+    masuk terlambat) tidak pernah dibuang. Hanya ronde yang benar-benar
+    diikuti yang dapat dibuang, dan minimal satu hasil yang diikuti harus
+    tetap dihitung. Jika semua ronde yang diikuti tidak dapat dibuang,
+    drop efektif lebih kecil dari `drop.worst`.
+  - Final dan heat arsip: semua baris boleh menjadi hasil terburuk yang
+    dibuang, termasuk DNQ dan DNS (perilaku lama).
+  - Mode `best_lap`/`best_round`: drop diabaikan.
 - Tie-breaker kualifikasi default:
   `points`, `second_points`, `third_points`, `best_round_time`,
   `second_round_time`, `best_lap`, `second_best_lap`, `third_best_lap`,
-  `seed`.
+  `seed`. Daftar default ini milik mode poin; mode waktu memakai aturan seri
+  di atas.
 - Tie-breaker final default:
   `best_finish`, `best_finish_time`, `second_finish_time`, `wins`, `seed`.
 - Urutan tie-breaker bisa diubah operator. Aturan IFMAR: bandingkan poin
@@ -410,11 +463,29 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
 
 ### Klasemen
 
-- Kualifikasi: setiap ronde menggabungkan semua grup menjadi satu klasemen
-  kelas. Poin ronde, drop worst, dan tie-breaker menghasilkan
-  `qualifying_standings` sementara.
+- Kualifikasi memakai daftar peserta aktif kelas (`entries` berstatus bukan
+  `withdrawn`/`rejected`) sebagai roster; peserta nonaktif tidak pernah
+  muncul di klasemen kualifikasi.
+- `qualifying_standings` hanya mengembalikan kelas yang sudah memiliki
+  minimal satu hasil sesi tersimpan.
+- Peserta aktif yang terlambat masuk atau belum check-in tetap tampil di
+  klasemen kualifikasi di belakang peserta yang sudah memiliki ronde.
+- Ronde kualifikasi yang sudah selesai (punya hasil tersimpan) tetapi tidak
+  diikuti peserta menghasilkan baris `DNS` berpoin posisi terakhir untuk
+  peserta tersebut. Ronde yang belum dimulai tidak pernah dikarang DNS.
+  Jika peserta masih terdaftar di sesi ronde itu yang belum disimpan, ia
+  dianggap menunggu, bukan DNS.
+- Jika seorang peserta muncul di lebih dari satu sesi/baris pada ronde yang
+  sama, klasemen memilih satu baris terbaik menurut metrik ronde (lalu
+  urutan sesi/ID sesi); baris ganda tidak dijumlahkan.
+- Mode poin: poin ronde, drop terburuk (hanya ronde yang diikuti; DNS tidak
+  pernah dibuang; minimal satu hasil diikuti tetap dihitung), dan
+  tie-breaker menghasilkan `qualifying_standings` sementara.
+- Mode `best_lap`/`best_round`: peringkat dari satu hasil terbaik sesuai
+  aturan seri mode; poin, drop, dan basis grup tidak dipakai.
 - Klasemen Event hanya berasal dari fase final dan diurutkan berdasarkan
-  posisi finis final, bukan poin kualifikasi.
+  posisi finis final, bukan poin kualifikasi. Final/heat selalu mode poin dan
+  tidak memakai roster kualifikasi.
 - Poin kualifikasi tidak pernah masuk klasemen Event.
 - Sebelum ada hasil final, klasemen Event kosong; tab Klasemen menampilkan
   kualifikasi sementara dan pesan bahwa klasemen menunggu hasil final.
@@ -440,12 +511,43 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
 - Approve/reject pendaftar online.
 - Tampilkan bentrok transponder.
 - Check-in sensor per kelas ON/OFF dengan countdown.
-- Check-in manual per peserta dan `Check-in semua`.
-- Menambah peserta selama jadwal belum dimulai akan mengosongkan jadwal
-  lama dan menutup pendaftaran online; UI menampilkan pesan bahwa jadwal
-  perlu dibuat ulang. Setelah ada sesi yang dimulai, peserta baru ditolak
-  `409` agar hasil lama tidak berubah. Kelas peserta yang sudah masuk jadwal
-  juga tidak dapat diubah.
+- Check-in manual per peserta dan `Check-in semua`. Check-in manual
+  (`/api/event/entry-status` action `checkin` atau `/api/event/checkin`)
+  mengisi `race_checkin_at`, status `checked_in`, dan `checkin_source`.
+- Menambah peserta tidak mengosongkan jadwal lama maupun menutup pendaftaran
+  online: jadwal yang ada dipertahankan dan `/api/event/save` mengembalikan
+  `schedule_cleared: false`. Peserta baru boleh ditambahkan kapan saja,
+  termasuk setelah jadwal dibuat atau race dimulai; peserta baru masuk roster
+  kualifikasi aktif, dan bila ditambahkan setelah ronde lewat ia tampil di
+  belakang dengan ronde yang terlewat sebagai DNS.
+- Kelas peserta yang sudah masuk jadwal tidak dapat diubah (`409`), dan
+  status/check-in peserta lama dipertahankan saat Setup disimpan.
+- `Atur peserta` manual hanya tersedia untuk kualifikasi sebelum sesi
+  dimulai: sesi `planned`/`ready`, atau `active` selama `race_started_at`
+  belum terisi. Final ditolak (`Peserta Final dihasilkan otomatis dari
+  kualifikasi`), heat arsip ditolak (`Atur peserta manual hanya tersedia
+  untuk kualifikasi`), dan sesi `saved`/`locked`/`published`/`review`/`live`
+  ditolak (`Peserta hanya dapat diubah sebelum sesi dimulai`). Event
+  read-only, race live, sesi lain yang live, dan ronde yang lebih akhir
+  sudah dimulai juga menolak perubahan.
+- `POST /api/event/stage-entries` mengganti daftar peserta satu sesi
+  kualifikasi. ID ganda ditolak; peserta harus aktif dan sekelas; kapasitas
+  maksimum grup ditegakkan. Peserta yang masih tercantum di grup saudara
+  pada ronde yang sama otomatis dicabut dari grup asal (satu peserta satu
+  grup per ronde). Grup asal `live`/`review` ditolak. Jika peserta punya
+  hasil nyata (status bukan DNS/NC, lap > 0, atau field timing terisi) atau
+  lap tersimpan di grup asal, perpindahan ditolak `409` agar hasil/waktu
+  manual tidak hilang; baris DNS placeholder di grup asal yang sudah
+  tersimpan dibersihkan. Grup asal `active` yang masih berisi peserta tetap
+  `active` (`active_at` dipertahankan); yang kosong kembali `planned` dan
+  `active_at` dibersihkan. Respons berisi `event`, `results`, `standings`,
+  dan `qualifying`.
+- Setelah semua ronde kualifikasi selesai/disimpan, tidak ada sesi
+  kualifikasi yang masih dapat diedit manual sehingga peserta baru tidak
+  dapat dimasukkan ke grup kualifikasi yang sudah selesai.
+- Peserta baru tetap dapat didaftarkan ke Event setelah semua sesi selesai;
+  ia tampil di klasemen kualifikasi di posisi belakang (semua ronde terlewat
+  sebagai DNS) tanpa mengubah hasil sesi yang sudah tersimpan.
 
 ### Sesi
 
@@ -471,9 +573,15 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
   dengan Quick Race.
 - Tidak ada pemilih track/class/preset/peserta di tab Timing.
 - Tombol: Start, Stop, Reset, Simpan hasil.
-- Sebelum Start, passing hanya menandai check-in race.
-- Start menampilkan nama peserta yang belum check-in race dan mendukung
-  `force` setelah konfirmasi.
+- Sebelum Start, passing hanya menandai check-in race (mengisi
+  `race_checkin_at`).
+- Start memeriksa check-in race semua peserta sesi (`race_checkin_at`).
+  Tanpa `force`, Start ditolak `409` dengan pesan
+  `Belum check-in race: Nama, ...` dan daftar `missing`; setelah konfirmasi
+  operator dapat mengirim `force`. Check-in manual mengisi `race_checkin_at`
+  sehingga peserta siap race.
+- Start menolak ID peserta ganda dalam satu sesi dan peserta yang juga
+  terdaftar di sesi saudara satu kelas/fase/ronde.
 - Stop mengubah sesi menjadi `review`; hasil belum tersimpan.
 - Race yang selesai otomatis karena target waktu/lap juga menjadi `review`;
   `Simpan hasil` tetap aktif tanpa menekan Stop.
@@ -529,6 +637,21 @@ RaceEngine → event_stage_result/event_lap → kartu Event
 - Proyeksi membuang transponder, account ID, dan data pribadi lain sebelum
   dokumen dikirim ke website.
 
+### Rekor track
+
+- `recompute_track_records(track_id)` membangun ulang rekor track dari
+  Quick Race tersimpan dan Event yang dipublikasikan/final. Baris dengan
+  `class_id` tidak kosong yang tidak ada lagi di katalog `rc_class`
+  diabaikan, sehingga kelas yang sudah dihapus tidak bocor ke rekor.
+- `archive_event` dan `delete_event` menghitung ulang semua track yang
+  disentuh: `document.track.local_id` dan setiap `track_id` berbeda pada
+  `event_lap` milik Event tersebut. Event yang diarsipkan tidak lagi
+  menyumbang rekor; restore memasukkannya kembali.
+- `delete_class` menghapus baris `track_record` untuk kelas itu dan
+  menghitung ulang seluruh track.
+- Rekor kelas kosong (`""` / "Tanpa kelas") tetap dipertahankan untuk Event
+  lama tanpa kelas.
+
 ### Kontrak website
 
 - Website memakai RPC `list_visible_club_events`,
@@ -544,6 +667,15 @@ RaceEngine → event_stage_result/event_lap → kartu Event
   dikelompokkan berdasarkan lokasi.
 - Website menyediakan ekspor PDF dan CSV peserta, hasil, serta klasemen. CSV
   memakai BOM UTF-8, pemisah titik koma, dan CRLF agar terbuka rapi di Excel.
+- Proyeksi publik menyertakan `classification_mode`, `counted`,
+  `best_round`, dan `best_round_stage_id` pada baris klasemen/sesi. Website
+  membaca mode kualifikasi dari `phase.classification.mode`: pada mode
+  1 hasil terbaik (`best_lap`/`best_round`), UI menyembunyikan poin/drop dan
+  menampilkan label Best lap / Waktu ronde terbaik serta penanda ronde yang
+  dihitung dan ronde pemenang. Mode poin tetap menampilkan poin/drop.
+- CTA unduh aplikasi desktop di website sementara disembunyikan lewat
+  `DOWNLOAD_ENABLED = false` di `src/AppPage.jsx`; ubah ke `true` untuk
+  menampilkannya kembali.
 - Batas lingkup: tanpa notifikasi, tanpa admin Event di web, tanpa
   kejuaraan/series, dan tanpa waitlist/kapasitas.
 
@@ -596,7 +728,9 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
 8. Q1 12 peserta, max 10, min 4 → 8/4 berurutan dari urutan pendaftaran.
 9. IFMAR winner 0 → 0/2/3/4; winner 1 → 1/2/3/4.
 10. DNQ dan DNS fixed penalty 50 → keduanya 50.
-11. DNS boleh menjadi ronde terburuk yang dibuang.
+11. Kualifikasi mode poin: DNS/ronde terlewat tidak pernah dibuang; hanya
+    ronde yang diikuti yang dapat dibuang dan minimal satu hasil diikuti
+    tetap dihitung. Final/heat: DNS boleh menjadi leg terburuk yang dibuang.
 12. Final 3 leg, drop 1 → total memakai dua leg terbaik.
 13. Tie-breaker kualifikasi memakai daftar IFMAR lengkap; final memakai lima
     kriteria final.
@@ -630,3 +764,36 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
     tanpa mengubah data Event lain.
 29. Jadwal sudah diproyeksikan ke `published_stages` tetapi belum ada hasil →
     `results_state` tetap `null`; website menampilkan jadwal tanpa label live.
+30. Kualifikasi mode `best_lap`: lap tercepat sah menang; seri dipecah lap
+    tercepat kedua lalu seeding; ronde tanpa lap sah tidak dihitung; poin 0.
+31. Kualifikasi mode `best_round`: ronde penuh tercepat menang (lap terbanyak,
+    total waktu, lap tercepat); seri dipecah lap tercepat lalu seeding; ronde
+    tanpa total waktu dan tanpa lap+best tidak dihitung; poin 0.
+32. `classification.mode` tak dikenal ditolak; final/heat dengan mode lain
+    dinormalisasi menjadi `points_drop`.
+33. Peserta terlambat masuk setelah Q1/Q2: ronde terlewat menjadi DNS berpoin
+    posisi terakhir dan tampil di belakang; ronde yang diikuti tetap dihitung.
+34. Peserta yang masih terdaftar di sesi ronde belum disimpan tidak mendapat
+    DNS sintetis; ronde yang belum dimulai tidak dikarang DNS.
+35. Dua baris peserta pada ronde yang sama tidak dijumlahkan; dipilih baris
+    terbaik menurut metrik ronde lalu urutan sesi.
+36. `seed_round` dan `advance_phase` memasukkan peserta aktif terlambat di
+    urutan terakhir.
+37. `Atur peserta` manual hanya untuk kualifikasi sebelum sesi dimulai;
+    final, heat arsip, sesi tersimpan/locked/review/live, race live, dan
+    ronde lebih akhir dimulai ditolak.
+38. `POST /api/event/stage-entries`: satu peserta satu grup per ronde; ID
+    ganda dan kapasitas lebih ditolak; peserta dicabut otomatis dari grup
+    asal; grup asal `active` tetap `active` selama masih berisi peserta dan
+    kembali `planned` saat kosong.
+39. Perpindahan peserta dari grup asal yang punya hasil nyata atau lap
+    tersimpan ditolak `409`; placeholder DNS boleh dipindahkan dan barisnya
+    dibersihkan.
+40. Menambah peserta tidak membersihkan jadwal (`schedule_cleared: false`);
+    peserta baru boleh ditambahkan setelah jadwal/race dimulai; kelas
+    peserta yang sudah masuk jadwal tetap terkunci.
+41. Start tanpa check-in race ditolak `409` dengan `Belum check-in race: ...`;
+    check-in manual mengisi `race_checkin_at` sehingga race siap dimulai.
+42. Rekor track mengabaikan Event yang diarsipkan dan kelas yang sudah
+    dihapus; archive/delete Event menghitung ulang track dokumen dan track
+    `event_lap`; delete kelas menghapus rekor kelas itu di semua track.

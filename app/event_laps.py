@@ -15,11 +15,11 @@ from __future__ import annotations
 import copy
 from typing import Optional
 
-from .events import (EventError, _clear_later_stages, _round_metric,
-                     auto_seed_stages, can_reset_stage, event_read_only,
-                     find_stage, phase_for_stage, promote_ready_stages,
-                     project_public_results, refresh_event_status,
-                     score_round)
+from .events import (EventError, _active_class_roster, _clear_later_stages,
+                     _round_metric, auto_seed_stages, can_reset_stage,
+                     event_read_only, find_stage, phase_for_stage,
+                     promote_ready_stages, project_public_results,
+                     refresh_event_status, score_round)
 from .race_results import (SYNTHETIC_SOURCES, lap_warnings, merge_lap,
                            result_rows, split_lap)
 
@@ -283,7 +283,9 @@ def _sort_and_score(event: dict, stage: dict, rows: list,
         row["position"] = index
     results_by_stage[str(stage.get("id"))] = rows
     round_stages = _round_stages(event, stage)
-    return score_round(round_stages, results_by_stage, phase)
+    roster = (_active_class_roster(event, str(stage.get("class_id") or ""))
+              if phase.get("kind") == "qualifying" else None)
+    return score_round(round_stages, results_by_stage, phase, roster=roster)
 
 
 def _save_round(store, event: dict, stage: dict, scored: dict,

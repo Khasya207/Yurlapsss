@@ -5,6 +5,7 @@ const api=window.YurLapsUI.api;
 const $=id=>document.getElementById(id);
 const queue=[];
 let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={},raceActive=false;
+let speechToken=0,speechLimit=0,speechStartedAt=0,speechFinish=null,speechGuard=null,speechEndTimer=null;
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
@@ -59,18 +60,84 @@ function playHorn(){
     if(p&&p.catch)p.catch(()=>horn());
   }catch(_){horn();}
 }
+function speechMs(text){
+  const rate=Math.max(.5,Math.min(2,Number(settings.tts_rate)||1));
+  return Math.max(5000,Math.min(60000,4000+String(text||'').length*240/rate));
+}
+function clearSpeechTimers(){
+  clearTimeout(speechGuard);speechGuard=null;
+  clearTimeout(speechEndTimer);speechEndTimer=null;
+}
 function drain(){
   if(speaking||!queue.length)return;
   const text=queue.shift();
-  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){setTimeout(drain,0);return;}
+  const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
+  if(!synth||!Utterance){setTimeout(drain,0);return;}
   speaking=true;
-  const utterance=new SpeechSynthesisUtterance(text);
+  const token=++speechToken;
+  const limit=speechMs(text);
+  speechLimit=limit;speechStartedAt=Date.now();
+  let finished=false,started=false,retried=false;
+  const utterance=new Utterance(text);
   utterance.lang=settings.tts_language;utterance.rate=settings.tts_rate;
-  const voice=speechSynthesis.getVoices().find(v=>v.name===settings.tts_voice);
-  if(voice)utterance.voice=voice;
-  utterance.onend=utterance.onerror=()=>{speaking=false;drain();};
-  try{speechSynthesis.speak(utterance);}catch(_){speaking=false;drain();}
+  try{
+    const voices=synth.getVoices?synth.getVoices():[];
+    const voice=(voices||[]).find(v=>v.name===settings.tts_voice);
+    if(voice)utterance.voice=voice;
+  }catch(_){}
+  const finish=reason=>{
+    if(finished||token!==speechToken)return;
+    finished=true;
+    clearSpeechTimers();
+    if(speechFinish===finish)speechFinish=null;
+    if(reason==='timeout'||reason==='error'){
+      try{if(reason==='timeout')synth.cancel();}catch(_){}
+    }
+    speaking=false;
+    drain();
+  };
+  speechFinish=finish;
+  utterance.onstart=()=>{started=true;};
+  utterance.onend=()=>finish('end');
+  utterance.onerror=()=>finish('error');
+  try{
+    if(synth.paused&&synth.resume)synth.resume();
+    synth.speak(utterance);
+  }catch(_){finish('error');return;}
+  speechGuard=setTimeout(()=>{
+    if(finished||token!==speechToken)return;
+    if(synth.paused&&synth.resume){try{synth.resume();}catch(_){}}
+    if(started||synth.speaking)return;
+    if(!retried){
+      retried=true;
+      try{synth.speak(utterance);}catch(_){finish('error');return;}
+      speechGuard=setTimeout(()=>{
+        if(finished||token!==speechToken)return;
+        if(!started&&!synth.speaking){try{synth.cancel();}catch(_){}
+          finish('timeout');}
+      },1800);
+    }
+  },1200);
+  speechEndTimer=setTimeout(()=>{
+    if(finished||token!==speechToken)return;
+    try{synth.cancel();}catch(_){}
+    finish('timeout');
+  },limit);
 }
+function speechWatchdog(){
+  const synth=window.speechSynthesis;
+  if(speaking&&speechFinish){
+    const elapsed=Date.now()-speechStartedAt;
+    if(elapsed>speechLimit+1000){
+      try{synth&&synth.cancel&&synth.cancel();}catch(_){}
+      speechFinish('timeout');
+    }else if(synth){
+      if(synth.paused&&synth.resume){try{synth.resume();}catch(_){}}
+      if(synth.speaking===false&&!synth.pending&&elapsed>2500)speechFinish('timeout');
+    }
+  }else if(!speaking&&queue.length)drain();
+}
+setInterval(speechWatchdog,1000);
 function say(text){if(text){queue.push(String(text));drain();}}
 function enqueue(job){
   if(job?.type==='beep')beep(!!job.ignore);
@@ -226,8 +293,17 @@ $('hornFile').addEventListener('change',async()=>{
     settings.horn_file='custom';renderSettings();$('soundSaved').textContent='Horn tersimpan';
   }catch(e){$('hornFileName').textContent='Gagal: '+e.message;}};reader.readAsDataURL(file);
 });
-const unlock=()=>{const c=audioContext();$('soundAudioState').textContent=c?'Audio mengikuti output perangkat aktif. Beep setiap passing, TTS bergantian.':'Audio Web tidak tersedia pada perangkat ini.';};
+const unlock=()=>{const c=audioContext();$('soundAudioState').textContent=c?'Audio mengikuti output perangkat aktif. Beep setiap passing, TTS bergantian.':'Audio Web tidak tersedia pada perangkat ini.';
+  const synth=window.speechSynthesis;
+  if(synth){try{if(synth.paused&&synth.resume)synth.resume();}catch(_){}}
+  if(!speaking&&queue.length)drain();};
 document.addEventListener('pointerdown',unlock,{once:true});document.addEventListener('keydown',unlock,{once:true});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)return;
+  const synth=window.speechSynthesis;
+  if(synth){try{if(synth.paused&&synth.resume)synth.resume();}catch(_){}}
+  if(!speaking&&queue.length)drain();
+});
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=refreshVoices;
 const token=new URLSearchParams(window.location.search).get('t');
 const source=new EventSource('/api/events'+(token?'?t='+encodeURIComponent(token):''));

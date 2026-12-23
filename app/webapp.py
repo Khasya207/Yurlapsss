@@ -1488,25 +1488,10 @@ def make_handler(ctx: AppContext):
                         staged_ids = {str(entry_id)
                                       for stage in old_stages
                                       for entry_id in (stage.get("entry_ids") or [])}
-                        if old_stages and new_ids - set(old_entries):
-                            if started:
-                                return self._err(
-                                    409, "Sesi Event sudah berjalan. Peserta "
-                                         "baru tidak dapat ditambahkan ke Event "
-                                         "yang sedang berlangsung.")
-                            # Before the first start there is no result to
-                            # protect.  Clearing the stale cards is friendlier
-                            # than a dead-end 409; the UI tells the operator to
-                            # regenerate the schedule.
-                            schedule_cleared = True
-                            old_stages = []
-                            staged_ids = set()
-                            event["stages"] = []
-                            event["standings"] = []
-                            event["status"] = (
-                                "registration"
-                                if event["settings"]["online_registration"]
-                                else "registration_closed")
+                        # New entries are allowed at any time; they join the
+                        # qualifying classification roster and can be placed
+                        # into an upcoming qualifying group manually.  Never
+                        # wipe the existing schedule.
                         for entry in event.get("entries") or []:
                             entry_id = str(entry.get("id") or "")
                             old_entry = old_entries.get(entry_id)
@@ -1535,16 +1520,7 @@ def make_handler(ctx: AppContext):
                                     "published_at", "results_state",
                                     "results_updated_at", "entry_conflicts",
                                     "registration_closed_at"):
-                            if schedule_cleared and key in (
-                                    "stages", "status", "standings"):
-                                continue
                             event[key] = old.get(key)
-                        if schedule_cleared:
-                            event["stages"] = []
-                            event["registration_closed_at"] = (
-                                None if event["settings"]["online_registration"]
-                                else old.get("registration_closed_at")
-                                or time.time())
                         # Regroup a not-yet-started final from the completed
                         # qualification whenever its group configuration
                         # changed (or its cards still have no entrants).
@@ -1916,7 +1892,8 @@ def make_handler(ctx: AppContext):
                                    "qualifying": qualifying})
 
             if path == "/api/event/stage-entries":
-                from .events import EventError, can_edit_stage_entries, find_stage
+                from .events import (EventError, can_edit_stage_entries,
+                                     find_stage, phase_for_stage)
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 stage_id = str(data.get("stage_id") or "")
                 if not event_id or not stage_id:
@@ -1938,6 +1915,10 @@ def make_handler(ctx: AppContext):
                     event, stage, override=bool(data.get("override")))
                 if not allowed_edit:
                     return self._err(409, reason)
+                try:
+                    phase = phase_for_stage(event, stage)
+                except EventError as exc:
+                    return self._err(400, str(exc))
                 requested = [str(value) for value in (data.get("entry_ids") or [])]
                 if len(requested) != len(set(requested)):
                     return self._err(400, "Peserta sesi tidak boleh ganda")
@@ -1951,6 +1932,106 @@ def make_handler(ctx: AppContext):
                 if invalid:
                     return self._err(
                         400, "Peserta tidak aktif atau bukan anggota kelas sesi ini")
+                groups_cfg = phase.get("groups") or {}
+                max_size = int(groups_cfg.get("max") or 0)
+                if max_size and len(requested) > max_size:
+                    return self._err(
+                        400, f"Grup {stage.get('group') or 'A'} maksimal "
+                             f"{max_size} peserta")
+                entries_by_id = {str(item.get("id") or ""): item
+                                 for item in (event.get("entries") or [])}
+                target_label = str(stage.get("name") or stage.get("id") or "Sesi")
+
+                def _has_real_result(result_row, has_laps: bool) -> bool:
+                    if has_laps:
+                        return True
+                    if not isinstance(result_row, dict):
+                        return False
+                    status = str(result_row.get("status")
+                                 or result_row.get("result_status") or "").upper()
+                    if status not in ("", "DNS", "NC"):
+                        return True
+                    try:
+                        lap_count = int(result_row.get("laps")
+                                        or result_row.get("n_lap") or 0)
+                    except (TypeError, ValueError):
+                        lap_count = 0
+                    if lap_count > 0:
+                        return True
+                    for key in ("best_ms", "total_ms", "top3_ms", "top5_ms",
+                                "consecutive_ms", "consecutive5_ms"):
+                        if result_row.get(key) not in (None, ""):
+                            return True
+                    return False
+
+                source_result_updates = []
+                same_round = [
+                    item for item in (event.get("stages") or [])
+                    if str(item.get("id")) != str(stage.get("id"))
+                    and str(item.get("class_id") or "")
+                    == str(stage.get("class_id") or "")
+                    and str(item.get("phase_id") or "")
+                    == str(stage.get("phase_id") or "")
+                    and int(item.get("round") or 0) == int(stage.get("round") or 0)
+                ]
+                for sibling in same_round:
+                    sibling_id = str(sibling.get("id") or "")
+                    sibling_ids = [str(value) for value in
+                                   (sibling.get("entry_ids") or [])]
+                    overlap = [entry_id for entry_id in requested
+                               if entry_id in sibling_ids]
+                    if not overlap:
+                        continue
+                    sibling_label = str(sibling.get("name") or sibling_id)
+                    sibling_status = str(sibling.get("status") or "")
+                    if sibling_status in ("live", "review"):
+                        return self._err(
+                            409, f"{sibling_label} masih berjalan; selesaikan "
+                                 "atau reset sebelum memindahkan peserta")
+                    overlap_set = set(overlap)
+                    stored_result = ctx.club.event_stage_result(event_id, sibling_id)
+                    stored_rows = ([row for row in (stored_result.get("rows") or [])
+                                    if isinstance(row, dict)]
+                                   if stored_result else [])
+                    sibling_laps = ctx.club.event_stage_laps(event_id, sibling_id)
+                    lap_entries = {str(lap.get("entry_id") or "")
+                                   for lap in sibling_laps}
+                    for entry_id in overlap:
+                        result_row = next(
+                            (row for row in stored_rows
+                             if str(row.get("entry_id") or "") == entry_id), None)
+                        if _has_real_result(result_row, entry_id in lap_entries):
+                            name = (entries_by_id.get(entry_id) or {}).get("nick") \
+                                or (entries_by_id.get(entry_id) or {}).get("name") \
+                                or entry_id
+                            return self._err(
+                                409, f"{name} sudah memiliki hasil di "
+                                     f"{sibling_label}; hasil tidak dapat "
+                                     "dipindahkan")
+                    sibling["entry_ids"] = [value for value in sibling_ids
+                                            if value not in overlap_set]
+                    sibling["grid"] = [str(value) for value in
+                                       (sibling.get("grid") or []) if str(value) not in overlap_set]
+                    seed = sibling.setdefault("seed", {})
+                    if isinstance(seed.get("order"), list):
+                        seed["order"] = [str(value) for value in seed["order"]
+                                         if str(value) not in overlap_set]
+                    if sibling_status in ("planned", "ready", "active"):
+                        if sibling["entry_ids"]:
+                            sibling["status"] = ("active" if sibling_status == "active"
+                                                 else "ready")
+                        else:
+                            sibling["status"] = "planned"
+                            sibling["active_at"] = None
+                    if stored_result is not None:
+                        remaining = [row for row in stored_rows
+                                     if str(row.get("entry_id") or "") not in overlap_set]
+                        if len(remaining) != len(stored_rows):
+                            source_result_updates.append((sibling_id, remaining))
+                for sibling_id, remaining in source_result_updates:
+                    ctx.club.update_event_stage_result_rows(
+                        event_id, sibling_id, remaining)
+                was_active = str(stage.get("status") or "") == "active"
                 stage["entry_ids"] = list(requested)
                 stage["grid"] = list(requested)
                 stage["seed"] = {
@@ -1958,7 +2039,12 @@ def make_handler(ctx: AppContext):
                     "order": list(requested),
                     "locked_at": None,
                 }
-                stage["status"] = "ready" if requested else "planned"
+                if was_active and requested:
+                    stage["status"] = "active"
+                else:
+                    stage["status"] = "ready" if requested else "planned"
+                    if not requested:
+                        stage["active_at"] = None
                 _project_event_public(ctx.club, event)
                 saved = ctx.club.save_event(event)
                 _, result_rows, _, standings, qualifying = _event_state(
@@ -2110,6 +2196,7 @@ def make_handler(ctx: AppContext):
                         entry["status"] = "checked_in"
                         entry["checked_in_at"] = now
                         entry["checkin_source"] = "manual"
+                        entry["race_checkin_at"] = now
                     else:
                         if str(entry.get("status") or "") != "checked_in":
                             skipped += 1
@@ -2201,6 +2288,7 @@ def make_handler(ctx: AppContext):
                     entry["status"] = "checked_in"
                     entry["checked_in_at"] = now
                     entry["checkin_source"] = "manual"
+                    entry["race_checkin_at"] = now
                     entry["rejected_at"] = None
                 elif action == "checkout":
                     if str(entry.get("status") or "") not in ("checked_in", "approved",
@@ -2385,10 +2473,10 @@ def make_handler(ctx: AppContext):
                             if current.get(key) is not None:
                                 merged[key] = current[key]
                 if current is None:
-                    if event.get("stages"):
-                        return self._err(
-                            409, "Jadwal sudah dibuat. Buat ulang jadwal "
-                                 "setelah menambah peserta.")
+                    # Late entries are allowed after the schedule exists and
+                    # even after the Event starts.  Qualification handles them
+                    # as waiting/DNS and manual seeding can place them in an
+                    # upcoming qualifying group.
                     entries.append(merged)
                 else:
                     entries = [
@@ -2701,7 +2789,11 @@ def make_handler(ctx: AppContext):
                     for item in ctx.club.event_stage_results(event_id):
                         round_results[str(item.get("stage_id"))] = item.get("rows") or []
                 round_results[stage_id] = normalized
-                scored_by_stage = score_round(round_stages, round_results, phase)
+                from .events import _active_class_roster
+                roster = (_active_class_roster(event, str(stage.get("class_id") or ""))
+                          if phase.get("kind") == "qualifying" else None)
+                scored_by_stage = score_round(round_stages, round_results, phase,
+                                              roster=roster)
                 scored = scored_by_stage.get(stage_id, [])
                 result = ctx.club.save_event_stage_result(
                     event_id, stage_id, str(stage.get("class_id") or ""),

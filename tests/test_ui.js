@@ -54,6 +54,44 @@ function harness(settings={}){
  return {context,nodes,get,intervals,spoken,tones,requests,sources,drain,sound:context.window.YurLapsSound};
 }
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+function speechHarness(settings={}){
+ let now=1000000,seq=0,timerId=0;
+ const timers=new Map(),intervals=new Map(),nodes=new Map(),spoken=[],requests=[],sources=[],tones=[];
+ const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+ class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
+ class ES{constructor(){sources.push(this);}}
+ const synth={speaking:false,pending:false,paused:false,spoken,cancelCalls:0,resumeCalls:0,onSpeak:null,
+  getVoices(){return [];},
+  speak(u){spoken.push(u);if(synth.onSpeak)synth.onSpeak(u);},
+  cancel(){this.cancelCalls++;this.speaking=false;this.pending=false;},
+  resume(){this.resumeCalls++;this.paused=false;}};
+ const context={console,URLSearchParams,Map,Set,Promise,Number,Math,Error,String,Date:{now:()=>now},
+  SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
+  document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},
+  setTimeout(fn,delay){const id=++timerId;timers.set(id,{id,at:now+Math.max(0,Number(delay)||0),seq:seq++,fn});return id;},
+  clearTimeout(id){timers.delete(id);},
+  setInterval(fn,ms){const id=++timerId,every=Math.max(1,Number(ms)||1);intervals.set(id,{id,every,next:now+every,seq:seq++,fn});return id;},
+  clearInterval(id){intervals.delete(id);}};
+ context.window={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:context.SpeechSynthesisUtterance,speechSynthesis:synth,YurLapsUI:{api:async(url,body)=>{requests.push([url,body]);return url==='/api/sound/settings'?{settings}:{race:{session_id:'warmup',events:[]}};}}};
+ context.speechSynthesis=synth;
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
+ const advance=ms=>{
+  const target=now+Math.max(0,Number(ms)||0);
+  let guard=0;
+  while(true){
+   let due=null;
+   for(const t of timers.values())if(t.at<=target&&(!due||t.at<due.at||(t.at===due.at&&t.seq<due.seq)))due={kind:'timeout',ref:t,at:t.at,seq:t.seq};
+   for(const it of intervals.values())if(it.next<=target&&(!due||it.next<due.at||(it.next===due.at&&it.seq<due.seq)))due={kind:'interval',ref:it,at:it.next,seq:it.seq};
+   if(!due)break;
+   now=Math.max(now,due.at);
+   if(due.kind==='timeout'){timers.delete(due.ref.id);due.ref.fn();}
+   else{due.ref.next=now+due.ref.every;due.ref.fn();}
+   if(++guard>5000)throw new Error('timer loop');
+  }
+  now=target;
+ };
+ return {context,nodes,get,synth,spoken,requests,sources,tones,timers,intervals,advance,now:()=>now,sound:context.window.YurLapsSound};
+}
 test('TTS FIFO does not delay simultaneous passing beeps; raw event never doubles beep',async()=>{
  const h=harness();await settle();h.sound.say('Irul lap 1');h.sound.say('Budi lap 1');assert.equal(h.spoken.length,1);
  const send=e=>h.sources[0].onmessage({data:JSON.stringify(e)});
@@ -118,6 +156,61 @@ test('time up and remaining scope respect first-started filter and disabled stat
  off.sound.processEvents({session_id:'one',cfg:{start_mode:'grid'},events:[
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:10000},{id:2,kind:'time_up'}]});
  assert.deepEqual(off.drain(),[]);
+});
+test('TTS stalled speak is retried, times out, and advances the queue',async()=>{
+ const h=speechHarness();await settle();
+ h.sound.say('satu');h.sound.say('dua');
+ assert.equal(h.spoken.length,1);
+ assert.equal(h.spoken[0].text,'satu');
+ h.advance(1100);
+ assert.equal(h.spoken.length,1);
+ h.advance(200);
+ assert.equal(h.spoken.length,2);
+ assert.equal(h.spoken[1],h.spoken[0]);
+ h.advance(1800);
+ assert.ok(h.synth.cancelCalls>=1);
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','satu','dua']);
+});
+test('TTS ignores late or duplicate end callbacks and never double-advances',async()=>{
+ const h=speechHarness();await settle();
+ h.sound.say('satu');h.sound.say('dua');h.sound.say('tiga');
+ assert.equal(h.spoken.length,1);
+ const u1=h.spoken[0];
+ u1.onend();
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','dua']);
+ u1.onend();
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','dua']);
+ const u2=h.spoken[1];
+ u2.onend();u2.onend();
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','dua','tiga']);
+ const u3=h.spoken[2];
+ u3.onend();u3.onend();
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','dua','tiga']);
+});
+test('TTS stuck speaking utterance times out at its limit and advances',async()=>{
+ const h=speechHarness();await settle();
+ h.synth.onSpeak=()=>{h.synth.speaking=true;};
+ h.sound.say('satu');h.sound.say('dua');
+ assert.equal(h.spoken.length,1);
+ h.advance(4900);
+ assert.equal(h.spoken.length,1);
+ assert.equal(h.synth.speaking,true);
+ h.advance(200);
+ assert.ok(h.synth.cancelCalls>=1);
+ assert.deepEqual(h.spoken.map(u=>u.text),['satu','dua']);
+});
+test('TTS resumes a paused speech engine on drain and from the watchdog',async()=>{
+ const h=speechHarness();await settle();
+ h.synth.paused=true;
+ h.sound.say('satu');
+ assert.equal(h.synth.resumeCalls,1);
+ assert.equal(h.synth.paused,false);
+ assert.equal(h.spoken.length,1);
+ h.synth.paused=true;
+ h.synth.speaking=true;
+ h.advance(1000);
+ assert.equal(h.synth.resumeCalls,2);
+ assert.equal(h.synth.paused,false);
 });
 function functionText(source,name){let start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);if(start>=6&&source.slice(start-6,start)==='async ')start-=6;const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
@@ -595,7 +688,13 @@ test('Event redesign exposes class catalog, five tabs, sensor check-in, and mode
  assert.doesNotMatch(html,/data-etab="(babak|driver|stages|standings)"/);
  assert.doesNotMatch(html,/>Babak</i);
  assert.doesNotMatch(html,/>Race Day</i);
- assert.doesNotMatch(html,/Atur peserta/i);
+ assert.match(html,/id="modalStageEntries"/);
+ assert.match(html,/id="modalStageEntries"[\s\S]*id="stageEntriesBody"[\s\S]*id="stageEntriesSave"/);
+ assert.match(quick,/eventCanEditStageEntries/);
+ assert.match(quick,/data-ev-stage-entries/);
+ assert.match(quick,/Atur peserta manual hanya tersedia untuk kualifikasi/);
+ assert.match(quick,/Peserta Final dihasilkan otomatis dari kualifikasi/);
+ assert.match(quick,/Satu pembalap hanya boleh berada di 1 grup pada ronde yang sama/);
  const ranks=['result','best','top3','top5','consecutive3','consecutive5'];
  const select=html.match(/<select id="setRank">([\s\S]*?)<\/select>/)[1];
  assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),ranks);

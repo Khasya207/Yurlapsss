@@ -1736,6 +1736,40 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .ev-stage-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 2px; }
 .ev-stage-actions .btn { min-height: 29px; padding: 4px 9px; font-size: 10.5px; }
 
+/* Qualifying stage entries modal */
+.ev-stage-entries-dlg { width: min(620px, 96vw); }
+.ev-stage-entries-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; margin: 11px 0 8px;
+}
+.ev-stage-entries-count { color: #075d85; font-size: 12px; }
+.ev-stage-entries-count.over { color: #b43b35; }
+.ev-stage-entries-hint { color: var(--muted); font-size: 10.5px; }
+.ev-stage-entries-list {
+  display: grid; gap: 6px; max-height: 330px; overflow: auto;
+  padding: 2px 2px 4px 0;
+}
+.ev-stage-entry-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border: 1px solid var(--line2); border-radius: 9px; background: #fbfdfe;
+  cursor: pointer; transition: border-color .12s ease, background .12s ease;
+}
+.ev-stage-entry-row:hover { border-color: #9fcde0; }
+.ev-stage-entry-row.on { border-color: #6fb9d7; background: var(--blue-xl); }
+.ev-stage-entry-row.locked { opacity: .58; cursor: not-allowed; }
+.ev-stage-entry-row input { accent-color: var(--blue); width: 16px; height: 16px; flex: none; }
+.ev-stage-entry-copy { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.ev-stage-entry-copy b { color: var(--ink); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-stage-entry-copy small { color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-stage-entry-place {
+  flex: none; padding: 2px 6px; border-radius: 5px; font-size: 9.5px; font-weight: 700;
+  background: #eef5f8; color: #557080; white-space: nowrap;
+}
+.ev-stage-entry-place.current { background: #e3f5ec; color: #0f7a52; }
+.ev-stage-entry-place.move { background: #fff3d6; color: #8a5a00; }
+.ev-stage-entry-place.new { background: #edf0f5; color: #627186; }
+.ev-classification-note { margin: 4px 0 0; }
+
 /* Generate modal */
 .ev-gen-classes { display: grid; gap: 6px; margin: 12px 0 9px; max-height: 260px; overflow: auto; }
 .ev-gen-class { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; background: #fbfdfe; }
@@ -2354,6 +2388,33 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   width: 9px; height: 9px; margin-left: 6px; border-radius: 2px;
   background: rgba(255,255,255,.10);
   background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,.4) 3px 5px);
+}
+.ev-std-heatlegend em.best {
+  background: #ffe066; border: 1px solid #fff3b0;
+  background-image: none;
+}
+.ev-std-bestmark {
+  display: inline-flex; align-items: center; vertical-align: middle;
+  padding: 1px 5px; border-radius: 4px; background: #fff3d6; color: #8a5a00;
+  font-size: 8.5px; font-style: normal; font-weight: 800; letter-spacing: .3px;
+  text-transform: uppercase; white-space: nowrap;
+}
+tr.bestround > td, tr.hasbest > td.leader { background: #fffdf3; }
+.ev-std-timecell {
+  display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px;
+  line-height: 1.2; padding: 2px 5px; border-radius: 6px;
+}
+.ev-std-timecell small { color: #6b8190; font-size: 9.5px; font-weight: 600; }
+.ev-std-timecell.best { background: #fff3d6; }
+.ev-std-timecell.uncounted { opacity: .5; }
+.ev-std-bestnote { color: #8a5a00 !important; }
+.ev-std-bestlaps { display: block; color: #6b8190; font-size: 9px; font-weight: 600; }
+.ev-std-roundbtn.hasbest { border-color: #e0bd79; }
+.ev-std-roundbtn .ev-std-bestmark { padding: 0 4px; font-size: 7.5px; }
+.ev-std-heattile { position: relative; }
+.ev-std-heattile .ev-std-bestmark {
+  position: absolute; top: 2px; right: 2px; padding: 0 3px;
+  background: #ffe066; color: #4b3400; font-size: 7px;
 }
 .ev-std-heattable { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 3px; }
 .ev-std-heattable th {

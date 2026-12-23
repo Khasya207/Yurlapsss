@@ -600,11 +600,17 @@ class ClubStore:
 
     @locked
     def recompute_track_records(self, track_id: str) -> None:
-        """Rebuild records from saved Quick Races + published Events."""
+        """Rebuild records from saved Quick Races + published Events.
+
+        Rows whose non-empty class id no longer exists in the class catalog are
+        ignored so a deleted class cannot keep leaking into track records.
+        """
         track = self._conn.execute(
             "SELECT * FROM track WHERE id=?", (track_id,)).fetchone()
         if not track:
             return
+        known_classes = {str(row["id"]) for row in self._conn.execute(
+            "SELECT id FROM rc_class")}
         best = {}
 
         def offer(class_id, class_name, best_ms, holder):
@@ -617,6 +623,8 @@ class ClubStore:
             if value <= 0:
                 return
             cid = str(class_id or "")
+            if cid and cid not in known_classes:
+                return
             current = best.get(cid)
             if current is None or value < current["best_ms"]:
                 best[cid] = {"class_id": cid,
@@ -767,6 +775,24 @@ class ClubStore:
             doc["archive_dirty"] = bool(row["archive_dirty"])
         return doc if isinstance(doc, dict) else None
 
+    def _event_track_ids(self, event_id: str, document: Optional[dict] = None) -> list:
+        """Every local track an Event can contribute records/laps to."""
+        track_ids = []
+        if isinstance(document, dict):
+            track = document.get("track")
+            local_id = str((track or {}).get("local_id") or "") \
+                if isinstance(track, dict) else ""
+            if local_id:
+                track_ids.append(local_id)
+        for row in self._conn.execute(
+                "SELECT DISTINCT track_id FROM event_lap"
+                " WHERE event_id=? AND track_id IS NOT NULL AND track_id<>''",
+                (str(event_id),)).fetchall():
+            value = str(row["track_id"] or "")
+            if value and value not in track_ids:
+                track_ids.append(value)
+        return track_ids
+
     @locked
     def archive_event(self, event_id: str, archived: bool = True,
                       archived_by: Optional[str] = None) -> bool:
@@ -788,9 +814,7 @@ class ClubStore:
             document = json.loads(row["document_json"] or "{}")
         except (TypeError, ValueError):
             document = {}
-        track = document.get("track") if isinstance(document, dict) else None
-        track_id = str((track or {}).get("local_id") or "")
-        if track_id:
+        for track_id in self._event_track_ids(event_id, document):
             self.recompute_track_records(track_id)
         try:
             from .championships import refresh_published_standings
@@ -951,12 +975,24 @@ class ClubStore:
     @locked
     def delete_event(self, event_id: str) -> bool:
         event_id = str(event_id)
+        row = self._conn.execute(
+            "SELECT document_json FROM event_meet WHERE id=?", (event_id,)
+        ).fetchone()
+        document = None
+        if row:
+            try:
+                document = json.loads(row["document_json"] or "{}")
+            except (TypeError, ValueError):
+                document = None
+        track_ids = self._event_track_ids(event_id, document)
         cur = self._conn.execute("DELETE FROM event_meet WHERE id=?", (event_id,))
         self._conn.execute("DELETE FROM event_stage_result WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap_history WHERE event_id=?", (event_id,))
         self._conn.commit()
         if cur.rowcount > 0:
+            for track_id in track_ids:
+                self.recompute_track_records(track_id)
             try:
                 from .championships import refresh_published_standings
                 refresh_published_standings(self)
@@ -1457,7 +1493,13 @@ class ClubStore:
                 if str(detail.get("class_id") or "") == class_id:
                     raise ValueError("Kelas dipakai garage pembalap dan tidak dapat dihapus")
         cur = self._conn.execute("DELETE FROM rc_class WHERE id=?", (class_id,))
+        self._conn.execute("DELETE FROM track_record WHERE class_id=?", (class_id,))
         self._conn.commit()
+        if cur.rowcount > 0:
+            track_ids = [str(row["id"]) for row in self._conn.execute(
+                "SELECT id FROM track").fetchall()]
+            for track_id in track_ids:
+                self.recompute_track_records(track_id)
         return cur.rowcount > 0
 
     # -- preset ----------------------------------------------------------
