@@ -32,13 +32,41 @@ def _compile_patterns() -> list[tuple[re.Pattern, str]]:
 _COMPILED = _compile_patterns()
 
 
-def _expand(template: str, match: re.Match) -> str:
+_MAX_DEPTH = 16
+_DATE_MONTHS = {"Mei": "May", "Agu": "Aug", "Okt": "Oct", "Des": "Dec"}
+
+
+def _translate_dates(text: str) -> str:
+    def replace(found: re.Match) -> str:
+        month = _DATE_MONTHS.get(found.group(2))
+        return f"{found.group(1)} {month} {found.group(3)}" if month else found.group(0)
+    return re.sub(r"\b([0-9]{1,2}) (Mei|Agu|Okt|Des) ([0-9]{4})\b", replace, text)
+
+
+def _expand(template: str, match: re.Match, depth: int = 0) -> str:
     def replace(part: re.Match) -> str:
-        index = int(part.group(1))
+        nested = bool(part.group(1))
+        index = int(part.group(2))
         if index < 1 or index > match.re.groups:
             return ""
-        return match.group(index) or ""
-    return re.sub(r"\{([0-9]+)\}", replace, template)
+        value = match.group(index) or ""
+        if nested and depth < _MAX_DEPTH:
+            return _translate_key(" ".join(value.split()), depth + 1)
+        return value
+    return re.sub(r"\{(\??)([0-9]+)\}", replace, template)
+
+
+def _translate_key(key: str, depth: int = 0) -> str:
+    exact = EXACT.get(key)
+    if exact is not None:
+        return exact
+    if depth >= _MAX_DEPTH:
+        return key
+    for pattern, replacement in _COMPILED:
+        found = pattern.match(key)
+        if found:
+            return _expand(replacement, found, depth + 1)
+    return key
 
 
 def translate(text, language="id") -> str:
@@ -52,14 +80,10 @@ def translate(text, language="id") -> str:
     if not core:
         return text
     key = " ".join(core.split())
-    exact = EXACT.get(key)
-    if exact is not None:
-        return leading + exact + trailing
-    for pattern, replacement in _COMPILED:
-        found = pattern.match(key)
-        if found:
-            return leading + _expand(replacement, found) + trailing
-    return text
+    result = _translate_dates(_translate_key(key))
+    if result == key:
+        return text
+    return leading + result + trailing
 
 
 def translate_all(values: Iterable[str], language="id") -> list[str]:

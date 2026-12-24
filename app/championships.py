@@ -465,7 +465,11 @@ def _snapshot_rules(rules: dict, language: str = "id") -> dict:
     return {
         "pointsText": points_text,
         "dropText": drop_text,
-        "rankLabel": "Klasemen akhir Event" if mode == "event_position" else "Poin akhir Event",
+        "rankLabel": (
+            ("Final Event standings" if mode == "event_position"
+             else "Final Event points") if english else
+            ("Klasemen akhir Event" if mode == "event_position"
+             else "Poin akhir Event")),
         "rankBasis": "result",
         "direction": direction,
         "winner": table[0] if mode == "event_position" and table else 0,
@@ -894,13 +898,14 @@ def build_class_standings(document: dict, class_item: dict,
 
 
 def build_all_standings(document: dict, club_events: list[dict], store,
-                        *, official_only: bool = True) -> dict:
+                        *, official_only: bool = True,
+                        language: str = "id") -> dict:
     events = linked_events(document, club_events, official_only=official_only)
     output = {}
     for class_item in document.get("classes") or []:
         class_id = str(class_item.get("id") or "")
         output[class_id] = build_class_standings(
-            document, class_item, events, store=store)
+            document, class_item, events, store=store, language=language)
     return output
 
 
@@ -965,7 +970,8 @@ def publish_championship_class(store, championship_id: str, class_id: str,
     class_key = str(class_item.get("id"))
     now = time.time()
     if published:
-        model = build_all_standings(document, all_events, store)[class_key]
+        model = build_all_standings(
+            document, all_events, store, language=language)[class_key]
         if not model.get("events"):
             raise ChampionshipError(
                 "Belum ada Event final yang tertaut untuk kelas ini")
@@ -985,12 +991,28 @@ def publish_championship_class(store, championship_id: str, class_id: str,
     return saved
 
 
-def refresh_published_standings(store, championship_id: Optional[str] = None) -> int:
+def _published_snapshot_language(snapshot: Any) -> str:
+    """Detect the UI language used by an existing published snapshot."""
+    rules = snapshot.get("rules") if isinstance(snapshot, dict) else None
+    if isinstance(rules, dict):
+        rank_label = str(rules.get("rankLabel") or "")
+        if rank_label in ("Final Event standings", "Final Event points"):
+            return "en"
+        points_text = str(rules.get("pointsText") or "")
+        if points_text.startswith(("Final Event standings position points",
+                                   "Sum of Event final points")):
+            return "en"
+    return "id"
+
+
+def refresh_published_standings(store, championship_id: Optional[str] = None,
+                                *, language: Optional[str] = None) -> int:
     """Recompute already-published snapshots when linked Events change.
 
     Explicit publication state is preserved even when archiving removes every
     linked Event or restoring brings one back.  Draft Championships are never
-    touched.  Returns the number of documents saved.
+    touched.  When ``language`` is omitted, an existing snapshot keeps the
+    language it was published in.  Returns the number of documents saved.
     """
     if championship_id:
         document = store.championship(str(championship_id))
@@ -1017,9 +1039,14 @@ def refresh_published_standings(store, championship_id: Optional[str] = None) ->
             class_item = classes_by_id.get(class_id)
             if class_item is None:
                 continue
+            snapshot_language = (
+                "en" if str(language or "").strip().lower().startswith("en")
+                else "id") if language else _published_snapshot_language(
+                    old_snapshot)
             try:
                 model = build_class_standings(document, class_item, events,
-                                              store=store)
+                                              store=store,
+                                              language=snapshot_language)
             except Exception:
                 if isinstance(old_snapshot, dict):
                     new_standings[class_id] = copy.deepcopy(old_snapshot)

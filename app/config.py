@@ -141,6 +141,8 @@ class Config:
     announce_remaining_scope: str = "off"  # off / first / all
     tts_rate: float = 1.0
     tts_voice: str = ""
+    # Selected Piper voice per canonical TTS language (id-ID / en-US).
+    tts_voice_map: dict[str, str] = field(default_factory=dict)
     tts_language: str = "id-ID"
 
     # --- antarmuka ---------------------------------------------------------

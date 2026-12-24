@@ -103,20 +103,20 @@ test('repeated snapshots do not replay countdown, laps or finish',async()=>{
  const h=harness({announce_lap:true});await settle();
  const race={session_id:'one',events:[{id:1,kind:'countdown',value:5},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1},{id:3,kind:'driver_finish',tts_name:'Irul',position:1}]};
  h.sound.processEvents(race);h.sound.processEvents(race);h.sound.processEvents(race);
- assert.deepEqual(h.drain(),['lima','Irul lap 1','Irul finish']);
+ assert.deepEqual(h.drain(),['lima','Irul lap 1','Irul finis']);
  h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='tiga').length,1);
 });
 test('new global record is retained until Nth global lap even when that lap is not best',async()=>{
  const h=harness({announce_best_lap_mode:'interval',announce_best_lap_every:3});await settle();
  const events=[{id:1,kind:'best_lap',tts_name:'Irul',lap_ms:10500,global_lap:1},{id:2,kind:'lap',global_lap:1},{id:3,kind:'lap',global_lap:2}];
  h.sound.processEvents({session_id:'one',events});assert.equal(h.spoken.length,0);
- events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul best lap 10.500']);
+ events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul lap tercepat 10,500 detik']);
  events.push({id:5,kind:'lap',global_lap:6});h.sound.processEvents({session_id:'one',events});assert.equal(h.drain().length,1);
 });
 test('last lap and finish suppress normal lap speech and GO sounds a horn',async()=>{
  const h=harness({announce_lap:true,announce_last_lap:true});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'go'},{id:2,kind:'last_lap',tts_name:'Irul'},{id:3,kind:'lap',tts_name:'Irul',lap:9,last_lap:true},{id:4,kind:'driver_finish',tts_name:'Irul'},{id:5,kind:'lap',tts_name:'Irul',lap:10,finished:true}]});
- assert.equal(h.tones.length,3);assert.deepEqual(h.drain(),['Irul last lap','Irul finish']);
+ assert.equal(h.tones.length,3);assert.deepEqual(h.drain(),['Irul lap terakhir','Irul finis']);
 });
 test('position mode uses only crossing driver; missing TTS is never fabricated',async()=>{
  const h=harness({announce_position_mode:'passing'});await settle();
@@ -211,6 +211,165 @@ test('TTS resumes a paused speech engine on drain and from the watchdog',async()
  h.advance(1000);
  assert.equal(h.synth.resumeCalls,2);
  assert.equal(h.synth.paused,false);
+});
+const settleLong=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
+test('Indonesian TTS mode stays fully Indonesian with no mixed English phrases',async()=>{
+ const h=harness({tts_language:'id-ID',announce_lap:true,announce_position_mode:'passing',
+  announce_best_lap_mode:'immediate',announce_last_lap:true,announce_finish:true,
+  announce_time_up:true,announce_remaining_scope:'all',announce_practice_lap:true});await settle();
+ h.sound.processEvents({session_id:'id',cfg:{start_mode:'grid'},events:[
+  {id:1,kind:'countdown',value:5},
+  {id:2,kind:'driver_passing',tts_name:'Budi',lap:1,position:2},
+  {id:4,kind:'best_lap',tts_name:'Budi',lap_ms:10500},
+  {id:5,kind:'last_lap',tts_name:'Budi',position:1},
+  {id:6,kind:'driver_finish',tts_name:'Budi',position:1},
+  {id:7,kind:'time_up',tts_name:'Budi'},
+  {id:8,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000},
+  {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
+ ]});
+ const lines=h.drain();
+ assert.deepEqual(lines,['lima','Budi posisi 2 lap 1','Budi lap tercepat 10,500 detik',
+  'Budi posisi 1 lap terakhir','Budi finis','Budi waktu habis','Budi sisa 1 menit',
+  'Balapan selesai','Budi posisi 1','Irul posisi 2']);
+ const changed=harness({tts_language:'id-ID',announce_position_mode:'changed'});await settle();
+ changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
+ assert.deepEqual(changed.drain(),['Budi posisi 3']);
+ for(const line of lines)assert.doesNotMatch(line,/\b(best|last|position|remaining|seconds?|minutes?|finished|finish|time is up|race finished)\b/i,line);
+ const practice=harness({tts_language:'id-ID'});await settle();
+ practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
+ practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
+ assert.deepEqual(practice.drain(),['Budi lap 10,500 detik','Waktu latihan habis']);
+});
+test('English TTS mode stays fully English with no mixed Indonesian phrases',async()=>{
+ const h=harness({tts_language:'en-US',announce_lap:true,announce_position_mode:'passing',
+  announce_best_lap_mode:'immediate',announce_last_lap:true,announce_finish:true,
+  announce_time_up:true,announce_remaining_scope:'all',announce_practice_lap:true});await settle();
+ h.sound.processEvents({session_id:'en',cfg:{start_mode:'grid'},events:[
+  {id:1,kind:'countdown',value:5},
+  {id:2,kind:'driver_passing',tts_name:'Budi',lap:1,position:2},
+  {id:4,kind:'best_lap',tts_name:'Budi',lap_ms:10500},
+  {id:5,kind:'last_lap',tts_name:'Budi',position:1},
+  {id:6,kind:'driver_finish',tts_name:'Budi',position:1},
+  {id:7,kind:'time_up',tts_name:'Budi'},
+  {id:8,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000},
+  {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
+ ]});
+ const lines=h.drain();
+ assert.deepEqual(lines,['five','Budi position 2 lap 1','Budi best lap 10.500 seconds',
+  'Budi position 1 last lap','Budi finished','Budi time is up','Budi 1 minute remaining',
+  'Race finished','Budi position 1','Irul position 2']);
+ const changed=harness({tts_language:'en-US',announce_position_mode:'changed'});await settle();
+ changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
+ assert.deepEqual(changed.drain(),['Budi position 3']);
+ for(const line of lines)assert.doesNotMatch(line,/\b(detik|tercepat|posisi|finis|selesai|habis|sisa|menit|nol|satu|dua|tiga|empat|lima)\b/i,line);
+ const practice=harness({tts_language:'en-US'});await settle();
+ practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
+ practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
+ assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
+});
+function piperHarness(options={}){
+ const nodes=new Map(),spoken=[],tones=[],ttsRequests=[],audioCreated=[],apiCalls=[],intervals=[],revoked=[];
+ const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+ class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
+ class ES{constructor(){this.onmessage=null;}}
+ const synth={speaking:false,pending:false,paused:false,getVoices:()=>options.voices||[],
+  speak(u){spoken.push(u);this.speaking=true;},cancel(){this.speaking=false;},resume(){this.paused=false;}};
+ const settings=Object.assign({sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
+  announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
+  announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
+  tts_rate:1,tts_voice:'',tts_voice_map:{},tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
+  horn_enabled:true,horn_file:'builtin'},options.settings||{});
+ const voices=options.voicesList||[
+  {id:'id_ID-sample.onnx',name:'id_ID-sample',language:'id-ID',language_name:'Indonesia',size:5000000,sample_rate:22050},
+  {id:'en_US-sample.onnx',name:'en_US-sample',language:'en-US',language_name:'English',size:4000000,sample_rate:22050}
+ ];
+ const status=options.status||{ok:true,runtime:{available:true,engine:'python:piper_tts'},voices,
+  languages:{'id-ID':{name:'Indonesia',voices:voices.filter(v=>v.language==='id-ID')},'en-US':{name:'English',voices:voices.filter(v=>v.language==='en-US')}},
+  selected:{'id-ID':'id_ID-sample.onnx','en-US':'en_US-sample.onnx'},voice_map:{'id-ID':'','en-US':''}};
+ const synthFetch=options.fetchImpl||(async(url,init)=>{ttsRequests.push({url,init});
+  return {ok:true,status:200,blob:async()=>({size:9000,type:'audio/wav'})};});
+ const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/synthesize'))return synthFetch(url,init);throw new Error('unexpected fetch '+url);};
+ class FakeAudio{constructor(src){this.src=String(src);this.volume=1;this.played=0;audioCreated.push(this);}
+  play(){this.played++;return Promise.resolve();}pause(){}}
+ const URLStub={createObjectURL(){return 'blob:tts-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
+ const context={console,URLSearchParams,Map,Set,Promise,Number,Math,Error,String,Date,Array,Object,
+  SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
+  document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},
+  setTimeout(){return 1;},clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});return intervals.length;},clearInterval(){}};
+ context.window={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:context.SpeechSynthesisUtterance,
+  speechSynthesis:synth,Audio:FakeAudio,URL:URLStub,fetch:realFetch,
+  YurLapsUI:{api:async(url,body)=>{apiCalls.push([url,body]);
+   if(url==='/api/sound/settings')return {settings};
+   if(url==='/api/tts/status')return status;
+   return {race:{session_id:'warmup',events:[]}};
+  }}};
+ context.speechSynthesis=synth;
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
+ return {context,nodes,get,ttsRequests,audioCreated,apiCalls,spoken,tones,status,revoked,intervals,sound:context.window.YurLapsSound};
+}
+test('Piper TTS renders voices, plays queued WAVs, caches blobs and switches per language',async()=>{
+ const h=piperHarness();await settleLong();
+ assert.match(h.nodes.get('piperStatus').textContent,/Piper siap/);
+ assert.match(h.nodes.get('piperStatus').textContent,/2 voice/);
+ const list=h.nodes.get('piperVoiceList');
+ assert.match(list.innerHTML,/id_ID-sample/);
+ assert.match(list.innerHTML,/en_US-sample/);
+ assert.match(list.innerHTML,/data-voice-preview="id_ID-sample\.onnx"/);
+ assert.match(list.innerHTML,/data-voice-delete="en_US-sample\.onnx"/);
+ const voiceSelect=h.nodes.get('soundVoice');
+ assert.equal(voiceSelect.value,'id_ID-sample.onnx');
+ assert.deepEqual(voiceSelect.__children.map(o=>o.value),['id_ID-sample.onnx']);
+ h.nodes.get('soundLanguage').value='en-US';
+ h.nodes.get('soundLanguage').handlers.change();
+ assert.equal(voiceSelect.value,'en_US-sample.onnx');
+ assert.deepEqual(voiceSelect.__children.map(o=>o.value),['en_US-sample.onnx']);
+ h.sound.say('lima','id-ID');
+ await settleLong();
+ assert.equal(h.ttsRequests.length,1);
+ assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
+ assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'lima',language:'id-ID'});
+ assert.equal(h.audioCreated.length,1);
+ assert.equal(h.audioCreated[0].played,1);
+ h.sound.say('lima','id-ID');
+ await settleLong();
+ assert.equal(h.ttsRequests.length,1,'second copy waits in the FIFO queue');
+ assert.equal(h.audioCreated.length,1);
+ h.audioCreated[0].onended();
+ await settleLong();
+ assert.equal(h.audioCreated.length,2);
+ assert.equal(h.ttsRequests.length,1,'cached Piper WAV avoids a second request');
+ assert.equal(h.spoken.length,0,'Piper playback never uses browser speech');
+ h.audioCreated[1].onended();
+ await settleLong();
+ assert.ok(h.revoked.length>=2);
+});
+test('Piper failure falls back to browser speech with only a matching-locale voice',async()=>{
+ const voices=[{name:'English US',lang:'en-US'},{name:'Indo ID',lang:'id-ID'}];
+ let calls=0;
+ const h=piperHarness({voices,fetchImpl:async()=>{calls++;throw new Error('offline');}});
+ await settleLong();
+ h.sound.say('halo','id-ID');
+ await settleLong();
+ assert.equal(calls,1);
+ assert.equal(h.spoken.length,1);
+ assert.equal(h.spoken[0].text,'halo');
+ assert.equal(h.spoken[0].lang,'id-ID');
+ assert.equal(h.spoken[0].voice.name,'Indo ID');
+ const onlyEn=piperHarness({voices:[{name:'English US',lang:'en-US'}],fetchImpl:async()=>{throw new Error('down');}});
+ await settleLong();
+ onlyEn.sound.say('halo','id-ID');
+ await settleLong();
+ assert.equal(onlyEn.spoken.length,1);
+ assert.equal(onlyEn.spoken[0].lang,'id-ID');
+ assert.equal(onlyEn.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
+});
+test('sound page exposes Piper voice management controls',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage','soundVoice','soundLanguage'])
+  assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(html,/Voice Piper lokal/);
+ assert.match(html,/Piper adalah mesin TTS lokal dan offline/);
+ assert.match(html,/id_ID-sample\.onnx/);
 });
 function functionText(source,name){let start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);if(start>=6&&source.slice(start-6,start)==='async ')start-=6;const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
@@ -1288,4 +1447,149 @@ test('language controls exist in the shell and load before quickrace.js',()=>{
  assert.match(html,/Bahasa TTS/);
  assert.ok(html.indexOf('/static/i18n.js')>=0);
  assert.ok(html.indexOf('/static/i18n.js')<html.indexOf('/static/quickrace.js'));
+});
+test('i18n recursive patterns preserve raw names, bound depth and translate dates',()=>{
+ const h=i18nHarness();
+ const exact={
+  'Simpan sesi':'Save session',
+  'Tanggal':'Date',
+  'Nama Event maksimal 120 karakter':'Event name must be at most 120 characters',
+  'Jumlah final maksimal 26':'The maximum number of finals is 26',
+  'Total poin':'Total points',
+  'Poin ronde terbaik':'Best round points',
+  'Jumlah kemenangan':'Wins',
+  'Layanan lokal tidak tersedia':'Local service is unavailable'
+ };
+ const patterns=[
+  ['^Kualifikasi ([0-9]+)$','Qualifying {1}'],
+  ['^Kelas ([0-9]+)$','Class {1}'],
+  ['^Jumlah final maksimal 26$','The maximum number of finals is 26'],
+  ['^Piper siap · 1 voice$','Piper ready · 1 voice'],
+  ['^Piper siap · ([0-9]+) voice$','Piper ready · {1} voices'],
+  ['^Gagal: (.+)$','Failed: {?1}'],
+  ['^Voice Piper ditambahkan: (.+)$','Piper voice added: {1}'],
+  ['^Gagal menambah voice: (.+)$','Failed to add voice: {?1}'],
+  ['^Hapus voice Piper "(.+)"\\?$','Delete Piper voice "{1}"?'],
+  ['^Gagal menghapus voice: (.+)$','Failed to delete voice: {?1}'],
+  ['^Memutar tes voice: (.+)$','Playing voice test: {1}'],
+  ['^Tidak ikut ronde = poin ronde terlewat: ([0-9]+(?:\\.[0-9]+)?)$','Missed round = {1} points'],
+  ['^(.+) → (.+)$','{?1} → {?2}'],
+  ['^([^:]+): (.+)$','{?1}: {?2}'],
+  ['^(.+) maksimal ([0-9]+) karakter$','{?1} must be at most {2} characters'],
+  ['^(.+) dan ([0-9]+) sesi lain$','{?1} and {2} more sessions'],
+  ['^(.+), (.+)$','{?1}, {?2}']
+ ];
+ h.i18n.setTables('en',exact,patterns);
+ const cases={
+  'Kelas 2: Nama Event maksimal 120 karakter':'Class 2: Event name must be at most 120 characters',
+  'Kelas 2: Jumlah final maksimal 26':'Class 2: The maximum number of finals is 26',
+  'Kelas 2: Budi, Sari':'Class 2: Budi, Sari',
+  'Budi: Sari':'Budi: Sari',
+  'Kualifikasi 1, Kualifikasi 2, Final A dan 3 sesi lain':'Qualifying 1, Qualifying 2, Final A and 3 more sessions',
+  'Kualifikasi 1 → Final A → Final B':'Qualifying 1 → Final A → Final B',
+  'Total poin → Poin ronde terbaik → Jumlah kemenangan':'Total points → Best round points → Wins',
+  'Budi → Sari → Irul':'Budi → Sari → Irul',
+  'Tidak ikut ronde = poin ronde terlewat: 4.0':'Missed round = 4.0 points',
+  'Tanggal: 17 Agu 2026':'Date: 17 Aug 2026',
+  '5 Mei 2026':'5 May 2026',
+  '12 Okt 2026':'12 Oct 2026',
+  '25 Des 2026':'25 Dec 2026',
+  '17 Agustus 2026':'17 Agustus 2026',
+  'Piper siap · 2 voice':'Piper ready · 2 voices',
+  'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
+  'Gagal menambah voice: Layanan lokal tidak tersedia':'Failed to add voice: Local service is unavailable',
+  'Voice Piper ditambahkan: en_US-amy':'Piper voice added: en_US-amy',
+  'Hapus voice Piper "en_US-amy"?':'Delete Piper voice "en_US-amy"?',
+  'Gagal menghapus voice: boom':'Failed to delete voice: boom',
+  'Memutar tes voice: en_US-amy':'Playing voice test: en_US-amy'
+ };
+ const forbidden=/\b(Gagal|Simpan|Kelas|Poin|ronde|terbaik|kemenangan|Layanan|Unggah|Hapus|Memutar|Tanggal|Mei|Agu|Okt|Des|sesi|lain|peserta|belum|tidak|wajib|maksimal|karakter|voice Piper)\b/;
+ for(const [source,expected] of Object.entries(cases)){
+  const translated=h.i18n.translate(source);
+  assert.equal(translated,expected,source);
+  assert.doesNotMatch(translated,forbidden,source+' must not mix Indonesian app text');
+ }
+ const shallow='a: '.repeat(5)+'Simpan sesi';
+ assert.equal(h.i18n.translate(shallow),'a: '.repeat(5)+'Save session');
+ const deep='a: '.repeat(20)+'Simpan sesi';
+ assert.equal(h.i18n.translate(deep),deep);
+ h.i18n.setTables('id',exact,patterns);
+ assert.equal(h.i18n.translate('Kelas 2: Nama Event maksimal 120 karakter'),'Kelas 2: Nama Event maksimal 120 karakter');
+ assert.equal(h.i18n.translate('17 Agu 2026'),'17 Agu 2026');
+});
+test('i18n translates every Piper management status and dialog string',()=>{
+ const h=i18nHarness();
+ h.i18n.setTables('en',{
+  'Status Piper tidak tersedia':'Piper status is unavailable',
+  'Piper belum terpasang':'Piper is not installed yet',
+  'Belum ada voice Piper untuk bahasa ini':'No Piper voice for this language yet',
+  'Belum ada voice Piper. Tambahkan pasangan file .onnx dan .onnx.json.':'No Piper voices yet. Add a matching .onnx and .onnx.json file pair.',
+  'Tes':'Test',
+  'Horn MP3 kustom tersimpan':'Custom horn MP3 saved',
+  'Layanan lokal tidak tersedia':'Local service is unavailable',
+  'Unggah voice membutuhkan layanan lokal.':'Uploading a voice requires the local service.',
+  'Pilih file .onnx dan .onnx.json terlebih dahulu':'Choose the .onnx and .onnx.json files first',
+  'Mengunggah voice Piper…':'Uploading Piper voice…',
+  'ID unggahan tidak diterima':'Upload ID was not received',
+  'Voice Piper ditambahkan':'Piper voice added',
+  'Voice Piper dihapus':'Piper voice deleted',
+  'Gagal memutar tes voice':'Failed to play voice test',
+  'Piper gagal; tes memakai suara browser':'Piper failed; using the browser voice for the test',
+  'Tes suara YurLaps':'YurLaps sound test',
+  'Nama voice Piper tidak valid':'Invalid Piper voice name',
+  'ID unggahan voice tidak valid':'Invalid voice upload ID',
+  'Nama file voice tidak valid':'Invalid voice file name',
+  'File model Piper tidak valid':'Invalid Piper model file',
+  'Ukuran model Piper tidak valid':'Invalid Piper model size',
+  'tts_voice_map harus objek':'tts_voice_map must be an object',
+  'Bahasa pada tts_voice_map tidak valid':'Invalid language in tts_voice_map',
+  'Nilai pengaturan tidak valid':'Invalid settings value'
+ },[
+  ['^Piper siap · 1 voice$','Piper ready · 1 voice'],
+  ['^Piper siap · ([0-9]+) voice$','Piper ready · {1} voices'],
+  ['^Gagal: (.+)$','Failed: {?1}'],
+  ['^Unggah gagal \\(([0-9]+)\\)$','Upload failed ({1})'],
+  ['^Gagal menambah voice: (.+)$','Failed to add voice: {?1}'],
+  ['^Hapus voice Piper "(.+)"\\?$','Delete Piper voice "{1}"?'],
+  ['^Gagal menghapus voice: (.+)$','Failed to delete voice: {?1}'],
+  ['^Memutar tes voice: (.+)$','Playing voice test: {1}']
+ ]);
+ const expected={
+  'Status Piper tidak tersedia':'Piper status is unavailable',
+  'Piper belum terpasang':'Piper is not installed yet',
+  'Belum ada voice Piper untuk bahasa ini':'No Piper voice for this language yet',
+  'Belum ada voice Piper. Tambahkan pasangan file .onnx dan .onnx.json.':'No Piper voices yet. Add a matching .onnx and .onnx.json file pair.',
+  'Tes':'Test',
+  'Horn MP3 kustom tersimpan':'Custom horn MP3 saved',
+  'Layanan lokal tidak tersedia':'Local service is unavailable',
+  'Unggah voice membutuhkan layanan lokal.':'Uploading a voice requires the local service.',
+  'Pilih file .onnx dan .onnx.json terlebih dahulu':'Choose the .onnx and .onnx.json files first',
+  'Mengunggah voice Piper…':'Uploading Piper voice…',
+  'ID unggahan tidak diterima':'Upload ID was not received',
+  'Voice Piper ditambahkan':'Piper voice added',
+  'Voice Piper dihapus':'Piper voice deleted',
+  'Gagal memutar tes voice':'Failed to play voice test',
+  'Piper gagal; tes memakai suara browser':'Piper failed; using the browser voice for the test',
+  'Tes suara YurLaps':'YurLaps sound test',
+  'Nama voice Piper tidak valid':'Invalid Piper voice name',
+  'ID unggahan voice tidak valid':'Invalid voice upload ID',
+  'Nama file voice tidak valid':'Invalid voice file name',
+  'File model Piper tidak valid':'Invalid Piper model file',
+  'Ukuran model Piper tidak valid':'Invalid Piper model size',
+  'tts_voice_map harus objek':'tts_voice_map must be an object',
+  'Bahasa pada tts_voice_map tidak valid':'Invalid language in tts_voice_map',
+  'Nilai pengaturan tidak valid':'Invalid settings value',
+  'Piper siap · 1 voice':'Piper ready · 1 voice',
+  'Piper siap · 2 voice':'Piper ready · 2 voices',
+  'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
+  'Unggah gagal (500)':'Upload failed (500)',
+  'Gagal menambah voice: Layanan lokal tidak tersedia':'Failed to add voice: Local service is unavailable',
+  'Hapus voice Piper "en_US-amy"?':'Delete Piper voice "en_US-amy"?',
+  'Gagal menghapus voice: boom':'Failed to delete voice: boom',
+  'Memutar tes voice: en_US-amy':'Playing voice test: en_US-amy'
+ };
+ for(const [source,translated] of Object.entries(expected)){
+  assert.equal(h.i18n.translate(source),translated,source);
+  assert.doesNotMatch(translated,/\b(Gagal|Unggah|Hapus|Memutar|Layanan|Tes)\b|voice Piper|tidak valid|harus\b/,source);
+ }
 });

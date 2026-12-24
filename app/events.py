@@ -714,38 +714,64 @@ def _classification_mode(phase: dict) -> str:
     return mode if mode in CLASSIFICATION_MODES else "points_drop"
 
 
-def format_summary(data: Any) -> str:
+def format_summary(data: Any, language: str = "id") -> str:
     format_data = normalize_format(data)
+    english = str(language or "").lower().startswith("en")
     parts = []
     for phase in format_data["phases"]:
         mode = _classification_mode(phase)
+        sessions = int(phase["sessions"])
         if phase["kind"] == "qualifying":
-            label = f"{phase['sessions']} ronde kualifikasi"
-            if mode == "best_lap":
-                label += " (best lap)"
-            elif mode == "best_round":
-                label += " (waktu ronde terbaik)"
+            if english:
+                label = (f"{sessions} qualifying "
+                         + ("round" if sessions == 1 else "rounds"))
+                if mode == "best_lap":
+                    label += " (best lap)"
+                elif mode == "best_round":
+                    label += " (best round time)"
+            else:
+                label = f"{sessions} ronde kualifikasi"
+                if mode == "best_lap":
+                    label += " (best lap)"
+                elif mode == "best_round":
+                    label += " (waktu ronde terbaik)"
         elif phase["kind"] == "heat":
-            label = f"{phase['sessions']} heat (lama)"
+            label = (f"{sessions} heat" + ("" if sessions == 1 else "s")
+                     + " (legacy)") if english else f"{sessions} heat (lama)"
         else:
-            label = f"{phase['sessions']} leg final"
-            if bump_up_enabled(phase):
-                label += f", bump {int((phase.get('bump_up') or {}).get('count') or 0)}"
-            elif phase["groups"]["count"]:
-                label += f" ({phase['groups']['count']} grup)"
+            if english:
+                label = (f"{sessions} final "
+                         + ("leg" if sessions == 1 else "legs"))
+                if bump_up_enabled(phase):
+                    label += (f", bump "
+                              f"{int((phase.get('bump_up') or {}).get('count') or 0)}")
+                elif phase["groups"]["count"]:
+                    count = int(phase["groups"]["count"])
+                    label += f" ({count} group" + ("" if count == 1 else "s") + ")"
+            else:
+                label = f"{sessions} leg final"
+                if bump_up_enabled(phase):
+                    label += f", bump {int((phase.get('bump_up') or {}).get('count') or 0)}"
+                elif phase["groups"]["count"]:
+                    label += f" ({phase['groups']['count']} grup)"
         if phase["drop"]["worst"] and mode == "points_drop":
             label += f", drop {phase['drop']['worst']}"
         parts.append(label)
     return " → ".join(parts)
 
 
-def event_regulations(event: dict) -> dict:
+def event_regulations(event: dict, language: str = "id") -> dict:
     """Plain-language regulation sheet generated from the Event format.
 
     The sheet is the operator-facing source of truth for race day: phase
     order, group limits, scoring, tie-breakers, bump-up and (when entrants
-    already exist) the expected field layout per class.
+    already exist) the expected field layout per class.  Indonesian is the
+    source language; English mode generates an English sheet while keeping
+    Event, track, class, and entrant names untouched.
     """
+    from .i18n import normalize_language, translate
+
+    en = normalize_language(language) == "en"
     format_data = normalize_format(event.get("format"))
     phases = format_data["phases"]
     entries = _active_entries(event)
@@ -757,82 +783,152 @@ def event_regulations(event: dict) -> dict:
         location.get("address"), location.get("city"),
         location.get("province")) if item)
     sections = []
+    event_name = str(event.get("name") or "Event")
+    format_name = (translate(str(format_data["name"]), "en") if en
+                   else format_data["name"])
 
     overview = [
-        f"Nama Event: {str(event.get('name') or 'Event')}",
-        f"Tanggal: {str(event.get('date') or 'belum ditentukan')}",
-        f"Track: {str(track.get('name') or 'belum dipilih')}"
+        (f"Event name: {event_name}" if en
+         else f"Nama Event: {event_name}"),
+        (f"Date: {str(event.get('date') or 'not set')}" if en
+         else f"Tanggal: {str(event.get('date') or 'belum ditentukan')}"),
+        (f"Track: {str(track.get('name') or 'not selected')}" if en
+         else f"Track: {str(track.get('name') or 'belum dipilih')}")
         + (f" — {place}" if place else ""),
-        f"Format: {format_data['name']}",
+        f"Format: {format_name}",
     ]
     if classes:
-        overview.append("Kelas: " + ", ".join(
+        overview.append(("Classes: " if en else "Kelas: ") + ", ".join(
             str(klass.get("name") or klass.get("id")) for klass in classes))
-    sections.append({"title": "Ringkasan Event", "lines": overview})
+    sections.append({
+        "title": "Event summary" if en else "Ringkasan Event",
+        "lines": overview,
+    })
 
     format_lines = []
     for phase in phases:
+        sessions = int(phase["sessions"])
+        phase_name = str(phase.get("name") or "")
+        if en:
+            phase_name = translate(phase_name, "en")
         if phase["kind"] == "qualifying":
-            label = f"{phase['name']}: {phase['sessions']} ronde kualifikasi"
+            if en:
+                label = (f"{phase_name}: {sessions} qualifying "
+                         + ("round" if sessions == 1 else "rounds"))
+            else:
+                label = f"{phase_name}: {sessions} ronde kualifikasi"
         elif phase["kind"] == "heat":
-            label = f"{phase['name']}: {phase['sessions']} heat (format lama)"
+            label = (f"{phase_name}: {sessions} heat (legacy format)" if en
+                     else f"{phase_name}: {sessions} heat (format lama)")
         else:
-            label = f"{phase['name']}: {phase['sessions']} leg final"
+            if en:
+                label = (f"{phase_name}: {sessions} final "
+                         + ("leg" if sessions == 1 else "legs"))
+            else:
+                label = f"{phase_name}: {sessions} leg final"
         format_lines.append(label + ".")
         mode = _classification_mode(phase)
         if phase["kind"] == "qualifying" and mode == "best_lap":
             format_lines.append(
+                "  Qualifying classification: Best lap — the single fastest "
+                "valid lap across all rounds; drops are not used." if en else
                 "  Klasifikasi kualifikasi: Best lap — satu lap tercepat sah "
                 "dari semua ronde; drop tidak dipakai.")
         elif phase["kind"] == "qualifying" and mode == "best_round":
             format_lines.append(
+                "  Qualifying classification: Best round time — the single "
+                "fastest complete round across all rounds; drops are not used."
+                if en else
                 "  Klasifikasi kualifikasi: Waktu ronde terbaik — satu ronde "
                 "penuh tercepat dari semua ronde; drop tidak dipakai.")
         drop = int(phase["drop"]["worst"] or 0)
         if phase["kind"] == "qualifying" and mode != "points_drop":
+            if en:
+                format_lines.append(
+                    "  Drop worst: ignored for "
+                    + ("Best lap classification." if mode == "best_lap"
+                       else "best round time classification."))
+            else:
+                format_lines.append(
+                    "  Drop worst: diabaikan untuk klasifikasi "
+                    + ("Best lap." if mode == "best_lap"
+                       else "waktu ronde terbaik."))
+        else:
+            if en:
+                format_lines.append(
+                    f"  Drop worst: {drop} result"
+                    + ("" if drop == 1 else "s") + "." if drop else
+                    "  Drop worst: none; every result counts.")
+            else:
+                format_lines.append(
+                    f"  Drop worst: {drop} hasil." if drop
+                    else "  Drop worst: tidak ada; semua hasil dihitung.")
+        groups = phase["groups"]
+        if en:
+            group_mode = {"auto": "automatic", "manual": "manual"}.get(
+                str(groups["mode"]), str(groups["mode"]))
             format_lines.append(
-                "  Drop worst: diabaikan untuk klasifikasi "
-                + ("Best lap." if mode == "best_lap" else "waktu ronde terbaik."))
+                f"  Groups: {group_mode}, {groups['min']}–{groups['max']} "
+                "drivers per group, "
+                + ("balanced." if groups.get("sizing") == "even"
+                   else "fill first groups."))
         else:
             format_lines.append(
-                f"  Drop worst: {drop} hasil." if drop
-                else "  Drop worst: tidak ada; semua hasil dihitung.")
-        groups = phase["groups"]
-        format_lines.append(
-            f"  Grup: {groups['mode']}, {groups['min']}–{groups['max']} driver "
-            f"per grup, "
-            + ("bagi rata." if groups.get("sizing") == "even"
-               else "isi grup awal dulu."))
+                f"  Grup: {groups['mode']}, {groups['min']}–{groups['max']} "
+                "driver per grup, "
+                + ("bagi rata." if groups.get("sizing") == "even"
+                   else "isi grup awal dulu."))
         if phase["kind"] == "qualifying":
-            reseed = {"none": "tidak ada", "second": "hanya ronde kedua",
-                      "all": "setiap ronde"}.get(groups["reseed"], groups["reseed"])
-            format_lines.append(
-                f"  Re-seed: {reseed}, "
-                f"{'per ronde' if groups['reseed_scope'] == 'round' else 'di dalam grup'}.")
+            if en:
+                reseed = {"none": "none", "second": "second round only",
+                          "all": "every round"}.get(groups["reseed"],
+                                                     str(groups["reseed"]))
+                scope = ("per round" if groups["reseed_scope"] == "round"
+                         else "inside the group")
+            else:
+                reseed = {"none": "tidak ada", "second": "hanya ronde kedua",
+                          "all": "setiap ronde"}.get(groups["reseed"],
+                                                     groups["reseed"])
+                scope = ("per ronde" if groups["reseed_scope"] == "round"
+                         else "di dalam grup")
+            format_lines.append(f"  Re-seed: {reseed}, {scope}.")
             advance_cfg = phase.get("advance") or {}
             advance = str(advance_cfg.get("mode") or "all")
             if advance == "top_n":
                 format_lines.append(
-                    f"  Ke final: {int(advance_cfg.get('top_n') or 1)} teratas.")
+                    (f"  To the final: top {int(advance_cfg.get('top_n') or 1)}."
+                     if en else
+                     f"  Ke final: {int(advance_cfg.get('top_n') or 1)} teratas."))
             elif advance == "top_n_plus_fastest":
                 format_lines.append(
+                    "  To the final: top drivers per group plus the fastest "
+                    "drivers not yet through." if en else
                     "  Ke final: top per grup ditambah pembalap tercepat "
                     "yang belum lolos.")
             elif advance == "manual":
-                format_lines.append("  Ke final: dipilih manual oleh operator.")
+                format_lines.append(
+                    "  To the final: selected manually by the operator." if en
+                    else "  Ke final: dipilih manual oleh operator.")
             else:
-                format_lines.append("  Ke final: semua peserta.")
+                format_lines.append(
+                    "  To the final: all entrants." if en
+                    else "  Ke final: semua peserta.")
         elif bump_up_enabled(phase):
             bump = int((phase.get("bump_up") or {}).get("count") or 0)
             format_lines.append(
+                f"  Bump-up: top {bump} drivers advance to the final above, "
+                "starting at the back." if en else
                 f"  Bump-up: {bump} driver teratas naik ke final di atasnya, "
                 "start di belakang.")
         else:
             format_lines.append(
-                "  Grid final: blok peringkat kualifikasi, tanpa re-seed.")
+                "  Final grid: qualification rank blocks, no re-seed." if en
+                else "  Grid final: blok peringkat kualifikasi, tanpa re-seed.")
         points = phase.get("points") or {}
         if phase["kind"] == "qualifying" and mode != "points_drop":
-            points_line = ("  Poin: tidak dipakai untuk klasifikasi "
+            points_line = ("  Points: not used for best-result classification."
+                           if en else
+                           "  Poin: tidak dipakai untuk klasifikasi "
                            "1 hasil terbaik.")
         else:
             winner = str(points.get("winner", 0)) == "1"
@@ -841,33 +937,68 @@ def event_regulations(event: dict) -> dict:
                 shown = ", ".join(str(value) for value in table[:10])
                 if len(table) > 10:
                     shown += ", ..."
-                points_line = "  Poin: tabel kustom " + shown + "."
+                points_line = (("  Points: custom table " if en
+                                else "  Poin: tabel kustom ") + shown + ".")
             else:
-                points_line = ("  Poin: "
-                               + ("1, 2, 3, ..." if winner
-                                  else "0, 2, 3, ... (IFMAR)") + ".")
+                points_line = (
+                    ("  Points: " if en else "  Poin: ")
+                    + ("1, 2, 3, ..." if winner else "0, 2, 3, ... (IFMAR)")
+                    + ".")
             if (phase["kind"] == "qualifying"
                     and str(points.get("basis") or "round") == "group"):
-                points_line += " Setiap grup dinilai sendiri."
-            points_line += (" DNQ/DNS memakai poin posisi terakhir."
-                            if points.get("dnq_mode") != "penalty"
-                            else f" DNQ/DNS memakai {int(points.get('dnq_points') or 0)} poin.")
+                points_line += (" Each group is scored separately." if en
+                                else " Setiap grup dinilai sendiri.")
+            if points.get("dnq_mode") != "penalty":
+                points_line += (" DNQ/DNS uses the last-position score." if en
+                                else " DNQ/DNS memakai poin posisi terakhir.")
+            else:
+                count = int(points.get("dnq_points") or 0)
+                points_line += (f" DNQ/DNS uses {count} points." if en
+                                else f" DNQ/DNS memakai {count} poin.")
         format_lines.append(points_line)
         tiebreak = (phase.get("seed") or {}).get("tiebreak") or []
         if phase["kind"] == "qualifying" and mode == "best_lap":
             format_lines.append(
+                "  Tie-breaker: Fastest lap → second-fastest lap → "
+                "seeding order." if en else
                 "  Tie-breaker: Lap tercepat → lap tercepat kedua → "
                 "urutan seeding.")
         elif phase["kind"] == "qualifying" and mode == "best_round":
             format_lines.append(
+                "  Tie-breaker: Best round time → fastest lap → "
+                "seeding order." if en else
                 "  Tie-breaker: Waktu ronde terbaik → lap tercepat → "
                 "urutan seeding.")
         elif tiebreak:
-            format_lines.append(
-                "  Tie-breaker: " + " → ".join(
-                    TIEBREAK_LABELS.get(str(key), str(key))
-                    for key in tiebreak) + ".")
-    sections.append({"title": "Format dan penilaian", "lines": format_lines})
+            if en:
+                labels = {
+                    "points": "Best round points",
+                    "second_points": "Second-best round points",
+                    "third_points": "Third-best round points",
+                    "best_round_time": "Best round lap/time",
+                    "second_round_time": "Second-best round lap/time",
+                    "best_finish": "Best finish position",
+                    "best_finish_time": "Best finish lap/time",
+                    "second_finish_time": "Second-best finish lap/time",
+                    "wins": "Number of wins",
+                    "seed": "Qualifying order",
+                    "best_lap": "Fastest lap",
+                    "second_best_lap": "Second-fastest lap",
+                    "third_best_lap": "Third-fastest lap",
+                }
+                format_lines.append(
+                    "  Tie-breaker: " + " → ".join(
+                        labels.get(str(key), str(key)) for key in tiebreak)
+                    + ".")
+            else:
+                format_lines.append(
+                    "  Tie-breaker: " + " → ".join(
+                        TIEBREAK_LABELS.get(str(key), str(key))
+                        for key in tiebreak) + ".")
+    sections.append({
+        "title": "Format and scoring" if en else "Format dan penilaian",
+        "lines": format_lines,
+    })
 
     capacity_lines = []
     for klass in classes:
@@ -876,9 +1007,13 @@ def event_regulations(event: dict) -> dict:
                if str(entry.get("class_id") or "") == class_id]
         name = str(klass.get("name") or class_id)
         if not ids:
-            capacity_lines.append(f"{name}: belum ada peserta aktif.")
+            capacity_lines.append(
+                f"{name}: no active entrants yet." if en
+                else f"{name}: belum ada peserta aktif.")
             continue
-        capacity_lines.append(f"{name}: {len(ids)} peserta.")
+        capacity_lines.append(
+            (f"{name}: {len(ids)} entrant" + ("" if len(ids) == 1 else "s")
+             + ".") if en else f"{name}: {len(ids)} peserta.")
         for phase in phases:
             if phase["kind"] == "heat":
                 continue
@@ -892,28 +1027,52 @@ def event_regulations(event: dict) -> dict:
                         count=(groups_cfg.get("count")
                                if groups_cfg.get("mode") == "manual" else None))
                 except EventError as exc:
+                    detail = translate(str(exc), "en") if en else str(exc)
                     capacity_lines.append(
-                        f"  {phase['name']}: belum dapat disusun — {exc}")
+                        f"  {phase_name}: cannot be arranged yet — {detail}"
+                        if en else
+                        f"  {phase_name}: belum dapat disusun — {detail}")
                     continue
                 tiers = []
                 for index, group in enumerate(layout):
                     label = group_label(index)
                     grid = len(group) + (bump if index < len(layout) - 1 else 0)
                     tiers.append(f"{label} {grid}")
-                capacity_lines.append(
-                    f"  {phase['name']}: {len(layout)} final "
-                    f"({', '.join(tiers)}); {bump} bump per final.")
+                if en:
+                    capacity_lines.append(
+                        f"  {phase_name}: {len(layout)} final"
+                        + ("" if len(layout) == 1 else "s")
+                        + f" ({', '.join(tiers)}); {bump} bump per final.")
+                else:
+                    capacity_lines.append(
+                        f"  {phase_name}: {len(layout)} final "
+                        f"({', '.join(tiers)}); {bump} bump per final.")
             elif phase["kind"] == "final":
                 count = _phase_group_count(len(ids), phase)
-                capacity_lines.append(
-                    f"  {phase['name']}: {count} grup × maks "
-                    f"{groups_cfg['max']} driver (blok peringkat).")
+                if en:
+                    capacity_lines.append(
+                        f"  {phase_name}: {count} group"
+                        + ("" if count == 1 else "s")
+                        + f" × max {groups_cfg['max']} drivers (rank blocks).")
+                else:
+                    capacity_lines.append(
+                        f"  {phase_name}: {count} grup × maks "
+                        f"{groups_cfg['max']} driver (blok peringkat).")
             else:
                 count = _phase_group_count(len(ids), phase)
-                capacity_lines.append(
-                    f"  {phase['name']}: {count} grup per ronde × maks "
-                    f"{groups_cfg['max']} driver.")
-    sections.append({"title": "Peserta dan kapasitas", "lines": capacity_lines})
+                if en:
+                    capacity_lines.append(
+                        f"  {phase_name}: {count} group"
+                        + ("" if count == 1 else "s")
+                        + f" per round × max {groups_cfg['max']} drivers.")
+                else:
+                    capacity_lines.append(
+                        f"  {phase_name}: {count} grup per ronde × maks "
+                        f"{groups_cfg['max']} driver.")
+    sections.append({
+        "title": "Entrants and capacity" if en else "Peserta dan kapasitas",
+        "lines": capacity_lines,
+    })
 
     bump_phases = [phase for phase in phases if bump_up_enabled(phase)]
     if bump_phases:
@@ -921,40 +1080,76 @@ def event_regulations(event: dict) -> dict:
         for phase in bump_phases:
             bump = int((phase.get("bump_up") or {}).get("count") or 0)
             bump_rules.append(
-                f"{phase['name']}: {bump} driver teratas dari setiap final "
+                f"{phase_name}: the top {bump} drivers from each final "
+                "advance directly to the final above." if en else
+                f"{phase_name}: {bump} driver teratas dari setiap final "
                 "langsung naik ke final di atasnya.")
-        bump_rules.extend([
-            "Final dijalankan dari tingkat terbawah ke A. Final di atas baru "
-            "siap setelah hasil final bawahnya disimpan.",
-            "Hanya status FIN dan DNF yang dapat naik. DNS, DNQ, dan DSQ tidak naik.",
-            "Pembalap bump start di belakang pembalap langsung; urutan pembalap "
-            "langsung tetap mengikuti klasemen kualifikasi.",
-            "Klasemen akhir: seluruh finalis A, lalu non-bumper B, lalu "
-            "non-bumper C, dan seterusnya.",
-            "Hasil final bawah terkunci setelah final di atasnya dimulai.",
-        ])
-        sections.append({"title": "Aturan bump-up", "lines": bump_rules})
+        if en:
+            bump_rules.extend([
+                "Finals run from the lowest tier up to A. A higher final only "
+                "becomes ready after the lower final's result is saved.",
+                "Only FIN and DNF statuses can advance. DNS, DNQ, and DSQ do "
+                "not advance.",
+                "Bump-up drivers start behind direct finalists; direct "
+                "finalists keep their qualifying order.",
+                "Final standings: all A finalists, then non-bumpers from B, "
+                "then non-bumpers from C, and so on.",
+                "Lower final results lock once the final above starts.",
+            ])
+        else:
+            bump_rules.extend([
+                "Final dijalankan dari tingkat terbawah ke A. Final di atas baru "
+                "siap setelah hasil final bawahnya disimpan.",
+                "Hanya status FIN dan DNF yang dapat naik. DNS, DNQ, dan DSQ tidak naik.",
+                "Pembalap bump start di belakang pembalap langsung; urutan pembalap "
+                "langsung tetap mengikuti klasemen kualifikasi.",
+                "Klasemen akhir: seluruh finalis A, lalu non-bumper B, lalu "
+                "non-bumper C, dan seterusnya.",
+                "Hasil final bawah terkunci setelah final di atasnya dimulai.",
+            ])
+        sections.append({
+            "title": "Bump-up rules" if en else "Aturan bump-up",
+            "lines": bump_rules,
+        })
 
-    sections.append({
-        "title": "Catatan race day",
-        "lines": [
-            "Peserta harus check-in dan disetujui sebelum sesi dimulai.",
-            "Semua sesi harus selesai dan disimpan sebelum hasil Event "
-            "tampil sebagai final di website.",
-            "Final selalu dihasilkan dari kualifikasi; tidak ada pengisian "
-            "peserta final secara manual. Atur peserta manual hanya tersedia "
-            "di kualifikasi dan setiap pembalap hanya boleh berada di satu "
-            "grup per ronde.",
-            "Peserta aktif yang belum turun atau melewatkan ronde kualifikasi "
-            "yang sudah berjalan dihitung DNS dan tampil di posisi belakang.",
-        ],
-    })
+    if en:
+        sections.append({
+            "title": "Race day notes",
+            "lines": [
+                "Entrants must check in and be approved before the session "
+                "starts.",
+                "Every session must be finished and saved before the Event "
+                "results appear as final on the website.",
+                "Finals are always generated from qualifying; there is no "
+                "manual final entrant selection. Manual entrant management "
+                "is only available in qualifying, and each driver may appear "
+                "in only one group per round.",
+                "Active entrants who have not run or who miss a qualifying "
+                "round that has started are counted as DNS and shown at the "
+                "back.",
+            ],
+        })
+    else:
+        sections.append({
+            "title": "Catatan race day",
+            "lines": [
+                "Peserta harus check-in dan disetujui sebelum sesi dimulai.",
+                "Semua sesi harus selesai dan disimpan sebelum hasil Event "
+                "tampil sebagai final di website.",
+                "Final selalu dihasilkan dari kualifikasi; tidak ada pengisian "
+                "peserta final secara manual. Atur peserta manual hanya tersedia "
+                "di kualifikasi dan setiap pembalap hanya boleh berada di satu "
+                "grup per ronde.",
+                "Peserta aktif yang belum turun atau melewatkan ronde kualifikasi "
+                "yang sudah berjalan dihitung DNS dan tampil di posisi belakang.",
+            ],
+        })
     return {
-        "title": f"Regulasi {str(event.get('name') or 'Event')}",
+        "title": (f"Regulations {event_name}" if en
+                  else f"Regulasi {event_name}"),
         "event_id": str(event.get("id") or ""),
         "sections": sections,
     }
-
 
 def _normalize_location(raw: Any) -> dict:
     raw = raw if isinstance(raw, dict) else {}
@@ -1216,13 +1411,13 @@ def schedule_problems(event: dict, class_ids: Optional[list] = None) -> list:
     return problems
 
 
-def event_summary(document: dict) -> dict:
+def event_summary(document: dict, language: str = "id") -> dict:
     """Small list payload; the full document is fetched when opened."""
     entries = [entry for entry in (document.get("entries") or [])
                if str(entry.get("status") or "") not in INACTIVE_ENTRY_STATUSES]
     stages = document.get("stages") or []
     try:
-        summary = format_summary(document.get("format"))
+        summary = format_summary(document.get("format"), language)
     except EventError:
         summary = ""
     return {

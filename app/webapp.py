@@ -819,6 +819,15 @@ def make_handler(ctx: AppContext):
             except Exception:
                 return {}
 
+        def _body_raw(self, limit: int) -> Optional[bytes]:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                return None
+            if length <= 0 or length > limit:
+                return None
+            return self.rfile.read(length)
+
         def _origin_ok(self):
             origin = self.headers.get("Origin")
             return (not origin or origin == "http://" + self.headers.get("Host", "")) and \
@@ -957,8 +966,13 @@ def make_handler(ctx: AppContext):
                         "announce_position_mode", "announce_lap", "announce_best_lap_mode",
                         "announce_best_lap_every", "announce_last_lap", "announce_finish",
                         "announce_practice_lap", "announce_time_up", "announce_remaining_scope",
-                        "tts_rate", "tts_voice", "tts_language", "beep_volume", "beep_duration_ms")
+                        "tts_rate", "tts_voice", "tts_voice_map", "tts_language",
+                        "beep_volume", "beep_duration_ms")
                 return self._json({"ok": True, "settings": {k: getattr(cfg, k) for k in keys}})
+
+            if path in ("/api/tts/status", "/api/tts/voices"):
+                from . import tts
+                return self._json({"ok": True, **tts.status(cfg)})
 
             # ---------------- Quick Race (offline) ----------------
             if path == "/api/club":
@@ -1119,11 +1133,13 @@ def make_handler(ctx: AppContext):
                     limit = int((qs.get("limit") or ["200"])[0])
                 except (TypeError, ValueError):
                     limit = 200
+                language = normalize_language(
+                    getattr(cfg, "ui_language", "id"))
                 return self._json({
                     "ok": True,
-                    "events": [event_summary(doc) for doc in
+                    "events": [event_summary(doc, language) for doc in
                                ctx.club.events(limit, archived=False)],
-                    "archived_events": [event_summary(doc) for doc in
+                    "archived_events": [event_summary(doc, language) for doc in
                                         ctx.club.events(limit, archived=True)],
                 })
 
@@ -1170,12 +1186,17 @@ def make_handler(ctx: AppContext):
                 if not document:
                     return self._err(404, "Championship tidak ditemukan")
                 all_events = ctx.club.events(500, archived=None)
-                linked = [event_summary(item) for item in all_events
+                numbered_api_language = normalize_language(
+                    getattr(cfg, "ui_language", "id"))
+                linked = [event_summary(item, numbered_api_language)
+                          for item in all_events
                           if str(item.get("championship_id") or "")
                           == str(championship_id)]
                 try:
-                    standings = build_all_standings(document, all_events,
-                                                    ctx.club)
+                    standings = build_all_standings(
+                        document, all_events, ctx.club,
+                        language=normalize_language(
+                            getattr(cfg, "ui_language", "id")))
                 except Exception:
                     standings = {}
                 return self._json({
@@ -1195,7 +1216,9 @@ def make_handler(ctx: AppContext):
                 if not document:
                     return self._err(404, "Event tidak ditemukan")
                 try:
-                    sheet = event_regulations(normalize_event(document))
+                    sheet = event_regulations(
+                        normalize_event(document),
+                        language=normalize_language(getattr(cfg, "ui_language", "id")))
                 except ValueError as exc:
                     return self._err(400, str(exc))
                 return self._json({"ok": True, "regulations": sheet})
@@ -1257,6 +1280,23 @@ def make_handler(ctx: AppContext):
                 return self._err(403, "Origin tidak diizinkan")
             if path.startswith("/api/cloud/") and not self._cloud_local():
                 return self._err(403, "Akun hanya dapat dikelola di komputer YurLaps")
+            if path == "/api/tts/voices/upload/part":
+                from . import tts
+                upload_id = (qs.get("upload_id") or [""])[0]
+                kind = (qs.get("kind") or [""])[0]
+                filename = (qs.get("name") or [""])[0]
+                limit = (tts.MAX_VOICE_MODEL_BYTES if kind == "model"
+                         else tts.MAX_VOICE_CONFIG_BYTES)
+                blob = self._body_raw(limit)
+                if blob is None:
+                    return self._err(413, "Ukuran file terlalu besar")
+                if not blob:
+                    return self._err(400, "Data unggahan kosong")
+                try:
+                    saved = tts.save_upload_part(upload_id, kind, filename, blob)
+                except tts.TTSError as exc:
+                    return self._err(400, str(exc))
+                return self._json({"ok": True, **saved})
             data = self._body_json(_body_limit(path))
             if not isinstance(data, dict):
                 return self._err(400, "Badan permintaan harus objek JSON")
@@ -1316,6 +1356,82 @@ def make_handler(ctx: AppContext):
                 cfg.horn_enabled = True
                 cfg.save()
                 return self._json({"ok": True, "file": "custom", "url": "/api/sound/horn"})
+
+            # ---------------- Piper TTS (local, offline) ----------------
+            if path.startswith("/api/tts/"):
+                from . import tts
+                if path == "/api/tts/voices/upload/start":
+                    return self._json({"ok": True,
+                                       "upload_id": tts.begin_upload()})
+                if path == "/api/tts/voices/upload/finish":
+                    try:
+                        voice = tts.finish_upload(
+                            str(data.get("upload_id") or ""),
+                            replace=bool(data.get("replace")))
+                    except tts.VoiceConflictError as exc:
+                        return self._err(409, str(exc))
+                    except tts.TTSError as exc:
+                        return self._err(400, str(exc))
+                    return self._json({"ok": True, "voice": voice,
+                                       **tts.status(cfg)})
+                if path == "/api/tts/voices/upload/cancel":
+                    tts._discard_upload(str(data.get("upload_id") or ""))
+                    return self._json({"ok": True})
+                if path == "/api/tts/voices/delete":
+                    try:
+                        deleted = tts.delete_voice(
+                            str(data.get("voice_id") or data.get("id") or ""),
+                            cfg)
+                    except tts.TTSError as exc:
+                        return self._err(404 if "tidak ditemukan" in str(exc)
+                                         else 400, str(exc))
+                    return self._json({"ok": True, "deleted": deleted,
+                                       **tts.status(cfg)})
+                if path == "/api/tts/voice":
+                    try:
+                        language = tts.parse_tts_language(data.get("language"))
+                        voice_id = str(data.get("voice") or
+                                       data.get("voice_id") or "").strip()
+                        if voice_id:
+                            voice = tts.get_voice(voice_id)
+                            if voice["language"] != language:
+                                raise tts.TTSError(
+                                    "Voice Piper tidak cocok dengan bahasa TTS")
+                        mapping = tts.configured_voice_map(cfg)
+                        mapping[language] = voice_id
+                        cfg.tts_voice_map = {key: value for key, value
+                                             in mapping.items() if value}
+                        cfg.save()
+                    except tts.TTSError as exc:
+                        return self._err(400, str(exc))
+                    return self._json({"ok": True, **tts.status(cfg)})
+                if path == "/api/tts/synthesize":
+                    text_value = str(data.get("text") or "")
+                    language = data.get("language") or getattr(
+                        cfg, "tts_language", "id-ID")
+                    voice_id = str(data.get("voice") or "").strip() or None
+                    try:
+                        canonical = tts.parse_tts_language(language)
+                        if not text_value.strip():
+                            return self._err(400, "Teks TTS kosong")
+                        if len(text_value) > tts.MAX_TTS_TEXT_LENGTH:
+                            return self._err(400, "Teks TTS terlalu panjang")
+                        if voice_id:
+                            voice = tts.get_voice(voice_id)
+                            if voice["language"] != canonical:
+                                return self._err(
+                                    400, "Voice Piper tidak cocok dengan bahasa TTS")
+                        wav, _ = tts.synthesize_for_language(
+                            text_value, cfg, canonical, voice_id)
+                    except tts.TTSError as exc:
+                        message = str(exc)
+                        unavailable = ("belum terpasang" in message
+                                       or "Piper gagal" in message
+                                       or "tidak menghasilkan audio" in message)
+                        return self._err(503 if unavailable else 400, message)
+                    return self._send(200, wav, "audio/wav",
+                                      {"Cache-Control": "no-store"})
+                return self._err(404, "Tidak ditemukan")
 
             # ---------------- Quick Race (offline) ----------------
             if path == "/api/members/import":
@@ -1575,7 +1691,9 @@ def make_handler(ctx: AppContext):
                     return self._err(400, str(exc))
                 try:
                     from .championships import refresh_published_standings
-                    refresh_published_standings(ctx.club)
+                    refresh_published_standings(
+                        ctx.club, language=normalize_language(
+                            getattr(cfg, "ui_language", "id")))
                 except Exception:
                     pass
                 if getattr(ctx, "cloud", None) is not None:
@@ -1608,6 +1726,13 @@ def make_handler(ctx: AppContext):
                     ctx.club.save_event(existing)
                 if not ctx.club.archive_event(event_id, archived):
                     return self._err(404, "Event tidak ditemukan")
+                try:
+                    from .championships import refresh_published_standings
+                    refresh_published_standings(
+                        ctx.club, language=normalize_language(
+                            getattr(cfg, "ui_language", "id")))
+                except Exception:
+                    pass
                 if getattr(ctx, "cloud", None) is not None:
                     ctx.cloud.wake.set()
                 ctx.bus.publish({"kind": "event_archive", "at": time.time(),
@@ -1744,7 +1869,9 @@ def make_handler(ctx: AppContext):
                     published = True if published is None else bool(published)
                     try:
                         saved = publish_championship_class(
-                            ctx.club, championship_id, class_id, published)
+                            ctx.club, championship_id, class_id, published,
+                            language=normalize_language(
+                                getattr(cfg, "ui_language", "id")))
                     except (ChampionshipError, ValueError, TypeError) as exc:
                         return self._err(409, str(exc))
                     all_events = ctx.club.events(500, archived=None)
@@ -2905,7 +3032,9 @@ def make_handler(ctx: AppContext):
                     ctx.club.recompute_track_records(track_id)
                 try:
                     from .championships import refresh_published_standings
-                    refresh_published_standings(ctx.club)
+                    refresh_published_standings(
+                        ctx.club, language=normalize_language(
+                            getattr(cfg, "ui_language", "id")))
                 except Exception:
                     pass
                 if getattr(ctx, "cloud", None) is not None:
@@ -3233,6 +3362,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/settings":
                 if ctx.race.status in ("live", "countdown", "paused") and any(k.startswith("decoder_") or k in ("manage_decoder", "zmq_endpoint") for k in data):
                     return self._err(409, "Pengaturan decoder terkunci selama sesi berjalan")
+                from . import tts as tts_engine
                 allowed = {
                     "track_name": str, "event_name": str, "zmq_endpoint": str,
                     "idle_split_seconds": int, "min_lap_seconds": float,
@@ -3247,7 +3377,8 @@ def make_handler(ctx: AppContext):
                     "announce_last_lap": bool, "announce_finish": bool,
                     "announce_practice_lap": bool, "announce_time_up": bool,
                     "announce_remaining_scope": str,
-                    "tts_rate": float, "tts_voice": str, "tts_language": str, "beep_duration_ms": int,
+                    "tts_rate": float, "tts_voice": str, "tts_voice_map": dict,
+                    "tts_language": str, "beep_duration_ms": int,
                     "manage_decoder": bool, "decoder_exe": str,
                     "decoder_args": str, "decoder_auto_download": bool,
                     "decoder_gain": float, "decoder_bias_tee": bool,
@@ -3275,6 +3406,35 @@ def make_handler(ctx: AppContext):
                         if key not in data:
                             continue
                         value = data[key]
+                        if key == "tts_voice_map":
+                            if not isinstance(value, dict):
+                                raise ValueError("tts_voice_map harus objek")
+                            normalized = {}
+                            for raw_lang, raw_voice in value.items():
+                                try:
+                                    language = tts_engine.parse_tts_language(raw_lang)
+                                except tts_engine.TTSError:
+                                    raise ValueError("Bahasa pada tts_voice_map tidak valid")
+                                voice_id = ("" if raw_voice is None
+                                            else str(raw_voice).strip())
+                                if not voice_id:
+                                    continue
+                                try:
+                                    voice = tts_engine.get_voice(voice_id)
+                                except tts_engine.TTSError:
+                                    raise ValueError("Voice Piper tidak ditemukan")
+                                if voice["language"] != language:
+                                    raise ValueError("Voice Piper tidak cocok dengan bahasa TTS")
+                                normalized[language] = voice["id"]
+                            updates[key] = normalized
+                            continue
+                        if key == "tts_language":
+                            try:
+                                value = tts_engine.parse_tts_language(value)
+                            except tts_engine.TTSError:
+                                raise ValueError("tts_language tidak valid")
+                            updates[key] = value
+                            continue
                         if typ is bool:
                             if not isinstance(value, bool):
                                 raise ValueError(key + " harus true/false")

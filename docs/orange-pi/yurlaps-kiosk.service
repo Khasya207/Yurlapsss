@@ -1,0 +1,21 @@
+[Unit]
+Description=YurLaps Chromium kiosk display
+After=display-manager.service network-online.target yurlaps.service
+Wants=yurlaps.service
+
+[Service]
+Type=simple
+User=orangepi
+Group=orangepi
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/orangepi/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%U/bus
+Environment=YURLAPS_URL=http://127.0.0.1:8080/
+Environment=YURLAPS_KIOSK_PROFILE=/home/orangepi/.config/yurlaps-kiosk
+ExecStart=/opt/yurlaps/docs/orange-pi/kiosk.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target

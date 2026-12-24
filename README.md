@@ -5,6 +5,8 @@ menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
 menyinkronkannya ke website YurLaps.
 Target installer: Windows 10/11 x64. Source Python juga dapat dijalankan sebagai
 server web lokal; dukungan hardware ARM memerlukan build dan pengujian tersendiri.
+Panduan appliance offline Orange Pi 4 Pro (backend + Chromium kiosk + Piper TTS):
+[docs/ORANGE-PI-4-PRO.md](docs/ORANGE-PI-4-PRO.md).
 
 ## Paket yang benar
 

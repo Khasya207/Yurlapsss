@@ -23,11 +23,36 @@ const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 function normalizeLanguage(value){
   return String(value || '').trim().toLowerCase().startsWith('en') ? 'en' : 'id';
 }
-function expand(template, match){
-  return String(template).replace(/\{([0-9]+)\}/g, (whole, index) => {
+const MAX_DEPTH = 16;
+const DATE_MONTHS = {Mei: 'May', Agu: 'Aug', Okt: 'Oct', Des: 'Dec'};
+function translateDates(text){
+  return String(text).replace(/\b([0-9]{1,2}) (Mei|Agu|Okt|Des) ([0-9]{4})\b/g,
+    (whole, day, month, year) => DATE_MONTHS[month] ? day + ' ' + DATE_MONTHS[month] + ' ' + year : whole);
+}
+function expand(template, match, depth){
+  depth = depth || 0;
+  return String(template).replace(/\{(\??)([0-9]+)\}/g, (whole, nested, index) => {
     const value = match[Number(index)];
-    return value == null ? '' : value;
+    if(value == null) return '';
+    if(nested && depth < MAX_DEPTH) return translateKey(String(value).replace(/\s+/g, ' ').trim(), depth + 1);
+    return value;
   });
+}
+function translateKey(key, depth){
+  depth = depth || 0;
+  if(hasOwn(state.exact, key)) return state.exact[key];
+  if(depth >= MAX_DEPTH) return key;
+  for(let i = 0; i < state.patterns.length; i++){
+    const rule = state.patterns[i];
+    let regex = rule.__regex;
+    if(!regex){
+      try{ regex = rule.__regex = new RegExp(rule[0]); }
+      catch(_){ continue; }
+    }
+    const found = regex.exec(key);
+    if(found) return expand(rule[1], found, depth + 1);
+  }
+  return key;
 }
 function translate(text){
   if(state.language !== 'en' || typeof text !== 'string' || !text) return text;
@@ -37,18 +62,8 @@ function translate(text){
   const trailing = parts ? parts[3] : '';
   if(!core) return text;
   const key = core.replace(/\s+/g, ' ').trim();
-  if(hasOwn(state.exact, key)) return leading + state.exact[key] + trailing;
-  for(let i = 0; i < state.patterns.length; i++){
-    const rule = state.patterns[i];
-    let regex = rule.__regex;
-    if(!regex){
-      try{ regex = rule.__regex = new RegExp(rule[0]); }
-      catch(_){ continue; }
-    }
-    const found = regex.exec(key);
-    if(found) return leading + expand(rule[1], found) + trailing;
-  }
-  return text;
+  const result = translateDates(translateKey(key, 0));
+  return result === key ? text : leading + result + trailing;
 }
 function skipNode(node){
   const parent = node && node.parentElement;
