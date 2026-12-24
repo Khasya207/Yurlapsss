@@ -95,12 +95,15 @@ Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
 ## Mulai menggunakan
 
 1. Pasang installer Windows dan buka YurLaps.
-2. Hubungkan YurLaps Decoder. Decoder yang dibundel dijalankan otomatis dan
-   supervisor mencoba lagi setiap 5 detik saat perangkat terputus/belum tersedia.
-3. Windows memerlukan driver WinUSB yang benar. Halaman **Decoder** menunjukkan
-   apakah driver sudah siap. Jika belum, tekan **Pasang driver**; Windows akan
-   meminta izin administrator (UAC). Installer juga menawarkan langkah ini saat
-   decoder sudah terhubung.
+2. Hubungkan YurLaps Decoder ke port USB. Decoder yang dibundel dijalankan
+   otomatis dan supervisor mencoba lagi setiap 5 detik saat perangkat
+   terputus/belum tersedia.
+3. Windows memerlukan driver WinUSB yang benar. Installer utama memeriksa
+   driver setelah file disalin: bila decoder belum terhubung, hubungkan
+   YurLaps Decoder lalu klik **Coba Lagi** di installer; bila decoder
+   terdeteksi, installer menawarkan **Pasang driver** dan Windows meminta
+   izin administrator (UAC). Langkah ini bisa dilewati; halaman **Decoder**
+   di aplikasi tetap dapat dipakai untuk memasang atau memeriksa ulang driver.
 4. Buat track, isi lebar loop dan minimum lap time, lalu tandai aktif.
 5. Tambahkan driver offline atau login menggunakan akun leader club, lalu pilih club.
 6. Practice mencatat passing secara otomatis. Untuk race, buat preset, pilih
@@ -118,12 +121,15 @@ melintasi restart decoder; lihat checklist untuk skenario pengujian perangkat.
 ### Driver WinUSB
 
 Pemasangan satu klik memakai `wdi-simple.exe` dari libwdi (LGPL-3.0) yang
-dibangun CI dan dibundel di paket. Jika pemasangan otomatis tidak tersedia,
-Zadig dapat dipakai manual. Untuk build lokal, unduh Zadig ke `vendor\win`
-dengan `python tools/fetch_vendor.py`; buka Zadig, pilih **YurLaps Decoder**,
-target **WinUSB**, lalu **Install Driver**. Untuk melepas driver, gunakan
-Device Manager Windows (**Delete the driver software**) atau `pnputil`; YurLaps
-belum menyediakan tombol hapus driver.
+dibangun CI dan dibundel di paket. Installer utama menawarkan pemasangan
+driver saat proses instalasi: pembeli tidak perlu membuka aplikasi lebih dulu,
+dan dapat menghubungkan decoder saat installer masih terbuka lalu memilih
+**Coba Lagi**. Jika pemasangan otomatis tidak tersedia, Zadig dapat dipakai
+manual. Untuk build lokal, unduh Zadig ke `vendor\win` dengan
+`python tools/fetch_vendor.py`; buka Zadig, pilih **YurLaps Decoder**, target
+**WinUSB**, lalu **Install Driver**. Untuk melepas driver, gunakan Device
+Manager Windows (**Delete the driver software**) atau `pnputil`; YurLaps belum
+menyediakan tombol hapus driver.
 
 ## Akun, data, dan sinkronisasi
 

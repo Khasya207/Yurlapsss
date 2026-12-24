@@ -4,6 +4,7 @@ Fokus:
   * pemetaan status perangkat -> exit code installer;
   * pemilihan interface MI_00 pada RTL2832U composite;
   * perintah wdi-simple (termasuk --iid) dan jalur elevasi UAC;
+  * pembedaan exit code batal UAC/timeout vs gagal biasa;
   * pesan pengguna saat decoder belum terhubung atau pemasangan dibatalkan.
 """
 from __future__ import annotations
@@ -18,6 +19,8 @@ from unittest.mock import patch
 from app import devices, main
 from app.config import Config
 from app.devices import (
+    DRIVER_INSTALL_CANCELLED,
+    DRIVER_INSTALL_FAILED,
     DRIVER_STATUS_NEEDS_INSTALL,
     DRIVER_STATUS_NOT_CONNECTED,
     DRIVER_STATUS_OK,
@@ -163,9 +166,18 @@ class InstallDriverTest(unittest.TestCase):
         self.assertIn("-Verb RunAs", script)
         self.assertIn("wdi-simple.exe", script)
         self.assertIn("--iid", script)
+        self.assertIn("catch { exit 1223 }", script)
 
     def test_cancelled_uac_is_reported_as_admin_problem(self):
         self._install(_run_with_code=(1, "The operation was canceled by the user."))
+        result = devices.install_driver()
+        self.assertFalse(result.ok)
+        self.assertTrue(result.needs_admin)
+        self.assertIn("dibatalkan", result.message)
+        self.assertIn("UAC", result.message)
+
+    def test_error_cancelled_code_is_language_independent(self):
+        self._install(_run_with_code=(1223, ""))
         result = devices.install_driver()
         self.assertFalse(result.ok)
         self.assertTrue(result.needs_admin)
@@ -255,6 +267,25 @@ class DriverExitCodeTest(unittest.TestCase):
         data = json.loads(out.getvalue())
         self.assertTrue(data["ok"])
         self.assertEqual(data["device"], after)
+
+    def _install_exit_code(self, result):
+        before = {"present": True, "interface_id": 0, "driver_ok": False}
+        after = {"present": True, "interface_id": 0, "driver_ok": False}
+        args = main.build_parser().parse_args(["--install-driver"])
+        with patch.object(main, "_driver_config", return_value=Config()), \
+             patch.object(devices, "device_payload", side_effect=[before, after]), \
+             patch.object(devices, "install_driver", return_value=result), \
+             redirect_stdout(io.StringIO()):
+            return main.run_driver_install(args)
+
+    def test_install_command_distinguishes_cancelled_uac_from_failure(self):
+        cancelled = InstallResult(False, "Pemasangan driver dibatalkan.",
+                                  needs_admin=True)
+        failed = InstallResult(False, "Pemasangan driver gagal.")
+        self.assertEqual(self._install_exit_code(cancelled),
+                         DRIVER_INSTALL_CANCELLED)
+        self.assertEqual(self._install_exit_code(failed),
+                         DRIVER_INSTALL_FAILED)
 
 
 if __name__ == "__main__":

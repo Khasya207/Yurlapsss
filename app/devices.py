@@ -31,11 +31,18 @@ from .config import app_root
 
 IS_WINDOWS = os.name == "nt"
 
-# Nilai keluar untuk CLI installer (lihat app/main.py --driver-status).
+# Nilai keluar untuk CLI installer (lihat app/main.py --driver-status):
+#     0 = driver siap, 2 = perlu dipasang, 3 = decoder belum terhubung,
+#     4 = tidak dapat dipastikan.
 DRIVER_STATUS_OK = 0
 DRIVER_STATUS_NEEDS_INSTALL = 2
 DRIVER_STATUS_NOT_CONNECTED = 3
 DRIVER_STATUS_UNKNOWN = 4
+
+# Nilai keluar untuk --install-driver.  Installer memakai kode ini untuk
+# membedakan UAC yang dibatalkan/timeout dari kegagalan driver biasa.
+DRIVER_INSTALL_FAILED = 1
+DRIVER_INSTALL_CANCELLED = 5
 
 
 # ---------------------------------------------------------------------------
@@ -447,10 +454,14 @@ def _elevated_wdi_command(cmd: list[str]) -> list[str]:
     jadi jalur ini hanya dipakai saat diperlukan.
     """
     arguments = ", ".join(_ps_quote(part) for part in cmd[1:])
+    # 1223 = ERROR_CANCELLED.  Exit code ini tidak bergantung bahasa Windows,
+    # berbeda dari teks error PowerShell yang bisa diterjemahkan.
     script = (
-        f"$p = Start-Process -FilePath {_ps_quote(cmd[0])} "
+        f"$ErrorActionPreference = 'Stop'; "
+        f"try {{ $p = Start-Process -FilePath {_ps_quote(cmd[0])} "
         f"-ArgumentList @({arguments}) -Verb RunAs -Wait -PassThru "
-        f"-WindowStyle Hidden; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
+        f"-WindowStyle Hidden; if ($p) {{ exit $p.ExitCode }} "
+        f"else {{ exit 1223 }} }} catch {{ exit 1223 }}"
     )
     return ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
             "Bypass", "-Command", script]
@@ -501,7 +512,7 @@ def install_driver(vid: str = "0x0bda", pid: str = "0x2838",
         return InstallResult(True, msg, raw)
 
     low = raw.lower()
-    cancelled = any(k in low for k in (
+    cancelled = code == 1223 or any(k in low for k in (
         "cancel", "elevat", "uac", "denied", "access is denied", "dibatalkan"))
     msg = ("Pemasangan driver dibatalkan. Setujui dialog izin administrator (UAC), "
            "lalu coba lagi." if cancelled else

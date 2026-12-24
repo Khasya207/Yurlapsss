@@ -353,6 +353,16 @@ def run_driver_status(args) -> int:
     return _driver_exit_code(payload)
 
 
+def _install_exit_code(result) -> int:
+    """Exit code --install-driver: bedakan batal UAC/timeout dari gagal biasa."""
+    from .devices import (DRIVER_INSTALL_CANCELLED,
+                          DRIVER_INSTALL_FAILED)
+    if result.ok:
+        return 0
+    return (DRIVER_INSTALL_CANCELLED if result.needs_admin
+            else DRIVER_INSTALL_FAILED)
+
+
 def run_driver_install(args) -> int:
     """Pasang driver WinUSB dari installer; cetak hasil sebagai JSON."""
     import json
@@ -381,7 +391,7 @@ def run_driver_install(args) -> int:
     if not result.ok:
         output["error"] = result.message
     print(json.dumps(output, ensure_ascii=False), flush=True)
-    return 0 if result.ok else 1
+    return _install_exit_code(result)
 
 
 def run_electron(args) -> int:

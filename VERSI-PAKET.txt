@@ -45,8 +45,10 @@ Yang berubah di 1.0.0
   Pemasangan memakai wdi-simple.exe (libwdi v1.5.1, LGPL-3.0) yang dibangun
   CI lewat tools/build_wdi_simple.ps1, lalu dibundel ke vendor/win.
 * Installer utama (NSIS/electron-builder) memakai desktop/build/driver.nsh.
-  Installer memberi tahu bila decoder belum terhubung dan melewati langkah
-  driver saat pembaruan senyap. Installer Inno -full memakai exit code mesin
+  Saat install, decoder yang belum terhubung dapat dihubungkan lalu pengguna
+  memilih Coba Lagi; decoder yang terdeteksi ditawari pemasangan driver WinUSB
+  (UAC). Batal/timeout UAC dibedakan dari gagal biasa, dan langkah driver
+  dilewati saat pembaruan senyap. Installer Inno -full memakai exit code mesin
   YurLaps (--driver-status / --install-driver).
 * Zadig tetap tersedia hanya sebagai alat manual; pemasangan satu klik tidak
   membuka GUI Zadig.

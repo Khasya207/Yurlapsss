@@ -36,7 +36,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
 | Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, kualitas sinyal persen (MER, SNR cadangan), status noise/gain, log ID/nama/sinyal/hit/passing time | app/decoder_manager.py, app/main.py |
 | Driver WinUSB | Kartu status di halaman Decoder menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** memanggil wdi-simple (UAC), decoder dijeda lalu dicoba ulang. Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
-| Installer driver | Installer utama menampilkan notifikasi bila decoder belum terhubung dan menawarkan pemasangan bila driver belum ada. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, bukan path vendor lama | desktop/build/driver.nsh, installer/stintlab.iss, app/main.py |
+| Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan batal/timeout dari gagal biasa, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, bukan path vendor lama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
 | Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global | app/static/sounds.js |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
@@ -74,10 +74,17 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Batalkan dialog UAC: aplikasi harus menampilkan pesan izin administrator,
   tidak crash, dan pemasangan dapat dicoba lagi. Decoder tidak boleh dianggap
   siap sebelum driver benar-benar terpasang.
-- Jalankan installer utama tanpa decoder terhubung: harus muncul pemberitahuan
-  decoder belum terhubung, bukan tawaran pemasangan, dan instalasi tetap
-  selesai. Ulangi dengan decoder terhubung tetapi driver belum ada: installer
-  menawarkan pemasangan dan statusnya menjadi siap setelah selesai.
+- Jalankan installer utama tanpa decoder terhubung: installer harus
+  menampilkan pilihan Coba Lagi/Batal. Hubungkan decoder saat installer masih
+  terbuka lalu klik Coba Lagi: installer harus mendeteksi decoder dan
+  menawarkan pemasangan driver sampai statusnya siap. Memilih Batal harus
+  melewati langkah driver tanpa menggagalkan instalasi.
+- Ulangi dengan decoder terhubung tetapi driver belum ada: installer
+  menawarkan pemasangan dan statusnya menjadi siap setelah selesai. Batalkan
+  dialog UAC: installer harus menampilkan pilihan Coba Lagi/Batal, tidak crash,
+  dan pemasangan dapat dicoba lagi tanpa membuka aplikasi lebih dulu.
+- Jalankan installer saat driver sudah siap: tidak boleh ada dialog driver dan
+  instalasi langsung selesai. Langkah driver tidak boleh menyentuh data pengguna.
 - Jalankan pembaruan senyap (mode update): langkah driver harus dilewati tanpa
   dialog. Uji juga installer Inno `-full` pada Windows bersih; langkah driver
   memakai mesin YurLaps dan memberi pesan yang sama.

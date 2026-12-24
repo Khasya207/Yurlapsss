@@ -516,10 +516,17 @@ def check_package_marker() -> bool:
         return False
     driver_text = driver_nsh.read_text(encoding="utf-8", errors="replace")
     for needle, label in (("--driver-status", "status driver"),
-                          ("--install-driver", "pemasangan driver")):
+                          ("--install-driver", "pemasangan driver"),
+                          ("MB_RETRYCANCEL", "opsi Coba Lagi/Batal"),
+                          ("IDRETRY yl_driver_check", "deteksi ulang decoder"),
+                          ('$R1 == "5"', "kode batal UAC")):
         if needle not in driver_text:
-            print(f"  LAMA    driver.nsh tidak memanggil {needle} ({label})")
+            print(f"  LAMA    driver.nsh tidak memuat {needle} ({label})")
             return False
+    if ("buka YurLaps > Decoder" in driver_text
+            or "Buka YurLaps, lalu gunakan halaman Decoder" in driver_text):
+        print("  LAMA    driver.nsh masih menyuruh membuka halaman Decoder")
+        return False
     if "${IfNot} ${Silent}" not in driver_text:
         print("  LAMA    driver.nsh harus melewati langkah driver saat mode senyap")
         return False
