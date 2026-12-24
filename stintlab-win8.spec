@@ -19,10 +19,10 @@ from PyInstaller.utils.hooks import collect_submodules
 hidden = collect_submodules("zmq") + [
     "app.main", "app.webapp", "app.cloud", "app.cloud_credentials", "app.cloud_entities",
         "app.member_sync", "app.race_upload", "app.club", "app.race_report", "app.race_results", "app.decoder", "app.online",
-    "app.decoder_manager", "app.devices", "app.updater", "app.net", "app.native",
+    "app.decoder_manager", "app.devices", "app.updater", "app.net", "app.native", "app.tts",
 ]
 
-datas = [("app/static", "app/static")]
+datas = [("app/static", "app/static"), ("app/tts_voices", "app/tts_voices")]
 # Komponen pihak ketiga opsional (lihat tools/fetch_vendor.py)
 for extra in ("vendor/win", "vendor/decoder"):
     if os.path.isdir(extra):

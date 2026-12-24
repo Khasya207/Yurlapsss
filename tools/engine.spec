@@ -26,6 +26,7 @@ def _datas():
     """
     items = [
         (str(PROJECT / "app" / "static"), "app/static"),
+        (str(PROJECT / "app" / "tts_voices"), "app/tts_voices"),
         (str(ASSETS / "yurlaps-logo.png"), "assets"),
     ]
     for extra in ("vendor/win", "vendor/decoder"):
@@ -48,6 +49,7 @@ a = Analysis(
         "app.native",          # diimpor oleh modul main walau tidak dipakai
         "app.devices",
         "app.updater",
+        "app.tts",
         "zmq",
     ],
     hookspath=[],

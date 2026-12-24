@@ -25,10 +25,14 @@ import wave
 from pathlib import Path
 from typing import Any, Optional
 
-from .config import default_data_dir
+from .config import app_root, default_data_dir
 
 SUPPORTED_LANGUAGES = ("id-ID", "en-US")
 LANGUAGE_NAMES = {"id-ID": "Indonesia", "en-US": "English"}
+DEFAULT_VOICES = {
+    "id-ID": "id_ID-news_tts-medium.onnx",
+    "en-US": "en_US-lessac-medium.onnx",
+}
 
 MAX_VOICE_MODEL_BYTES = 160 * 1024 * 1024      # generous for medium models
 MAX_VOICE_CONFIG_BYTES = 2 * 1024 * 1024
@@ -111,6 +115,61 @@ def _voice_location(voice_id: str, directory: Optional[Path] = None) -> Path:
 
 def _config_location(model_path: Path) -> Path:
     return model_path.with_name(model_path.name + ".json")
+
+
+def bundled_voices_dir() -> Path:
+    """Folder voice bawaan yang ikut paket aplikasi."""
+    override = (os.environ.get("YURLAPS_TTS_BUNDLED") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    candidates = [Path(__file__).resolve().parent / "tts_voices"]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "app" / "tts_voices")
+    root = app_root()
+    candidates.extend([root / "app" / "tts_voices",
+                       root / "_internal" / "app" / "tts_voices"])
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
+
+
+def ensure_bundled_voices(target_dir: Optional[Path] = None) -> list[str]:
+    """Salin voice bawaan yang belum ada ke folder voice pengguna.
+
+    File pengguna dengan nama sama tidak pernah ditimpa.  Fungsi ini idempoten;
+    daftar nama file yang baru disalin dikembalikan untuk diagnosis/test.
+    """
+    source_dir = bundled_voices_dir()
+    if not source_dir.is_dir():
+        return []
+    destination = Path(target_dir) if target_dir is not None else voices_dir()
+    destination.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for language in SUPPORTED_LANGUAGES:
+        voice_id = DEFAULT_VOICES[language]
+        for suffix in ("", ".json"):
+            source = source_dir / (voice_id + suffix)
+            target = destination / (voice_id + suffix)
+            if not source.is_file() or target.exists():
+                continue
+            temp = target.with_name(
+                target.name + "." + uuid.uuid4().hex[:8] + ".tmp")
+            try:
+                shutil.copyfile(source, temp)
+                if target.exists():
+                    temp.unlink(missing_ok=True)
+                    continue
+                temp.replace(target)
+                copied.append(target.name)
+            except OSError:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+    return copied
 
 
 # --------------------------------------------------------------------------
@@ -265,6 +324,9 @@ def selected_voice_for(cfg: Any, language: str,
     legacy = str(getattr(cfg, "tts_voice", "") or "").strip()
     if legacy and legacy in by_id:
         return by_id[legacy]
+    default_id = DEFAULT_VOICES.get(canonical)
+    if default_id and default_id in by_id:
+        return by_id[default_id]
     return voices[0]
 
 

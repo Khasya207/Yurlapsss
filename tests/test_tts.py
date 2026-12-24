@@ -130,6 +130,50 @@ class TTSCoreTests(unittest.TestCase):
         with self.assertRaisesRegex(tts.TTSError, "tidak valid"):
             tts.get_voice("/etc/passwd")
 
+    def test_bundled_default_voices_are_present_and_valid(self):
+        folder = tts.bundled_voices_dir()
+        self.assertTrue(folder.is_dir(), folder)
+        for language in tts.SUPPORTED_LANGUAGES:
+            voice_id = tts.DEFAULT_VOICES[language]
+            meta = tts.get_voice(voice_id, folder)
+            self.assertEqual(meta["language"], language)
+            self.assertEqual(meta["sample_rate"], 22050)
+            self.assertGreater(meta["size"], 1024 * 1024)
+
+    def test_ensure_bundled_voices_copies_missing_without_overwrite(self):
+        source = Path(self.temp.name) / "bundled"
+        write_voice(source, tts.DEFAULT_VOICES["id-ID"])
+        write_voice(source, tts.DEFAULT_VOICES["en-US"])
+        with patch.dict(os.environ, {"YURLAPS_TTS_BUNDLED": str(source)}):
+            self.assertEqual(tts.bundled_voices_dir(), source)
+            copied = tts.ensure_bundled_voices()
+        self.assertEqual(sorted(copied), sorted([
+            tts.DEFAULT_VOICES["id-ID"], tts.DEFAULT_VOICES["id-ID"] + ".json",
+            tts.DEFAULT_VOICES["en-US"], tts.DEFAULT_VOICES["en-US"] + ".json",
+        ]))
+        ids = [voice["id"] for voice in tts.scan_voices()]
+        self.assertEqual(ids, [tts.DEFAULT_VOICES["en-US"],
+                               tts.DEFAULT_VOICES["id-ID"]])
+        self.assertEqual(tts.effective_selection(DummyCfg()),
+                         {"id-ID": tts.DEFAULT_VOICES["id-ID"],
+                          "en-US": tts.DEFAULT_VOICES["en-US"]})
+
+        target = tts.voices_dir() / tts.DEFAULT_VOICES["id-ID"]
+        target.write_bytes(MODEL_OK + b"custom")
+        config = tts.voices_dir() / (tts.DEFAULT_VOICES["en-US"] + ".json")
+        config.unlink()
+        with patch.dict(os.environ, {"YURLAPS_TTS_BUNDLED": str(source)}):
+            copied = tts.ensure_bundled_voices()
+        self.assertEqual(copied, [tts.DEFAULT_VOICES["en-US"] + ".json"])
+        self.assertEqual(target.read_bytes(), MODEL_OK + b"custom")
+        self.assertTrue(config.is_file())
+
+        with patch.dict(os.environ, {"YURLAPS_TTS_BUNDLED": str(source)}):
+            self.assertEqual(tts.ensure_bundled_voices(), [])
+        missing = Path(self.temp.name) / "no-such-bundled"
+        with patch.dict(os.environ, {"YURLAPS_TTS_BUNDLED": str(missing)}):
+            self.assertEqual(tts.ensure_bundled_voices(), [])
+
     def test_upload_staging_install_conflict_replace_and_cancel(self):
         upload_id = tts.begin_upload()
         model_name = "en_US-demo.onnx"
@@ -251,6 +295,24 @@ class TTSCoreTests(unittest.TestCase):
         self.assertEqual(tts.configured_voice_map(loose),
                          {"id-ID": "id_ID-rudi.onnx",
                           "en-US": "en_US-amy.onnx"})
+
+    def test_unset_selection_prefers_bundled_default_voice(self):
+        folder = tts.voices_dir()
+        write_voice(folder, "en_US-aaa.onnx")
+        write_voice(folder, "id_ID-aaa.onnx")
+        write_voice(folder, tts.DEFAULT_VOICES["en-US"])
+        write_voice(folder, tts.DEFAULT_VOICES["id-ID"])
+        cfg = DummyCfg()
+        self.assertEqual(tts.selected_voice_for(cfg, "id-ID")["id"],
+                         tts.DEFAULT_VOICES["id-ID"])
+        self.assertEqual(tts.selected_voice_for(cfg, "en-US")["id"],
+                         tts.DEFAULT_VOICES["en-US"])
+        explicit = DummyCfg(tts_voice_map={"id-ID": "id_ID-aaa.onnx",
+                                           "en-US": "en_US-aaa.onnx"})
+        self.assertEqual(tts.selected_voice_for(explicit, "id-ID")["id"],
+                         "id_ID-aaa.onnx")
+        self.assertEqual(tts.selected_voice_for(explicit, "en-US")["id"],
+                         "en_US-aaa.onnx")
 
     def test_delete_voice_cleans_files_cache_and_config_map(self):
         folder = tts.voices_dir()

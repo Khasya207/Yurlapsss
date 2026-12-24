@@ -137,15 +137,17 @@ Respons status harus menunjukkan `runtime.available=true` dan engine
 
 ### Voice Indonesia dan Inggris
 
-- Buka menu **Suara** di UI → bagian **Voice Piper lokal**, lalu unggah
-  pasangan `.onnx` + `.onnx.json` untuk `id-ID` dan `en-US` (tombol unggah
-  memvalidasi nama file, bahasa, sample rate, dan ukuran).
+- Dua voice bawaan sudah dibundel di `app/tts_voices/`:
+  `id_ID-news_tts-medium` (`id-ID`) dan `en_US-lessac-medium` (`en-US`).
+  Saat backend mulai, pasangan `.onnx` + `.onnx.json` yang belum ada disalin
+  otomatis ke `/var/lib/yurlaps/tts/voices/` tanpa menimpa file pengguna.
+- Voice tambahan (opsional) dapat diunggah lewat menu **Suara** → bagian
+  **Voice Piper lokal** (tombol unggah memvalidasi nama file, bahasa, sample
+  rate, dan ukuran), atau disalin langsung ke `/var/lib/yurlaps/tts/voices/`.
 - Nama file harus diawali `id_`/`id-` untuk Indonesia atau `en_`/`en-` untuk
   Inggris dan harus cocok dengan konfigurasi JSON-nya.
-- Alternatif offline: salin pasangan file ke
-  `/var/lib/yurlaps/tts/voices/` dengan nama yang benar, lalu muat ulang
-  halaman Suara/status TTS.
-- Pilih voice per bahasa TTS (`tts_voice_map`). Bahasa antarmuka
+- Pilih voice per bahasa TTS (`tts_voice_map`). Jika belum dipilih, aplikasi
+  memakai voice bawaan masing-masing bahasa. Bahasa antarmuka
   (`ui_language`) dan bahasa TTS (`tts_language`) adalah pengaturan terpisah.
 - Tombol **Tes** memutar contoh singkat; bila Piper gagal, browser hanya
   memakai fallback suara browser yang locale-nya cocok. Untuk operasi penuh

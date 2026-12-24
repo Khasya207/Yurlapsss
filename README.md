@@ -43,6 +43,7 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   status noise relatif terhadap sinyal, status gain, diagnostik perangkat, dan
   passing log.
 - **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
+  Piper lokal offline dua bahasa dengan voice bawaan Indonesia dan Inggris
   berurutan, posisi Grid, lap, last lap, finish, best lap global, waktu habis,
   dan sisa waktu 5 menit/1 menit/30 detik/10 detik.
 

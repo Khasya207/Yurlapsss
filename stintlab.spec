@@ -12,13 +12,13 @@ from PyInstaller.utils.hooks import collect_submodules
 hidden = collect_submodules("zmq") + [
     "app.main", "app.native", "app.desktop", "app.webapp", "app.cloud", "app.cloud_credentials", "app.cloud_entities",
         "app.member_sync", "app.race_upload", "app.club", "app.race_report", "app.race_results", "app.decoder", "app.online",
-    "app.decoder_manager", "app.devices", "app.updater", "app.net", "app.native",
+    "app.decoder_manager", "app.devices", "app.updater", "app.net", "app.native", "app.tts",
 ]
 
 # Komponen pihak ketiga (lihat tools/fetch_vendor.py):
 #   vendor/win/zadig.exe        -> pemasang driver WinUSB (libwdi, GPL-3.0)
 #   vendor/decoder/*.exe       -> YurLapsDecoder + DLL (dibangun CI dari decoder/native)
-datas = [("app/static", "app/static"), ("assets", "assets")]
+datas = [("app/static", "app/static"), ("app/tts_voices", "app/tts_voices"), ("assets", "assets")]
 for extra in ("vendor/win", "vendor/decoder"):
     if os.path.isdir(extra):
         datas.append((extra, extra))

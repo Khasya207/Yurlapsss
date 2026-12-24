@@ -39,6 +39,7 @@ from .net import lan_ips
 from .online import OnlineSync
 from .updater import Updater
 from .storage import Storage
+from .tts import ensure_bundled_voices
 from .webapp import AppContext, EventBus, start_server
 
 BANNER = r"""
@@ -62,6 +63,12 @@ class YurLaps:
         if args.endpoint:
             self.cfg.zmq_endpoint = args.endpoint
 
+        self._tts_seed_error: Exception | None = None
+        try:
+            ensure_bundled_voices()
+        except Exception as exc:
+            self._tts_seed_error = exc
+
         self.bus = EventBus()
         self.storage = Storage()
         self.engine = Engine(self.cfg, storage=self.storage,
@@ -77,6 +84,9 @@ class YurLaps:
 
         # bus juga menerima log/event dari engine
         self.engine.log("info", f"{APP_NAME} v{APP_VERSION} · data: {default_data_dir()}")
+        if self._tts_seed_error is not None:
+            self.engine.log("warn", "Gagal menyiapkan voice Piper bawaan: "
+                            f"{self._tts_seed_error}")
 
     # ------------------------------------------------------------------
     def start(self) -> tuple[str, int]:

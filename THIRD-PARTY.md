@@ -13,6 +13,8 @@ berkas lisensi OpenStint maupun RC Hourglass yang disalin.
 | **ZeroMQ / libzmq** | https://zeromq.org/ | MPL-2.0 | Kanal data decoder ke engine pada `tcp://127.0.0.1:5556`. |
 | **Zadig** (opsional) | https://github.com/pbatard/libwdi | GPL-3.0 | Alat GUI manual untuk memasang driver WinUSB, hanya dibundel bila `tools/fetch_vendor.py` dijalankan. |
 | **wdi-simple / libwdi** | https://github.com/pbatard/libwdi | LGPL-3.0 | CLI pemasang driver WinUSB. Dibangun CI dari libwdi v1.5.1 dan dibundel sebagai `vendor/win/wdi-simple.exe`. |
+| **Piper voice `id_ID-news_tts-medium`** | https://huggingface.co/rhasspy/piper-voices/tree/main/id/id_ID/news_tts/medium | CC BY-NC-SA 4.0 (non-komersial) | Voice TTS Indonesia bawaan di `app/tts_voices/`; atribusi & model card ikut disertakan. |
+| **Piper voice `en_US-lessac-medium`** | https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium | Lisensi dataset Lessac Blizzard 2013 | Voice TTS Inggris AS bawaan di `app/tts_voices/`; atribusi & model card ikut disertakan. |
 
 ## Pemberitahuan distribusi
 
