@@ -113,6 +113,35 @@ class RulesTests(unittest.TestCase):
         with self.assertRaises(ChampionshipError):
             normalize_rules({"points_mode": "nonsense"})
 
+    def test_points_table_validation_and_auto_direction(self):
+        # Position mode always follows the table, ignoring a stale direction.
+        rules = normalize_rules({"points_mode": "event_position",
+                                 "points_table": [10, 8, 6],
+                                 "direction": "low"})
+        self.assertEqual(rules["direction"], "high")
+        rules = normalize_rules({"points_mode": "event_position",
+                                 "points_table": "0, 2, 3, 4",
+                                 "direction": "high"})
+        self.assertEqual(rules["direction"], "low")
+        # Repeated values inside a monotonic table are allowed.
+        self.assertEqual(
+            normalize_rules({"points_table": [10, 10, 8]})["direction"],
+            "high")
+        self.assertEqual(normalize_rules({})["direction"], "high")
+        for bad in ([10, 8, 12], [5, 5, 5], [-1, 2, 3], [1] * 201):
+            with self.assertRaises(ChampionshipError):
+                normalize_rules({"points_mode": "event_position",
+                                 "points_table": bad})
+        with self.assertRaises(ChampionshipError):
+            normalize_rules({"points_mode": "event_points",
+                             "points_table": [10, -1]})
+        # Total poin mode keeps its explicit direction and any valid table.
+        points = normalize_rules({"points_mode": "event_points",
+                                  "points_table": [5, 1, 3],
+                                  "direction": "low"})
+        self.assertEqual(points["direction"], "low")
+        self.assertEqual(points["points_table"], [5.0, 1.0, 3.0])
+
     def test_per_class_override_inherits_default_and_unknown_types_ignored(self):
         document = normalize_championship({
             "id": "champ-rules", "name": "Rules",
@@ -326,6 +355,92 @@ class ScoringTests(ChampionshipFixture):
         self.assertEqual(len(guests), 2)
         self.assertTrue(all(row["guest"] for row in guests))
         self.assertTrue(all(row["points"] == 1 for row in guests))
+
+    def test_ties_after_tie_breakers_share_official_position_and_gap(self):
+        self.add_event("ev1", "Round 1", "2026-01-01", [
+            {"id": "a", "class_id": "c1", "account_id": "acc-a", "name": "Alpha"},
+            {"id": "b", "class_id": "c1", "account_id": "acc-b", "name": "Beta"},
+            {"id": "c", "class_id": "c1", "account_id": "acc-c", "name": "Gamma"},
+        ], {"c1": [{"entry_id": "a", "position": 1},
+                   {"entry_id": "b", "position": 2},
+                   {"entry_id": "c", "position": 3}]},
+            championship_id="champ-1")
+        self.add_event("ev2", "Round 2", "2026-02-01", [
+            {"id": "a", "class_id": "c1", "account_id": "acc-a", "name": "Alpha"},
+            {"id": "b", "class_id": "c1", "account_id": "acc-b", "name": "Beta"},
+            {"id": "c", "class_id": "c1", "account_id": "acc-c", "name": "Gamma"},
+        ], {"c1": [{"entry_id": "b", "position": 1},
+                   {"entry_id": "a", "position": 2},
+                   {"entry_id": "c", "position": 3}]},
+            championship_id="champ-1")
+        # Every tie-breaker is equal for Alpha and Beta: best round points
+        # (5), wins (1), best finish (1), and best lap (10100 ms).  Identity
+        # only orders the table deterministically and must not split the tie.
+        document = self.champ(tie_break=["points", "wins", "best_finish",
+                                         "best_lap"])
+        matrix = self.standings(document)["matrix"]
+        rows = {row["name"]: row for row in matrix}
+        self.assertEqual([row["name"] for row in matrix],
+                         ["Alpha", "Beta", "Gamma"])
+        for name in ("Alpha", "Beta"):
+            self.assertEqual(rows[name]["points"], 8)
+            self.assertEqual(rows[name]["officialPosition"], 1)
+            self.assertEqual(rows[name]["position"], 1)
+            self.assertEqual(rows[name]["gap"], 0)
+        gamma = rows["Gamma"]
+        self.assertEqual(gamma["points"], 2)
+        self.assertEqual(gamma["officialPosition"], 3)
+        self.assertEqual(gamma["position"], 3)
+        self.assertEqual(gamma["gap"], 6)
+
+        # A criterion that actually differs (qualifying seed order) splits
+        # the tie into normal sequential positions.
+        split = self.champ(tie_break=["points", "wins", "best_finish",
+                                      "best_lap", "seed"])
+        split_rows = {row["name"]: row
+                      for row in self.standings(split)["matrix"]}
+        self.assertEqual(split_rows["Alpha"]["officialPosition"], 1)
+        self.assertEqual(split_rows["Beta"]["officialPosition"], 2)
+        self.assertEqual(split_rows["Gamma"]["officialPosition"], 3)
+        self.assertEqual(split_rows["Beta"]["gap"], 0)
+
+    def test_event_points_ties_share_position_in_low_direction(self):
+        self.add_event("ev1", "Round 1", "2026-01-01", [
+            {"id": "a", "class_id": "c1", "account_id": "acc-a", "name": "Alpha"},
+            {"id": "b", "class_id": "c1", "account_id": "acc-b", "name": "Beta"},
+            {"id": "c", "class_id": "c1", "account_id": "acc-c", "name": "Gamma"},
+        ], {"c1": [{"entry_id": "a", "position": 1},
+                   {"entry_id": "b", "position": 2},
+                   {"entry_id": "c", "position": 3}]},
+            championship_id="champ-1")
+        self.add_event("ev2", "Round 2", "2026-02-01", [
+            {"id": "a", "class_id": "c1", "account_id": "acc-a", "name": "Alpha"},
+            {"id": "b", "class_id": "c1", "account_id": "acc-b", "name": "Beta"},
+            {"id": "c", "class_id": "c1", "account_id": "acc-c", "name": "Gamma"},
+        ], {"c1": [{"entry_id": "b", "position": 1},
+                   {"entry_id": "a", "position": 2},
+                   {"entry_id": "c", "position": 3}]},
+            championship_id="champ-1")
+        document = self.store.save_championship({
+            "id": "champ-1", "name": "Series", "club_id": "club-1",
+            "classes": [{"id": "c1", "name": "Buggy"}],
+            "rules": {"default": {
+                "points_mode": "event_points", "direction": "low",
+                "tie_break": ["points", "wins", "best_finish", "best_lap"],
+            }},
+        })
+        matrix = self.standings(document)["matrix"]
+        rows = {row["name"]: row for row in matrix}
+        # IFMAR 0 totals: Alpha 0+2=2, Beta 2+0=2, Gamma 3+3=6.
+        self.assertEqual([row["name"] for row in matrix],
+                         ["Alpha", "Beta", "Gamma"])
+        for name in ("Alpha", "Beta"):
+            self.assertEqual(rows[name]["points"], 2)
+            self.assertEqual(rows[name]["officialPosition"], 1)
+            self.assertEqual(rows[name]["gap"], 0)
+        self.assertEqual(rows["Gamma"]["points"], 6)
+        self.assertEqual(rows["Gamma"]["officialPosition"], 3)
+        self.assertEqual(rows["Gamma"]["gap"], 4)
 
     def test_only_final_non_archived_linked_events_count(self):
         self.add_event("ev1", "Final", "2026-01-01", [

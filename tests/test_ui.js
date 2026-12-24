@@ -103,25 +103,25 @@ test('repeated snapshots do not replay countdown, laps or finish',async()=>{
  const h=harness({announce_lap:true});await settle();
  const race={session_id:'one',events:[{id:1,kind:'countdown',value:5},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1},{id:3,kind:'driver_finish',tts_name:'Irul',position:1}]};
  h.sound.processEvents(race);h.sound.processEvents(race);h.sound.processEvents(race);
- assert.deepEqual(h.drain(),['lima','Irul lap 1','Irul finis']);
- h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='tiga').length,1);
+ assert.deepEqual(h.drain(),['five','Irul lap 1','Irul finished']);
+ h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='three').length,1);
 });
 test('new global record is retained until Nth global lap even when that lap is not best',async()=>{
  const h=harness({announce_best_lap_mode:'interval',announce_best_lap_every:3});await settle();
  const events=[{id:1,kind:'best_lap',tts_name:'Irul',lap_ms:10500,global_lap:1},{id:2,kind:'lap',global_lap:1},{id:3,kind:'lap',global_lap:2}];
  h.sound.processEvents({session_id:'one',events});assert.equal(h.spoken.length,0);
- events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul lap tercepat 10,500 detik']);
+ events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul best lap 10.500 seconds']);
  events.push({id:5,kind:'lap',global_lap:6});h.sound.processEvents({session_id:'one',events});assert.equal(h.drain().length,1);
 });
 test('last lap and finish suppress normal lap speech and GO sounds a horn',async()=>{
  const h=harness({announce_lap:true,announce_last_lap:true});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'go'},{id:2,kind:'last_lap',tts_name:'Irul'},{id:3,kind:'lap',tts_name:'Irul',lap:9,last_lap:true},{id:4,kind:'driver_finish',tts_name:'Irul'},{id:5,kind:'lap',tts_name:'Irul',lap:10,finished:true}]});
- assert.equal(h.tones.length,3);assert.deepEqual(h.drain(),['Irul lap terakhir','Irul finis']);
+ assert.equal(h.tones.length,3);assert.deepEqual(h.drain(),['Irul last lap','Irul finished']);
 });
 test('position mode uses only crossing driver; missing TTS is never fabricated',async()=>{
  const h=harness({announce_position_mode:'passing'});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'driver_passing',tts_name:'Irul',position:2},{id:2,kind:'position_change',tts_name:'Budi',position:3},{id:3,kind:'driver_finish',name:'Account without TTS',position:1}]});
- assert.deepEqual(h.drain(),['Irul posisi 2']);
+ assert.deepEqual(h.drain(),['Irul position 2']);
 });
 test('first passing announces only for staggered manual, never for grid or staggered auto',async()=>{
  const grid=harness();await settle();
@@ -151,7 +151,7 @@ test('time up and remaining scope respect first-started filter and disabled stat
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:60000,first_started:true},
   {id:2,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000,first_started:false},
   {id:3,kind:'time_up',tts_name:'Budi'}]});
- assert.deepEqual(h.drain(),['Irul sisa 1 menit','Budi waktu habis']);
+ assert.deepEqual(h.drain(),['Irul 1 minute remaining','Budi time is up']);
  const off=harness({announce_time_up:false,announce_remaining_scope:'off'});await settle();
  off.sound.processEvents({session_id:'one',cfg:{start_mode:'grid'},events:[
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:10000},{id:2,kind:'time_up'}]});
@@ -212,8 +212,8 @@ test('TTS resumes a paused speech engine on drain and from the watchdog',async()
  assert.equal(h.synth.resumeCalls,2);
  assert.equal(h.synth.paused,false);
 });
-const settleLong=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
-test('Indonesian TTS mode stays fully Indonesian with no mixed English phrases',async()=>{
+const settleLong=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
+test('legacy Indonesian TTS setting still speaks English only with no mixed Indonesian phrases',async()=>{
  const h=harness({tts_language:'id-ID',announce_lap:true,announce_position_mode:'passing',
   announce_best_lap_mode:'immediate',announce_last_lap:true,announce_finish:true,
   announce_time_up:true,announce_remaining_scope:'all',announce_practice_lap:true});await settle();
@@ -228,17 +228,17 @@ test('Indonesian TTS mode stays fully Indonesian with no mixed English phrases',
   {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
  ]});
  const lines=h.drain();
- assert.deepEqual(lines,['lima','Budi posisi 2 lap 1','Budi lap tercepat 10,500 detik',
-  'Budi posisi 1 lap terakhir','Budi finis','Budi waktu habis','Budi sisa 1 menit',
-  'Balapan selesai','Budi posisi 1','Irul posisi 2']);
+ assert.deepEqual(lines,['five','Budi position 2 lap 1','Budi best lap 10.500 seconds',
+  'Budi position 1 last lap','Budi finished','Budi time is up','Budi 1 minute remaining',
+  'Race finished','Budi position 1','Irul position 2']);
+ for(const line of lines)assert.doesNotMatch(line,/\b(detik|tercepat|posisi|finis|selesai|habis|sisa|menit|nol|satu|dua|tiga|empat|lima)\b/i,line);
  const changed=harness({tts_language:'id-ID',announce_position_mode:'changed'});await settle();
  changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
- assert.deepEqual(changed.drain(),['Budi posisi 3']);
- for(const line of lines)assert.doesNotMatch(line,/\b(best|last|position|remaining|seconds?|minutes?|finished|finish|time is up|race finished)\b/i,line);
+ assert.deepEqual(changed.drain(),['Budi position 3']);
  const practice=harness({tts_language:'id-ID'});await settle();
  practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
- assert.deepEqual(practice.drain(),['Budi lap 10,500 detik','Waktu latihan habis']);
+ assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
 });
 test('English TTS mode stays fully English with no mixed Indonesian phrases',async()=>{
  const h=harness({tts_language:'en-US',announce_lap:true,announce_position_mode:'passing',
@@ -267,31 +267,35 @@ test('English TTS mode stays fully English with no mixed Indonesian phrases',asy
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
  assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
 });
-function piperHarness(options={}){
+function kokoroHarness(options={}){
  const nodes=new Map(),spoken=[],tones=[],ttsRequests=[],audioCreated=[],apiCalls=[],intervals=[],revoked=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
  class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
  class ES{constructor(){this.onmessage=null;}}
- const synth={speaking:false,pending:false,paused:false,getVoices:()=>options.voices||[],
-  speak(u){spoken.push(u);this.speaking=true;},cancel(){this.speaking=false;},resume(){this.paused=false;}};
  const settings=Object.assign({sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
-  tts_rate:1,tts_voice:'',tts_voice_map:{},tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
+  tts_rate:1,tts_voice:'af_heart',tts_language:'en-US',beep_volume:.6,beep_duration_ms:80,
   horn_enabled:true,horn_file:'builtin'},options.settings||{});
  const voices=options.voicesList||[
-  {id:'id_ID-sample.onnx',name:'id_ID-sample',language:'id-ID',language_name:'Indonesia',size:5000000,sample_rate:22050},
-  {id:'en_US-sample.onnx',name:'en_US-sample',language:'en-US',language_name:'English',size:4000000,sample_rate:22050}
+  {id:'af_heart',name:'Heart',gender:'female',language:'en-US',language_name:'English',default:true},
+  {id:'af_bella',name:'Bella',gender:'female',language:'en-US',language_name:'English',default:false},
+  {id:'am_michael',name:'Michael',gender:'male',language:'en-US',language_name:'English',default:false}
  ];
- const status=options.status||{ok:true,runtime:{available:true,engine:'python:piper_tts'},voices,
-  languages:{'id-ID':{name:'Indonesia',voices:voices.filter(v=>v.language==='id-ID')},'en-US':{name:'English',voices:voices.filter(v=>v.language==='en-US')}},
-  selected:{'id-ID':'id_ID-sample.onnx','en-US':'en_US-sample.onnx'},voice_map:{'id-ID':'','en-US':''}};
- const synthFetch=options.fetchImpl||(async(url,init)=>{ttsRequests.push({url,init});
-  return {ok:true,status:200,blob:async()=>({size:9000,type:'audio/wav'})};});
- const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/synthesize'))return synthFetch(url,init);throw new Error('unexpected fetch '+url);};
+ const status=options.status||{language:'en-US',
+  runtime:{available:true,module:'kokoro_onnx',model:'kokoro-v1.0.int8.onnx',voices:'voices-v1.0.bin',detail:''},
+  voices,default_voice:'af_heart',selected:settings.tts_voice||'af_heart'};
+ const browserVoices=options.browserVoices||[];
+ const synth={speaking:false,pending:false,paused:false,getVoices:()=>browserVoices,
+  speak(u){spoken.push(u);this.speaking=true;},cancel(){this.speaking=false;},resume(){this.paused=false;}};
+ const fetchImpl=options.fetchImpl||(async(url,init)=>{
+  ttsRequests.push({url,init});
+  return {ok:true,status:200,blob:async()=>({size:9000,type:'audio/wav'})};
+ });
+ const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/synthesize'))return fetchImpl(url,init);throw new Error('unexpected fetch '+url);};
  class FakeAudio{constructor(src){this.src=String(src);this.volume=1;this.played=0;audioCreated.push(this);}
   play(){this.played++;return Promise.resolve();}pause(){}}
- const URLStub={createObjectURL(){return 'blob:tts-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
+ const URLStub={createObjectURL(){return 'blob:kokoro-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
  const context={console,URLSearchParams,Map,Set,Promise,Number,Math,Error,String,Date,Array,Object,
   SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
   document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},
@@ -301,75 +305,101 @@ function piperHarness(options={}){
   YurLapsUI:{api:async(url,body)=>{apiCalls.push([url,body]);
    if(url==='/api/sound/settings')return {settings};
    if(url==='/api/tts/status')return status;
+   if(url==='/api/settings')return {ok:true};
    return {race:{session_id:'warmup',events:[]}};
   }}};
  context.speechSynthesis=synth;
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
  return {context,nodes,get,ttsRequests,audioCreated,apiCalls,spoken,tones,status,revoked,intervals,sound:context.window.YurLapsSound};
 }
-test('Piper TTS renders voices, plays queued WAVs, caches blobs and switches per language',async()=>{
- const h=piperHarness();await settleLong();
- assert.match(h.nodes.get('piperStatus').textContent,/Piper siap/);
- assert.match(h.nodes.get('piperStatus').textContent,/2 voice/);
- const list=h.nodes.get('piperVoiceList');
- assert.match(list.innerHTML,/id_ID-sample/);
- assert.match(list.innerHTML,/en_US-sample/);
- assert.match(list.innerHTML,/data-voice-preview="id_ID-sample\.onnx"/);
- assert.match(list.innerHTML,/data-voice-delete="en_US-sample\.onnx"/);
+test('Kokoro TTS renders English voices, plays cached WAVs, and switches the saved voice',async()=>{
+ const h=kokoroHarness({settings:{tts_voice:'af_bella'}});await settleLong();
+ assert.equal(h.nodes.get('kokoroStatus').textContent,'Kokoro siap · 3 voice');
+ assert.equal(h.nodes.get('soundLanguage').value,'English (en-US)');
  const voiceSelect=h.nodes.get('soundVoice');
- assert.equal(voiceSelect.value,'id_ID-sample.onnx');
- assert.deepEqual(voiceSelect.__children.map(o=>o.value),['id_ID-sample.onnx']);
- h.nodes.get('soundLanguage').value='en-US';
- h.nodes.get('soundLanguage').handlers.change();
- assert.equal(voiceSelect.value,'en_US-sample.onnx');
- assert.deepEqual(voiceSelect.__children.map(o=>o.value),['en_US-sample.onnx']);
- h.sound.say('lima','id-ID');
+ assert.equal(voiceSelect.value,'af_bella');
+ assert.deepEqual(voiceSelect.__children.map(o=>o.value),['af_heart','af_bella','am_michael']);
+ assert.match(voiceSelect.__children[0].textContent,/Heart · af_heart · en-US/);
+ voiceSelect.value='am_michael';
+ await voiceSelect.handlers.change();
+ assert.deepEqual(h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>JSON.parse(JSON.stringify(body))),
+  [{tts_voice:'am_michael'}]);
+ assert.equal(voiceSelect.value,'am_michael');
+ h.sound.say('Budi lap 1');
  await settleLong();
  assert.equal(h.ttsRequests.length,1);
  assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
- assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'lima',language:'id-ID'});
+ assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),
+  {text:'Budi lap 1',language:'en-US',voice:'am_michael'});
  assert.equal(h.audioCreated.length,1);
  assert.equal(h.audioCreated[0].played,1);
- h.sound.say('lima','id-ID');
+ h.sound.say('Budi lap 1');
  await settleLong();
  assert.equal(h.ttsRequests.length,1,'second copy waits in the FIFO queue');
  assert.equal(h.audioCreated.length,1);
  h.audioCreated[0].onended();
  await settleLong();
  assert.equal(h.audioCreated.length,2);
- assert.equal(h.ttsRequests.length,1,'cached Piper WAV avoids a second request');
- assert.equal(h.spoken.length,0,'Piper playback never uses browser speech');
+ assert.equal(h.ttsRequests.length,1,'cached Kokoro WAV avoids a second request');
+ assert.equal(h.spoken.length,0,'Kokoro playback never uses browser speech');
  h.audioCreated[1].onended();
  await settleLong();
  assert.ok(h.revoked.length>=2);
-});
-test('Piper failure falls back to browser speech with only a matching-locale voice',async()=>{
- const voices=[{name:'English US',lang:'en-US'},{name:'Indo ID',lang:'id-ID'}];
- let calls=0;
- const h=piperHarness({voices,fetchImpl:async()=>{calls++;throw new Error('offline');}});
+ h.nodes.get('soundTest').handlers.click();
  await settleLong();
- h.sound.say('halo','id-ID');
+ assert.equal(h.ttsRequests.length,2);
+ assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),
+  {text:'YurLaps sound test',language:'en-US',voice:'am_michael'});
+});
+test('Kokoro failure falls back to English browser speech and legacy settings stay English',async()=>{
+ let calls=0;
+ const h=kokoroHarness({browserVoices:[{name:'Indo ID',lang:'id-ID'},{name:'English US',lang:'en_US'},{name:'English UK',lang:'en-GB'}],
+  settings:{tts_voice:'',tts_language:'id-ID',tts_voice_map:{'id-ID':'legacy'}},
+  fetchImpl:async()=>{calls++;throw new Error('offline');}});
+ await settleLong();
+ assert.equal(h.nodes.get('soundVoice').value,'af_heart');
+ h.sound.say('halo');
  await settleLong();
  assert.equal(calls,1);
  assert.equal(h.spoken.length,1);
  assert.equal(h.spoken[0].text,'halo');
- assert.equal(h.spoken[0].lang,'id-ID');
- assert.equal(h.spoken[0].voice.name,'Indo ID');
- const onlyEn=piperHarness({voices:[{name:'English US',lang:'en-US'}],fetchImpl:async()=>{throw new Error('down');}});
+ assert.equal(h.spoken[0].lang,'en-US');
+ assert.equal(h.spoken[0].voice.name,'English US');
+ h.nodes.get('soundRate').value='1.2';
+ await h.nodes.get('soundRate').handlers.change();
+ const saved=h.apiCalls.filter(([url])=>url==='/api/settings');
+ assert.equal(saved.length,1);
+ assert.equal(saved[0][1].tts_language,'en-US');
+ assert.equal(saved[0][1].tts_voice,'af_heart');
+ assert.equal('tts_voice_map' in saved[0][1],false);
+ const onlyId=kokoroHarness({browserVoices:[{name:'Indo ID',lang:'id-ID'}],
+  fetchImpl:async()=>{throw new Error('down');}});
  await settleLong();
- onlyEn.sound.say('halo','id-ID');
+ onlyId.sound.say('halo');
  await settleLong();
- assert.equal(onlyEn.spoken.length,1);
- assert.equal(onlyEn.spoken[0].lang,'id-ID');
- assert.equal(onlyEn.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
+ assert.equal(onlyId.spoken.length,1);
+ assert.equal(onlyId.spoken[0].lang,'en-US');
+ assert.equal(onlyId.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
 });
-test('sound page exposes Piper voice management controls',()=>{
+test('Kokoro unavailable status is plain and never unlocks another TTS language',async()=>{
+ const h=kokoroHarness({status:{language:'en-US',
+  runtime:{available:false,detail:'Kokoro belum terpasang'},voices:[],default_voice:'',selected:''}});
+ await settleLong();
+ assert.equal(h.nodes.get('kokoroStatus').textContent,'Kokoro belum terpasang');
+ assert.equal(h.nodes.get('soundLanguage').value,'English (en-US)');
+ assert.equal(h.nodes.get('soundVoice').value,'af_heart');
+ assert.equal(h.nodes.get('soundVoice').disabled,false);
+});
+test('sound page exposes Kokoro voice controls without Piper management',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage','soundVoice','soundLanguage'])
+ for(const id of ['kokoroStatus','soundVoice','soundLanguage','soundTest','soundAudioState','soundSaved'])
   assert.match(html,new RegExp(`id="${id}"`));
- assert.match(html,/Voice Piper lokal/);
- assert.match(html,/Piper adalah mesin TTS lokal dan offline/);
- assert.match(html,/id_ID-sample\.onnx/);
+ assert.match(html,/Voice Kokoro/);
+ assert.match(html,/Kokoro TTS lokal/);
+ assert.match(html,/id="soundLanguage"[^>]*readonly/);
+ for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage'])
+  assert.doesNotMatch(html,new RegExp(`id="${id}"`));
+ assert.doesNotMatch(html,/Voice Piper|Piper adalah mesin TTS|voice Piper/);
 });
 function functionText(source,name){let start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);if(start>=6&&source.slice(start-6,start)==='async ')start-=6;const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
@@ -395,6 +425,34 @@ test('signal quality renders as a percent score and RSSI never becomes one',()=>
  assert.match(html,/Kualitas sinyal/);
  assert.doesNotMatch(html,/Sinyal penerima <span>dBFS/);
  assert.doesNotMatch(html,/RSSI/);
+});
+test('decoder overview keeps technical diagnostics behind optional details',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const detailsStart=html.indexOf('id="decoderDetails"');
+ assert.ok(detailsStart>=0,'decoder technical details exists');
+ assert.match(html,/id="decoderDetails"[^>]*>[\s\S]*?<summary>Detail teknis decoder<\/summary>/);
+ const detailsEnd=html.indexOf('</details>',detailsStart);
+ assert.ok(detailsEnd>detailsStart);
+ const details=html.slice(detailsStart,detailsEnd);
+ for(const id of ['decSignalSource','decNoise','decNoiseStable','decDiagnostic',
+   'decSelectedSerial','driverService','noiseChart','decTimingBody'])
+  assert.ok(details.includes(`id="${id}"`),`${id} lives inside optional details`);
+ for(const id of ['decLed','decSignal','decSignalLabel','decSignalBar','decGain',
+   'decGainState','decRate'])
+  assert.ok(html.includes(`id="${id}"`)&&!details.includes(`id="${id}"`),`${id} stays in the plain overview`);
+ const logBody=html.indexOf('id="decLogBody"');
+ const mainTable=logBody<0?'':html.slice(html.lastIndexOf('<table',logBody),html.indexOf('</table>',logBody)+8);
+ assert.ok(mainTable,'main passing table exists');
+ const mainHeads=[...mainTable.matchAll(/<th(?=\s|>)[^>]*>([\s\S]*?)<\/th>/g)].map(m=>m[1].trim());
+ assert.deepEqual(mainHeads,['Transponder','Pembalap','Kualitas sinyal']);
+ assert.doesNotMatch(mainTable,/RSSI|Hit|Timestamp/);
+ assert.match(details,/<th[^>]*>Transponder<\/th>[\s\S]*?<th[^>]*>Hit<\/th>[\s\S]*?Passing · µs[\s\S]*?Timestamp · ms/);
+ const card=html.slice(html.indexOf('id="driverCard"'),html.indexOf('id="decSerialList"'));
+ assert.match(card,/id="driverTitle"/);
+ assert.match(card,/id="driverMessage"/);
+ assert.match(card,/id="btnDriverCheck"/);
+ assert.match(card,/id="btnDriverInstall"[^>]*hidden/);
+ assert.doesNotMatch(card,/id="driverService"/);
 });
 test('race log shows the signal score instead of an RSSI column',async()=>{
  const h=appHarness({log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,
@@ -426,7 +484,7 @@ function appHarness(overrides={},options={}){
  const driverDefault={present:true,status:'ok',driver_ok:true,can_install:true,
   install_reason:'siap',message:'Driver WinUSB siap.',service:'WinUSB'};
  let currentDevice=clone(options.device||driverDefault);
- const driverInstalls=[],redetects=[];
+ const driverInstalls=[],redetects=[],stageLapCalls=[];
  const fetch=async(url,opts={})=>{const route=url.split('?')[0];calls.push(route);let data={ok:true};
   const body=opts.body?JSON.parse(opts.body):{};
   if(route==='/api/club/bootstrap')Object.assign(data,{club:{name:'Club'},tracks:[now.track],members:[],presets:[{id:'p',name:'Final'}],race:clone(now)});
@@ -436,6 +494,9 @@ function appHarness(overrides={},options={}){
   else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};
   else if(route==='/api/races')data.races=[];
   else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[],device:clone(currentDevice)};
+  else if(route==='/api/event/stage-laps'){stageLapCalls.push(url);
+   const fixture=typeof options.stageLaps==='function'?options.stageLaps(url):options.stageLaps;
+   data=clone(fixture||{ok:true,laps:[],board:[],warnings:[],can_correct:false,can_undo:false,reason:''});}
   else if(route==='/api/device/install-driver'){driverInstalls.push(body);
    currentDevice=clone(options.afterInstall||driverDefault);
    data={ok:true,message:'Driver WinUSB berhasil dipasang.',device:clone(currentDevice)};}
@@ -456,7 +517,7 @@ function appHarness(overrides={},options={}){
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(options.source||quick,context);
- return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,getRace:()=>now,context};
+ return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -720,6 +781,102 @@ test('Event stage cards explain when each session can still be corrected',()=>{
  assert.match(css,/\.ev-stage-correction\.open/);
  assert.match(css,/\.ev-stage-correction\.locked/);
 });
+test('Event Sesi stored stages expose per-driver lap drilldown without exposing active or review stages',async()=>{
+ const event={id:'ev-sesi',name:'Smoke Event',status:'running',results_state:'live',
+  classes:[{id:'c1',name:'1/10 Buggy'}],
+  entries:[
+   {id:'e1',class_id:'c1',name:'Driver One',nick:'Irul',transponder:'101',status:'checked_in'},
+   {id:'e2',class_id:'c1',name:'Driver Two',nick:'Budi',transponder:'102',status:'checked_in'}
+  ],
+  format:{phases:[{id:'q',kind:'qualifying',name:'Kualifikasi',groups:{count:1,max:6,min:1}}]},
+  stages:[
+   {id:'st-saved',phase_id:'q',kind:'qualifying',round:1,group:'A',sequence:1,
+    class_id:'c1',name:'Kualifikasi 1',status:'saved',entry_ids:['e1','e2']},
+   {id:'st-locked',phase_id:'q',kind:'qualifying',round:2,group:'A',sequence:2,
+    class_id:'c1',name:'Kualifikasi 2',status:'locked',entry_ids:['e1','e2']},
+   {id:'st-review',phase_id:'q',kind:'qualifying',round:3,group:'A',sequence:3,
+    class_id:'c1',name:'Kualifikasi 3',status:'review',entry_ids:['e1','e2']},
+   {id:'st-active',phase_id:'q',kind:'qualifying',round:4,group:'A',sequence:4,
+    class_id:'c1',name:'Kualifikasi 4',status:'active',entry_ids:['e1','e2']}
+  ]};
+ const board=[
+  {uid:'e1',nick:'Irul',name:'Driver One',laps:[10500,11000],
+   lap_meta:[{id:1,source:'decoder',valid:true,reviewed:false},
+             {id:2,source:'estimated',valid:false,reviewed:true}],
+   n_lap:2,real_laps:1,synthetic_laps:1,best_ms:10500,pos:1,no:1},
+  {uid:'e2',nick:'Budi',name:'Driver Two',laps:[],lap_meta:[],
+   n_lap:0,real_laps:0,synthetic_laps:0,best_ms:null,pos:2,no:2}
+ ];
+ const stageLaps={ok:true,laps:[
+  {id:1,event_id:'ev-sesi',stage_id:'st-saved',entry_id:'e1',lap_no:1,lap_ms:10500,
+   source:'decoder',valid:1,reviewed:0},
+  {id:2,event_id:'ev-sesi',stage_id:'st-saved',entry_id:'e1',lap_no:2,lap_ms:11000,
+   source:'estimated',valid:0,reviewed:1}
+ ],board,warnings:[],can_correct:true,can_undo:false,reason:''};
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__EVENT_SESI_TEST__={DATA,renderEventSesi,handleEventClick};\n})();');
+ const h=appHarness({},{source,stageLaps});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__EVENT_SESI_TEST__;
+ api.DATA.eventCurrent=event;
+ api.DATA.eventTab='sesi';
+ api.renderEventSesi();
+ const markup=h.nodes.get('eventTab-sesi').innerHTML;
+ assert.match(markup,/4 sesi · 2 tersimpan/);
+ assert.match(markup,/data-ev-sesi-stage="st-saved"/);
+ assert.match(markup,/data-ev-sesi-stage="st-locked"/);
+ assert.doesNotMatch(markup,/data-ev-sesi-stage="st-review"/);
+ assert.doesNotMatch(markup,/data-ev-sesi-stage="st-active"/);
+ assert.match(markup,/data-ev-sesi-stage="st-saved" data-ev-sesi-entry="e1"/);
+ assert.match(markup,/data-ev-sesi-stage="st-saved" data-ev-sesi-entry="e2"/);
+ assert.match(markup,/Lap tersimpan per driver/);
+
+ const click=(stage,entry)=>api.handleEventClick({target:{closest:()=>({
+  dataset:{evSesiStage:stage,evSesiEntry:entry}})}});
+ click('st-saved','e1');
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.stageLapCalls.length,1);
+ assert.match(h.stageLapCalls[0],/^\/api\/event\/stage-laps\?event_id=ev-sesi&stage_id=st-saved$/);
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,false);
+ assert.equal(h.nodes.get('sesiLapsTitle').textContent,'Lap tersimpan · Irul');
+ assert.equal(h.nodes.get('sesiLapsSub').textContent,'Smoke Event · Kualifikasi 1');
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/Irul/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/TP 101/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/2 lap/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/Best 10\.500/);
+ const rows=h.nodes.get('sesiLapsRows').innerHTML;
+ assert.match(rows,/L1/);
+ assert.match(rows,/10\.500/);
+ assert.match(rows,/decoder/);
+ assert.ok(rows.includes('<td>Ya</td>')&&rows.includes('>Belum<'));
+ assert.match(rows,/class="est-row"/);
+ assert.match(rows,/L2/);
+ assert.match(rows,/11\.000/);
+ assert.match(rows,/estimated/);
+ assert.ok(rows.includes('<td>Tidak</td>')&&rows.includes('>Sudah<'));
+ assert.equal(h.nodes.get('sesiLapsNote').textContent,
+  'Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.');
+ h.nodes.get('sesiLapsClose').onclick();
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,true);
+
+ click('st-saved','e2');
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.stageLapCalls.length,1,'cached stage board serves the next driver');
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,false);
+ assert.equal(h.nodes.get('sesiLapsTitle').textContent,'Lap tersimpan · Budi');
+ assert.match(h.nodes.get('sesiLapsRows').innerHTML,
+  /Belum ada lap tersimpan untuk driver ini\./);
+ for(const id of ['modalSetting','modalRegulations','modalStageEntries'])
+  h.nodes.get(id).hidden=true;
+ h.listeners.keydown[0]({key:'Escape'});
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,true);
+
+ click('st-review','e1');
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,true);
+ assert.equal(h.nodes.get('toast').textContent,
+  'Lap tersimpan tersedia setelah sesi disimpan');
+ assert.equal(h.stageLapCalls.length,1,'active/review stages never fetch stored laps');
+});
 test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
   lap_ms:30000,median_ms:10000,reviewed:false};
@@ -768,22 +925,23 @@ test('preset editor uses a timer, lap stepper, and click-to-open help',async()=>
  h.listeners.keydown[0]({key:'Escape'});
  assert.equal(h.nodes.get('modalSetting').hidden,true);
 });
-test('driver card shows a ready WinUSB state without an install action',async()=>{
+test('driver card shows a ready plain-language state without an install action',async()=>{
  const h=appHarness({status:'idle'});
  for(let i=0;i<12;i++)await settle();
  assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
- assert.equal(h.nodes.get('driverTitle').textContent,'Driver WinUSB siap');
- assert.equal(h.nodes.get('driverService').textContent,'Layanan: WinUSB');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Decoder siap dipakai');
+ assert.equal(h.nodes.get('driverMessage').textContent,'Decoder siap menerima data passing.');
+ assert.equal(h.nodes.get('driverService').textContent,'WinUSB');
  assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
  assert.equal(h.nodes.get('btnDriverCheck').disabled,false);
 });
-test('driver card installs WinUSB with one click and rechecks the device',async()=>{
+test('driver card installs the decoder driver with one click and rechecks the device',async()=>{
  const noDriver={present:true,status:'no_driver',driver_ok:false,can_install:true,
   install_reason:'siap',message:'Driver WinUSB belum terpasang.'};
  const h=appHarness({status:'idle'},{device:noDriver});
  for(let i=0;i<12;i++)await settle();
  assert.equal(h.nodes.get('driverCard').dataset.state,'warn');
- assert.equal(h.nodes.get('driverTitle').textContent,'Driver WinUSB belum terpasang');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Driver decoder belum terpasang');
  assert.match(h.nodes.get('driverMessage').textContent,/belum terpasang/);
  assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
  assert.equal(h.nodes.get('btnDriverInstall').disabled,false);
@@ -791,6 +949,7 @@ test('driver card installs WinUSB with one click and rechecks the device',async(
  const install=h.nodes.get('btnDriverInstall').onclick();
  assert.equal(h.nodes.get('modalConfirm').hidden,false);
  assert.match(h.nodes.get('confirmMessage').textContent,/UAC/);
+ assert.equal(h.nodes.get('confirmTitle').textContent,'Pasang driver decoder');
  h.nodes.get('confirmOk').onclick();
  await install;
  assert.deepEqual(h.driverInstalls,[{}]);
@@ -1192,7 +1351,9 @@ test('Championship app menu, authoring editor, publish, flyer, and Event link ar
    'function uploadChampionshipFlyer','function handleChampionshipEdit',
    'function handleChampionshipClick','data-champ-override','data-champ-publish',
    'data-champ-class-add','data-champ-class-remove','data-champ-flyer-remove',
-   'data-champ-rule="points_mode"','data-champ-rule="points_table"',
+   'data-champ-rule="points_mode"','data-champ-points-index',
+   'data-champ-points-add','data-champ-points-remove','data-champ-points-reset',
+   'function champTableDirection',
    'data-champ-rule="missing_points"','data-champ-rule="drop_worst"',
    'data-champ-rule="drop_missing"','data-champ-rule="direction"'])
   assert.ok(quick.includes(marker),`Championship UI: ${marker}`);
@@ -1211,7 +1372,7 @@ test('Championship app menu, authoring editor, publish, flyer, and Event link ar
 });
 test('Championship scoring UI normalizes rules and builds save payloads correctly',async()=>{
  const source=quick.replace(/\}\)\(\);\s*$/,
-  'window.__CHAMP_TEST__={DATA,prepareChampionshipDocument,champNormalizeRuleForUi,champRulePayload,champRuleEditorHtml,champDirectionHint};\n})();');
+  'window.__CHAMP_TEST__={DATA,prepareChampionshipDocument,champNormalizeRuleForUi,champRulePayload,champRuleEditorHtml,champDirectionHint,champTableDirection};\n})();');
  const h=appHarness({},{source});for(let i=0;i<12;i++)await settle();
  const api=h.context.window.__CHAMP_TEST__;
  const normalized=api.champNormalizeRuleForUi({points_mode:'event_points',direction:'low',drop_worst:99,drop_missing:'false',
@@ -1246,10 +1407,80 @@ test('Championship scoring UI normalizes rules and builds save payloads correctl
  assert.equal(payload.published_classes,undefined);
  const html=api.champRuleEditorHtml({},'default',payload.rules.default);
  assert.match(html,/data-champ-rule="points_mode"/);
- assert.match(html,/data-champ-rule="points_table"/);
+ assert.match(html,/data-champ-points-index="default:0"[^>]*value="10"/);
+ assert.match(html,/data-champ-points-index="default:2"[^>]*value="30"/);
+ assert.match(html,/data-champ-points-add="default"/);
+ assert.match(html,/data-champ-points-remove="default"/);
+ assert.match(html,/data-champ-points-reset="default"/);
  assert.match(html,/data-champ-rule="drop_missing"/);
  assert.match(html,/data-champ-tb-add="default"/);
  assert.match(html,/Poin kecil menang|poin kecil menang/);
+ assert.match(html,/Posisi setelah P3 memakai poin terakhir \(30\)/);
+ assert.doesNotMatch(html,/data-champ-rule="points_table"/);
+ const pointsHtml=api.champRuleEditorHtml({},'default',payload.rules.classes.c1);
+ assert.match(pointsHtml,/data-champ-rule="direction"/);
+ assert.match(pointsHtml,/Tabel poin hanya dipakai pada mode Posisi klasemen akhir Event/);
+ assert.doesNotMatch(pointsHtml,/data-champ-points-index/);
+ // Auto direction validation mirrors the backend monotonic rule.
+ assert.equal(api.champTableDirection([10,8,6,5]),'high');
+ assert.equal(api.champTableDirection([0,2,3,4]),'low');
+ assert.equal(api.champTableDirection([10,5,8]),'');
+ assert.equal(api.champTableDirection([5,5,5]),'');
+ const invalidHtml=api.champRuleEditorHtml({},'default',{points_mode:'event_position',
+  points_table:[10,5,8],tie_break:['points'],drop_missing:true});
+ assert.match(invalidHtml,/Tabel belum valid/);
+ assert.match(invalidHtml,/Tabel harus berurutan naik/);
+});
+
+test('Championship points table editor edits, adds, removes, and resets positions',async()=>{
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__CHAMP_EDIT_TEST__={DATA,renderChampionshipDetail,handleChampionshipEdit,handleChampionshipClick};\n})();');
+ const h=appHarness({},{source});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__CHAMP_EDIT_TEST__;
+ const doc={id:'champ-1',name:'Series',flyer_url:null,
+  classes:[{id:'c1',name:'Buggy'}],published_classes:{},published_standings:{},
+  rules:{default:{points_mode:'event_position',
+   points_table:[10,8,6,5,4,3,2,1],missing_points:0,drop_worst:0,
+   drop_missing:true,tie_break:['points'],direction:'high'},classes:{}},
+  revision:0};
+ Object.assign(api.DATA,{championshipCurrent:doc,championships:[],
+  championshipLinked:[],championshipStandings:{},classes:[],championshipDirty:false});
+ api.renderChampionshipDetail();
+ const rules=()=>doc.rules.default;
+ const click=d=>api.handleChampionshipClick({target:{closest:()=>({dataset:d})}});
+ const edit=(value,opts={})=>api.handleChampionshipEdit({
+  type:opts.type||'change',
+  target:{value:String(value),dataset:{champPointsIndex:opts.index||'default:0'},
+   matches:()=>false}});
+ // Edit one position and derive direction automatically.
+ edit(20);
+ assert.deepEqual([...rules().points_table],[20,8,6,5,4,3,2,1]);
+ assert.equal(rules().direction,'high');
+ // Add 5 positions continues the descending table with zero points.
+ await click({champPointsAdd:'default'});
+ assert.equal(rules().points_table.length,13);
+ assert.deepEqual([...rules().points_table.slice(8)], [0,0,0,0,0]);
+ assert.equal(rules().points_table[8],0);
+ assert.equal(rules().direction,'high');
+ // Remove 5 positions trims back to 8.
+ await click({champPointsRemove:'default'});
+ assert.equal(rules().points_table.length,8);
+ // Reset restores the default table.
+ rules().points_table=[20,25,30];
+ await click({champPointsReset:'default'});
+ assert.deepEqual([...rules().points_table],[10,8,6,5,4,3,2,1]);
+ assert.equal(rules().direction,'high');
+ // A rising (low-point) table flips direction and appends upward.
+ rules().points_table=[0,2,3];
+ edit(3,{type:'input',index:'default:2'});
+ assert.deepEqual([...rules().points_table],[0,2,3]);
+ assert.equal(rules().direction,'low');
+ await click({champPointsAdd:'default'});
+ assert.equal(rules().points_table.length,10);
+ assert.deepEqual([...rules().points_table],[0,2,3,4,5,6,7,8,9,10]);
+ assert.equal(rules().direction,'low');
+ assert.match(h.nodes.get('championshipSetup').innerHTML,
+  /data-champ-points-index="default:2"[^>]*value="3"/);
 });
 
 test('Championship list/detail renderer shows publish state, preview matrix, and Event links',()=>{
@@ -1453,36 +1684,74 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
  const exact={
   'Simpan sesi':'Save session',
   'Tanggal':'Date',
+  'Poin':'Points',
+  'Kelas':'Class',
+  'Final':'Final',
+  'Kualifikasi':'Qualifying',
   'Nama Event maksimal 120 karakter':'Event name must be at most 120 characters',
-  'Jumlah final maksimal 26':'The maximum number of finals is 26',
+  'Jumlah final maksimal 26':'Maximum number of finals is 26',
   'Total poin':'Total points',
   'Poin ronde terbaik':'Best round points',
   'Jumlah kemenangan':'Wins',
-  'Layanan lokal tidak tersedia':'Local service is unavailable'
+  'Layanan lokal tidak tersedia':'Local service is unavailable',
+  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
+  'Kokoro siap dipakai':'Kokoro is ready to use',
+  'Belum ada voice Kokoro':'No Kokoro voices yet',
+  'Decoder siap dipakai':'Decoder is ready to use',
+  'Driver decoder belum terpasang':'Decoder driver is not installed yet',
+  'Decoder belum terhubung':'Decoder not connected',
+  'Detail teknis decoder':'Decoder technical details',
+  'Jadwal sesi':'Session schedule',
+  'Belum ada sesi':'No sessions yet',
+  'Tidak ada sesi pada filter ini.':'No sessions in this filter.',
+  'Lap tersimpan per driver':'Saved laps per driver',
+  'Lihat semua lap tersimpan':'View all saved laps',
+  'Poin menurun':'Points descending',
+  'Poin menaik':'Points ascending',
+  'menurun':'descending',
+  'menaik':'ascending',
+  'Termasuk hasil yang di-drop.':'Including dropped results.'
  };
  const patterns=[
   ['^Kualifikasi ([0-9]+)$','Qualifying {1}'],
   ['^Kelas ([0-9]+)$','Class {1}'],
-  ['^Jumlah final maksimal 26$','The maximum number of finals is 26'],
-  ['^Piper siap · 1 voice$','Piper ready · 1 voice'],
-  ['^Piper siap · ([0-9]+) voice$','Piper ready · {1} voices'],
+  ['^Kokoro siap · 1 voice$','Kokoro ready · 1 voice'],
+  ['^Kokoro siap · ([0-9]+) voice$','Kokoro ready · {1} voices'],
+  ['^Menerima data passing \\(([0-9]+) terbaca\\)$','Receiving passing data ({1} read)'],
+  ['^Lap tersimpan · (.+)$','Saved laps · {1}'],
   ['^Gagal: (.+)$','Failed: {?1}'],
-  ['^Voice Piper ditambahkan: (.+)$','Piper voice added: {1}'],
-  ['^Gagal menambah voice: (.+)$','Failed to add voice: {?1}'],
-  ['^Hapus voice Piper "(.+)"\\?$','Delete Piper voice "{1}"?'],
-  ['^Gagal menghapus voice: (.+)$','Failed to delete voice: {?1}'],
-  ['^Memutar tes voice: (.+)$','Playing voice test: {1}'],
+  ['^Kokoro gagal dimuat: (.+)$','Kokoro failed to load: {1}'],
+  ['^Gagal menyiapkan aset Kokoro bawaan: (.+)$','Failed to prepare bundled Kokoro assets: {1}'],
+  ['^([0-9]+) sesi$','{1} sessions'],
+  ['^([0-9]+) tersimpan$','{1} saved'],
+  ['^([0-9]+ sesi) · ([0-9]+ tersimpan)$','{?1} · {?2}'],
+  ['^([0-9]+) peserta$','{1} entrants'],
+  ['^([0-9]+) bumper$','{1} bumpers'],
+  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
+  ['^([0-9]+) Championship$','{1} Championships'],
+  ['^([0-9]+) draft$','{1} drafts'],
+  ['^([0-9]+) kelas$','{1} classes'],
+  ['^1 kelas terbit$','1 published class'],
+  ['^([0-9]+) kelas terbit$','{1} published classes'],
+  ['^([0-9]+) Event final tertaut$','{1} linked final Events'],
+  ['^([0-9]+ kelas) · ([0-9]+ kelas terbit)$','{?1} · {?2}'],
+  ['^([0-9]+ kelas) · ([0-9]+ kelas terbit) · ([0-9]+ Event final tertaut)$','{?1} · {?2} · {?3}'],
+  ['^Urutan tampilan: (.+) (menurun|menaik)\\. Posisi resmi tidak berubah\\.$','Display order: {?1} {?2}. Official positions do not change.'],
+  ['^(.+) (menurun|menaik)$','{?1} {?2}'],
+  ['^Bahan tie-breaker memakai semua ([0-9]+) hasil, termasuk yang di-drop\\.$','Tie-breaker material uses all {1} results, including dropped ones.'],
+  ['^Termasuk hasil yang di-drop\\. (.+)$','Including dropped results. {?1}'],
   ['^Tidak ikut ronde = poin ronde terlewat: ([0-9]+(?:\\.[0-9]+)?)$','Missed round = {1} points'],
   ['^(.+) → (.+)$','{?1} → {?2}'],
   ['^([^:]+): (.+)$','{?1}: {?2}'],
   ['^(.+) maksimal ([0-9]+) karakter$','{?1} must be at most {2} characters'],
   ['^(.+) dan ([0-9]+) sesi lain$','{?1} and {2} more sessions'],
-  ['^(.+), (.+)$','{?1}, {?2}']
+  ['^(.+), (.+)$','{?1}, {?2}'],
+  ['^(.+) · (.+)$','{?1} · {?2}']
  ];
  h.i18n.setTables('en',exact,patterns);
  const cases={
   'Kelas 2: Nama Event maksimal 120 karakter':'Class 2: Event name must be at most 120 characters',
-  'Kelas 2: Jumlah final maksimal 26':'Class 2: The maximum number of finals is 26',
+  'Kelas 2: Jumlah final maksimal 26':'Class 2: Maximum number of finals is 26',
   'Kelas 2: Budi, Sari':'Class 2: Budi, Sari',
   'Budi: Sari':'Budi: Sari',
   'Kualifikasi 1, Kualifikasi 2, Final A dan 3 sesi lain':'Qualifying 1, Qualifying 2, Final A and 3 more sessions',
@@ -1495,15 +1764,23 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
   '12 Okt 2026':'12 Oct 2026',
   '25 Des 2026':'25 Dec 2026',
   '17 Agustus 2026':'17 Agustus 2026',
-  'Piper siap · 2 voice':'Piper ready · 2 voices',
+  'Kokoro siap · 2 voice':'Kokoro ready · 2 voices',
   'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
-  'Gagal menambah voice: Layanan lokal tidak tersedia':'Failed to add voice: Local service is unavailable',
-  'Voice Piper ditambahkan: en_US-amy':'Piper voice added: en_US-amy',
-  'Hapus voice Piper "en_US-amy"?':'Delete Piper voice "en_US-amy"?',
-  'Gagal menghapus voice: boom':'Failed to delete voice: boom',
-  'Memutar tes voice: en_US-amy':'Playing voice test: en_US-amy'
+  'Gagal: Kokoro gagal dimuat: boom':'Failed: Kokoro failed to load: boom',
+  'Gagal menyiapkan aset Kokoro bawaan: disk penuh':'Failed to prepare bundled Kokoro assets: disk penuh',
+  'Menerima data passing (5 terbaca)':'Receiving passing data (5 read)',
+  'Lap tersimpan · Budi':'Saved laps · Budi',
+  '3 sesi · 1 tersimpan':'3 sessions · 1 saved',
+  'Kelas 1 · Final · 6 peserta · 2 bumper · menunggu final B':'Class 1 · Final · 6 entrants · 2 bumpers · waiting for final B',
+  'Kualifikasi 1 · Kelas 1 · 8 peserta':'Qualifying 1 · Class 1 · 8 entrants',
+  'Urutan tampilan: Poin menurun. Posisi resmi tidak berubah.':'Display order: Points descending. Official positions do not change.',
+  'Urutan tampilan: Poin menaik. Posisi resmi tidak berubah.':'Display order: Points ascending. Official positions do not change.',
+  '2 Championship':'2 Championships',
+  '2 draft':'2 drafts',
+  '2 kelas · 1 kelas terbit · 2 Event final tertaut':'2 classes · 1 published class · 2 linked final Events',
+  'Termasuk hasil yang di-drop. Bahan tie-breaker memakai semua 4 hasil, termasuk yang di-drop.':'Including dropped results. Tie-breaker material uses all 4 results, including dropped ones.'
  };
- const forbidden=/\b(Gagal|Simpan|Kelas|Poin|ronde|terbaik|kemenangan|Layanan|Unggah|Hapus|Memutar|Tanggal|Mei|Agu|Okt|Des|sesi|lain|peserta|belum|tidak|wajib|maksimal|karakter|voice Piper)\b/;
+ const forbidden=/\b(Gagal|Simpan|Kelas|Poin|ronde|terbaik|kemenangan|Layanan|Hapus|Memutar|Tanggal|Mei|Agu|Okt|Des|sesi|lain|peserta|belum|tidak|wajib|maksimal|karakter|Kualifikasi|bumper|tersimpan)\b/;
  for(const [source,expected] of Object.entries(cases)){
   const translated=h.i18n.translate(source);
   assert.equal(translated,expected,source);
@@ -1517,79 +1794,362 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
  assert.equal(h.i18n.translate('Kelas 2: Nama Event maksimal 120 karakter'),'Kelas 2: Nama Event maksimal 120 karakter');
  assert.equal(h.i18n.translate('17 Agu 2026'),'17 Agu 2026');
 });
-test('i18n translates every Piper management status and dialog string',()=>{
+test('i18n translates Kokoro and shared sound status and error strings',()=>{
  const h=i18nHarness();
  h.i18n.setTables('en',{
-  'Status Piper tidak tersedia':'Piper status is unavailable',
-  'Piper belum terpasang':'Piper is not installed yet',
-  'Belum ada voice Piper untuk bahasa ini':'No Piper voice for this language yet',
-  'Belum ada voice Piper. Tambahkan pasangan file .onnx dan .onnx.json.':'No Piper voices yet. Add a matching .onnx and .onnx.json file pair.',
+  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
+  'Kokoro belum siap':'Kokoro is not ready yet',
+  'Kokoro siap dipakai':'Kokoro is ready to use',
+  'Belum ada voice Kokoro':'No Kokoro voices yet',
+  'Bahasa TTS hanya mendukung bahasa Inggris (en-US)':'TTS language only supports English (en-US)',
+  'Voice Kokoro tidak ditemukan':'Kokoro voice not found',
+  'Kokoro tidak menghasilkan audio WAV yang valid':'Kokoro did not produce valid WAV audio',
+  'Mesin Kokoro belum terpasang':'The Kokoro engine is not installed yet',
+  'Model Kokoro belum tersedia':'Kokoro model is not available yet',
+  'File voice Kokoro belum tersedia':'Kokoro voice file is not available yet',
+  'Kokoro gagal':'Kokoro failed',
+  'Kokoro audio kosong':'Kokoro audio is empty',
+  'Teks TTS kosong':'TTS text is empty',
+  'Teks TTS terlalu panjang':'TTS text is too long',
   'Tes':'Test',
   'Horn MP3 kustom tersimpan':'Custom horn MP3 saved',
   'Layanan lokal tidak tersedia':'Local service is unavailable',
-  'Unggah voice membutuhkan layanan lokal.':'Uploading a voice requires the local service.',
-  'Pilih file .onnx dan .onnx.json terlebih dahulu':'Choose the .onnx and .onnx.json files first',
-  'Mengunggah voice Piper…':'Uploading Piper voice…',
-  'ID unggahan tidak diterima':'Upload ID was not received',
-  'Voice Piper ditambahkan':'Piper voice added',
-  'Voice Piper dihapus':'Piper voice deleted',
   'Gagal memutar tes voice':'Failed to play voice test',
-  'Piper gagal; tes memakai suara browser':'Piper failed; using the browser voice for the test',
   'Tes suara YurLaps':'YurLaps sound test',
-  'Nama voice Piper tidak valid':'Invalid Piper voice name',
-  'ID unggahan voice tidak valid':'Invalid voice upload ID',
-  'Nama file voice tidak valid':'Invalid voice file name',
-  'File model Piper tidak valid':'Invalid Piper model file',
-  'Ukuran model Piper tidak valid':'Invalid Piper model size',
-  'tts_voice_map harus objek':'tts_voice_map must be an object',
-  'Bahasa pada tts_voice_map tidak valid':'Invalid language in tts_voice_map',
+  'Waktu latihan habis':'Practice time is up',
   'Nilai pengaturan tidak valid':'Invalid settings value'
  },[
-  ['^Piper siap · 1 voice$','Piper ready · 1 voice'],
-  ['^Piper siap · ([0-9]+) voice$','Piper ready · {1} voices'],
+  ['^Kokoro siap · 1 voice$','Kokoro ready · 1 voice'],
+  ['^Kokoro siap · ([0-9]+) voice$','Kokoro ready · {1} voices'],
   ['^Gagal: (.+)$','Failed: {?1}'],
-  ['^Unggah gagal \\(([0-9]+)\\)$','Upload failed ({1})'],
-  ['^Gagal menambah voice: (.+)$','Failed to add voice: {?1}'],
-  ['^Hapus voice Piper "(.+)"\\?$','Delete Piper voice "{1}"?'],
-  ['^Gagal menghapus voice: (.+)$','Failed to delete voice: {?1}'],
-  ['^Memutar tes voice: (.+)$','Playing voice test: {1}']
+  ['^Kokoro gagal dimuat: (.+)$','Kokoro failed to load: {1}'],
+  ['^Kokoro gagal membuat suara: (.+)$','Kokoro failed to generate speech: {1}'],
+  ['^Gagal menyiapkan aset Kokoro bawaan: (.+)$','Failed to prepare bundled Kokoro assets: {1}'],
+  ['^Unggah gagal \\(([0-9]+)\\)$','Upload failed ({1})']
  ]);
  const expected={
-  'Status Piper tidak tersedia':'Piper status is unavailable',
-  'Piper belum terpasang':'Piper is not installed yet',
-  'Belum ada voice Piper untuk bahasa ini':'No Piper voice for this language yet',
-  'Belum ada voice Piper. Tambahkan pasangan file .onnx dan .onnx.json.':'No Piper voices yet. Add a matching .onnx and .onnx.json file pair.',
+  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
+  'Kokoro belum siap':'Kokoro is not ready yet',
+  'Kokoro siap dipakai':'Kokoro is ready to use',
+  'Belum ada voice Kokoro':'No Kokoro voices yet',
+  'Bahasa TTS hanya mendukung bahasa Inggris (en-US)':'TTS language only supports English (en-US)',
+  'Voice Kokoro tidak ditemukan':'Kokoro voice not found',
+  'Kokoro tidak menghasilkan audio WAV yang valid':'Kokoro did not produce valid WAV audio',
+  'Mesin Kokoro belum terpasang':'The Kokoro engine is not installed yet',
+  'Model Kokoro belum tersedia':'Kokoro model is not available yet',
+  'File voice Kokoro belum tersedia':'Kokoro voice file is not available yet',
+  'Kokoro gagal':'Kokoro failed',
+  'Kokoro audio kosong':'Kokoro audio is empty',
+  'Teks TTS kosong':'TTS text is empty',
+  'Teks TTS terlalu panjang':'TTS text is too long',
   'Tes':'Test',
   'Horn MP3 kustom tersimpan':'Custom horn MP3 saved',
   'Layanan lokal tidak tersedia':'Local service is unavailable',
-  'Unggah voice membutuhkan layanan lokal.':'Uploading a voice requires the local service.',
-  'Pilih file .onnx dan .onnx.json terlebih dahulu':'Choose the .onnx and .onnx.json files first',
-  'Mengunggah voice Piper…':'Uploading Piper voice…',
-  'ID unggahan tidak diterima':'Upload ID was not received',
-  'Voice Piper ditambahkan':'Piper voice added',
-  'Voice Piper dihapus':'Piper voice deleted',
   'Gagal memutar tes voice':'Failed to play voice test',
-  'Piper gagal; tes memakai suara browser':'Piper failed; using the browser voice for the test',
   'Tes suara YurLaps':'YurLaps sound test',
-  'Nama voice Piper tidak valid':'Invalid Piper voice name',
-  'ID unggahan voice tidak valid':'Invalid voice upload ID',
-  'Nama file voice tidak valid':'Invalid voice file name',
-  'File model Piper tidak valid':'Invalid Piper model file',
-  'Ukuran model Piper tidak valid':'Invalid Piper model size',
-  'tts_voice_map harus objek':'tts_voice_map must be an object',
-  'Bahasa pada tts_voice_map tidak valid':'Invalid language in tts_voice_map',
+  'Waktu latihan habis':'Practice time is up',
   'Nilai pengaturan tidak valid':'Invalid settings value',
-  'Piper siap · 1 voice':'Piper ready · 1 voice',
-  'Piper siap · 2 voice':'Piper ready · 2 voices',
+  'Kokoro siap · 1 voice':'Kokoro ready · 1 voice',
+  'Kokoro siap · 2 voice':'Kokoro ready · 2 voices',
+  'Kokoro siap · 6 voice':'Kokoro ready · 6 voices',
+  'Kokoro gagal dimuat: boom':'Kokoro failed to load: boom',
+  'Kokoro gagal membuat suara: boom':'Kokoro failed to generate speech: boom',
+  'Gagal: Kokoro gagal dimuat: boom':'Failed: Kokoro failed to load: boom',
+  'Gagal: Mesin Kokoro belum terpasang':'Failed: The Kokoro engine is not installed yet',
   'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
-  'Unggah gagal (500)':'Upload failed (500)',
-  'Gagal menambah voice: Layanan lokal tidak tersedia':'Failed to add voice: Local service is unavailable',
-  'Hapus voice Piper "en_US-amy"?':'Delete Piper voice "en_US-amy"?',
-  'Gagal menghapus voice: boom':'Failed to delete voice: boom',
-  'Memutar tes voice: en_US-amy':'Playing voice test: en_US-amy'
+  'Gagal menyiapkan aset Kokoro bawaan: disk penuh':'Failed to prepare bundled Kokoro assets: disk penuh',
+  'Unggah gagal (500)':'Upload failed (500)'
  };
  for(const [source,translated] of Object.entries(expected)){
   assert.equal(h.i18n.translate(source),translated,source);
-  assert.doesNotMatch(translated,/\b(Gagal|Unggah|Hapus|Memutar|Layanan|Tes)\b|voice Piper|tidak valid|harus\b/,source);
+  assert.doesNotMatch(translated,/\b(Gagal|Unggah|Layanan|Kokoro siap|Belum ada|Teks TTS|Mesin Kokoro|Model Kokoro|File voice|Nilai pengaturan|tidak valid|harus)\b/,source);
+ }
+});
+test('i18n translates Decoder and Event Sesi drilldown and stage strings',()=>{
+ const h=i18nHarness();
+ h.i18n.setTables('en',{
+  'Decoder siap dipakai':'Decoder is ready to use',
+  'Decoder siap menerima data passing.':'Decoder is ready to receive passing data.',
+  'Driver decoder belum terpasang. Pasang driver agar YurLaps Decoder dapat dipakai.':'Decoder driver is not installed yet. Install the driver so YurLaps Decoder can be used.',
+  'Driver decoder belum terpasang':'Decoder driver is not installed yet',
+  'Decoder belum terhubung':'Decoder not connected',
+  'Decoder belum terhubung. Hubungkan YurLaps Decoder ke port USB lalu periksa ulang.':'Decoder is not connected yet. Connect YurLaps Decoder to a USB port and check again.',
+  'Status decoder belum dapat dipastikan':'Decoder status cannot be determined yet',
+  'Periksa sambungan YurLaps Decoder lalu coba lagi.':'Check the YurLaps Decoder connection and try again.',
+  'Memeriksa decoder…':'Checking decoder…',
+  'Memeriksa sambungan YurLaps Decoder…':'Checking the YurLaps Decoder connection…',
+  'Detail teknis decoder':'Decoder technical details',
+  'Perangkat decoder':'Decoder device',
+  'Waktu passing, nomor decoder, dan status teknis lain ada di Detail teknis decoder.':'Passing times, decoder numbers, and other technical status are in Decoder technical details.',
+  'Terdeteksi, belum aktif':'Detected, not active',
+  'Aktif otomatis saat tersambung':'Activates automatically when connected',
+  'Aktifkan decoder':'Activate decoder',
+  'Nonaktifkan':'Deactivate',
+  'ID belum terbaca':'ID not read yet',
+  'Belum dipilih':'Not selected',
+  'Decoder aktif, menunggu passing.':'Decoder active, waiting for a passing.',
+  'Decoder belum berjalan. Periksa perangkat dan sambungan USB.':'Decoder is not running yet. Check the device and USB connection.',
+  'Jadwal sesi':'Session schedule',
+  'Belum ada sesi':'No sessions yet',
+  'Belum ada sesi.':'No sessions yet.',
+  'Tidak ada sesi pada filter ini.':'No sessions in this filter.',
+  'Lap tersimpan per driver':'Saved laps per driver',
+  'Lihat semua lap tersimpan':'View all saved laps',
+  'Semua lap yang tersimpan untuk driver ini.':'All laps saved for this driver.',
+  'Belum ada lap tersimpan untuk driver ini.':'No saved laps for this driver yet.',
+  'Lap tersimpan tersedia setelah sesi disimpan':'Saved laps are available after the session is saved',
+  'Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.':'Read-only. Use Lap corrections on the Timing tab to change saved results.',
+  'Kualifikasi':'Qualifying',
+  'Belum siap':'Not ready',
+  'Siap':'Ready',
+  'Aktif':'Active',
+  'Tersimpan':'Saved',
+  'Terkunci':'Locked',
+  'Publik':'Public',
+  'Dibatalkan':'Cancelled',
+  'Terdaftar':'Registered',
+  'Disetujui':'Approved',
+  'Hadir':'Check in',
+  'Mundur':'Withdrawn',
+  'Ditolak':'Rejected',
+  'Arsip · koreksi ditutup':'Archived · corrections closed',
+  'Event final · koreksi ditutup':'Event final · corrections closed',
+  'Bisa dikoreksi sampai sesi berikutnya dimulai':'Can be corrected until the next session starts',
+  'Terkunci · sesi berikutnya sudah dimulai':'Locked · the next session has started',
+  'Terkunci · Event sudah final':'Locked · the Event is final',
+  'Koreksi lap tersedia sebelum disimpan':'Lap correction is available before saving',
+  'Siap dijalankan':'Ready to run',
+  'Belum ada hasil':'No result yet',
+  'Ya':'Yes',
+  'Tidak':'No',
+  'Sudah':'Reviewed',
+  'Belum':'Not yet',
+  'Ditinjau':'Reviewed',
+  'Sumber':'Source',
+  'Waktu':'Time',
+  'Diabaikan':'Ignored'
+ },[
+  ['^Menerima data passing \\(([0-9]+) terbaca\\)$','Receiving passing data ({1} read)'],
+  ['^Lap tersimpan · (.+)$','Saved laps · {1}'],
+  ['^([0-9]+) sesi$','{1} sessions'],
+  ['^([0-9]+) tersimpan$','{1} saved'],
+  ['^([0-9]+ sesi) · ([0-9]+ tersimpan)$','{?1} · {?2}'],
+  ['^([0-9]+) peserta$','{1} entrants'],
+  ['^([0-9]+) bumper$','{1} bumpers'],
+  ['^([0-9]+) lap$','{1} laps'],
+  ['^([0-9]+) lap dihitung$','{1} laps counted'],
+  ['^([0-9]+) lap nyata$','{1} real lap'],
+  ['^([0-9]+) estimasi$','{1} estimated'],
+  ['^Kualifikasi ([0-9]+)$','Qualifying {1}'],
+  ['^Kelas ([0-9]+)$','Class {1}'],
+  ['^(Kualifikasi [0-9]+|Final [A-Za-z0-9]+|Grup [A-Za-z0-9]+|Ronde [0-9]+) · Kelas (.+) · ([0-9]+ peserta)$','{?1} · Class {2} · {?3}'],
+  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
+  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · menunggu final (.+)$','{?1} · {?2} · {?3} · waiting for final {4}'],
+  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper)$','{?1} · {?2} · {?3} · {?4}'],
+  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta)$','{?1} · {?2} · {?3}'],
+  ['^(.+) · (.+)$','{?1} · {?2}']
+ ]);
+ const expected={
+  'Decoder siap dipakai':'Decoder is ready to use',
+  'Decoder siap menerima data passing.':'Decoder is ready to receive passing data.',
+  'Driver decoder belum terpasang':'Decoder driver is not installed yet',
+  'Driver decoder belum terpasang. Pasang driver agar YurLaps Decoder dapat dipakai.':'Decoder driver is not installed yet. Install the driver so YurLaps Decoder can be used.',
+  'Decoder belum terhubung':'Decoder not connected',
+  'Decoder belum terhubung. Hubungkan YurLaps Decoder ke port USB lalu periksa ulang.':'Decoder is not connected yet. Connect YurLaps Decoder to a USB port and check again.',
+  'Status decoder belum dapat dipastikan':'Decoder status cannot be determined yet',
+  'Periksa sambungan YurLaps Decoder lalu coba lagi.':'Check the YurLaps Decoder connection and try again.',
+  'Memeriksa decoder…':'Checking decoder…',
+  'Memeriksa sambungan YurLaps Decoder…':'Checking the YurLaps Decoder connection…',
+  'Detail teknis decoder':'Decoder technical details',
+  'Perangkat decoder':'Decoder device',
+  'Waktu passing, nomor decoder, dan status teknis lain ada di Detail teknis decoder.':'Passing times, decoder numbers, and other technical status are in Decoder technical details.',
+  'Terdeteksi, belum aktif':'Detected, not active',
+  'Aktif otomatis saat tersambung':'Activates automatically when connected',
+  'Aktifkan decoder':'Activate decoder',
+  'Nonaktifkan':'Deactivate',
+  'ID belum terbaca':'ID not read yet',
+  'Belum dipilih':'Not selected',
+  'Menerima data passing (5 terbaca)':'Receiving passing data (5 read)',
+  'Menerima data passing (0 terbaca)':'Receiving passing data (0 read)',
+  'Decoder aktif, menunggu passing.':'Decoder active, waiting for a passing.',
+  'Decoder belum berjalan. Periksa perangkat dan sambungan USB.':'Decoder is not running yet. Check the device and USB connection.',
+  'Jadwal sesi':'Session schedule',
+  'Belum ada sesi':'No sessions yet',
+  'Belum ada sesi.':'No sessions yet.',
+  'Tidak ada sesi pada filter ini.':'No sessions in this filter.',
+  '3 sesi · 1 tersimpan':'3 sessions · 1 saved',
+  'Kelas 1 · Kualifikasi · 8 peserta':'Class 1 · Qualifying · 8 entrants',
+  'Kelas 1 · Final · 6 peserta · 2 bumper':'Class 1 · Final · 6 entrants · 2 bumpers',
+  'Kelas 1 · Final · 6 peserta · menunggu final B':'Class 1 · Final · 6 entrants · waiting for final B',
+  'Kelas 1 · Kualifikasi · 8 peserta · 2 bumper · menunggu final B':'Class 1 · Qualifying · 8 entrants · 2 bumpers · waiting for final B',
+  'Kualifikasi 1 · Kelas 1 · 8 peserta':'Qualifying 1 · Class 1 · 8 entrants',
+  'Final A · Kelas 1 · 6 peserta':'Final A · Class 1 · 6 entrants',
+  'Lap tersimpan per driver':'Saved laps per driver',
+  'Lihat semua lap tersimpan':'View all saved laps',
+  'Semua lap yang tersimpan untuk driver ini.':'All laps saved for this driver.',
+  'Lap tersimpan · Budi':'Saved laps · Budi',
+  'Belum ada lap tersimpan untuk driver ini.':'No saved laps for this driver yet.',
+  'Lap tersimpan tersedia setelah sesi disimpan':'Saved laps are available after the session is saved',
+  'Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.':'Read-only. Use Lap corrections on the Timing tab to change saved results.',
+  'Driver A · TP 11 · 2 lap · 2 lap dihitung · 1 lap nyata · 1 estimasi · Best 1:23.456':'Driver A · TP 11 · 2 laps · 2 laps counted · 1 real lap · 1 estimated · Best 1:23.456',
+  '2 lap':'2 laps',
+  '2 lap dihitung':'2 laps counted',
+  '1 lap nyata':'1 real lap',
+  '1 estimasi':'1 estimated',
+  'Belum siap':'Not ready',
+  'Siap':'Ready',
+  'Aktif':'Active',
+  'Tersimpan':'Saved',
+  'Terkunci':'Locked',
+  'Publik':'Public',
+  'Dibatalkan':'Cancelled',
+  'Terdaftar':'Registered',
+  'Disetujui':'Approved',
+  'Hadir':'Check in',
+  'Mundur':'Withdrawn',
+  'Ditolak':'Rejected',
+  'Arsip · koreksi ditutup':'Archived · corrections closed',
+  'Event final · koreksi ditutup':'Event final · corrections closed',
+  'Bisa dikoreksi sampai sesi berikutnya dimulai':'Can be corrected until the next session starts',
+  'Terkunci · sesi berikutnya sudah dimulai':'Locked · the next session has started',
+  'Terkunci · Event sudah final':'Locked · the Event is final',
+  'Koreksi lap tersedia sebelum disimpan':'Lap correction is available before saving',
+  'Siap dijalankan':'Ready to run',
+  'Belum ada hasil':'No result yet',
+  'Ya':'Yes',
+  'Tidak':'No',
+  'Sudah':'Reviewed',
+  'Belum':'Not yet',
+  'Ditinjau':'Reviewed',
+  'Sumber':'Source',
+  'Waktu':'Time',
+  'Diabaikan':'Ignored'
+ };
+ for(const [source,translated] of Object.entries(expected)){
+  assert.equal(h.i18n.translate(source),translated,source);
+  assert.doesNotMatch(translated,/\b(Gagal|Kelas|Kualifikasi|peserta|bumper|tersimpan|Jadwal|sesi|koreksi|ditutup|Terkunci|Disetujui|Terdaftar|Mundur|Ditolak|Hadir|Memeriksa|Menerima|Diabaikan|Sumber|Waktu|Belum|Tidak|Atur|Perangkat|Aktifkan|Nonaktifkan)\b/,source);
+ }
+});
+test('i18n translates Championship sort, chips and tie-break strings',()=>{
+ const h=i18nHarness();
+ h.i18n.setTables('en',{
+  'Poin':'Points',
+  'menurun':'descending',
+  'menaik':'ascending',
+  'Poin menurun':'Points descending',
+  'Poin menaik':'Points ascending',
+  'Urutan resmi':'Official order',
+  'Poin ronde':'Round points',
+  'Klasemen Poin':'Points Standings',
+  'Klasifikasi 1 Hasil Terbaik':'1 Best Result Classification',
+  'Panggilan':'Call',
+  'Peta':'Heatmap',
+  'Klasifikasi':'Classification',
+  'Fase':'Phase',
+  'Rata3':'Avg3',
+  'Rata5':'Avg5',
+  'Termasuk hasil yang di-drop.':'Including dropped results.',
+  'rata-rata 3 lap terbaik':'average of the best 3 laps',
+  'rata-rata 5 lap terbaik':'average of the best 5 laps',
+  'poin kecil menang':'lower points win',
+  'Tabel poin harus berurutan naik (poin kecil menang) atau turun (poin besar menang)':'The points table must increase (lower points win) or decrease (higher points win)',
+  'Tabel poin harus daftar angka':'The points table must be a list of numbers'
+ },[
+  ['^([0-9]+) Championship$','{1} Championships'],
+  ['^([0-9]+) terbit$','{1} published'],
+  ['^([0-9]+) draft$','{1} drafts'],
+  ['^([0-9]+) Event final$','{1} final Events'],
+  ['^([0-9]+) Event tertaut$','{1} linked Events'],
+  ['^([0-9]+) kelas di website$','{1} classes on the website'],
+  ['^([0-9]+) kelas$','{1} classes'],
+  ['^1 kelas terbit$','1 published class'],
+  ['^([0-9]+) kelas terbit$','{1} published classes'],
+  ['^1 Event final tertaut$','1 linked final Event'],
+  ['^([0-9]+) Event final tertaut$','{1} linked final Events'],
+  ['^1 kelas · 1 kelas terbit · 1 Event final tertaut$','1 class · 1 published class · 1 linked final Event'],
+  ['^1 dari 1 kelas terbit$','1 of 1 class published'],
+  ['^([0-9]+) dari ([0-9]+) kelas terbit$','{1} of {2} classes published'],
+  ['^([0-9]+ kelas) · ([0-9]+ kelas terbit)$','{?1} · {?2}'],
+  ['^([0-9]+ kelas) · ([0-9]+ kelas terbit) · ([0-9]+ Event final tertaut)$','{?1} · {?2} · {?3}'],
+  ['^(.+) · Perubahan belum disimpan$','{?1} · Unsaved changes'],
+  ['^Tabel kustom · ([0-9]+ posisi)$','Custom table · {?1}'],
+  ['^([0-9]+) posisi$','{1} positions'],
+  ['^Tabel kustom \\((poin kecil menang|poin besar menang)\\): (.+)$','Custom table ({?1}): {2}'],
+  ['^Urutan tampilan: (.+) (menurun|menaik)\\. Posisi resmi tidak berubah\\.$','Display order: {?1} {?2}. Official positions do not change.'],
+  ['^(.+) (menurun|menaik)$','{?1} {?2}'],
+  ['^Urutan ronde memakai 3 lap berurutan tercepat\\.$','Round order uses the 3 fastest consecutive laps.'],
+  ['^Urutan ronde memakai 5 lap berurutan tercepat\\.$','Round order uses the 5 fastest consecutive laps.'],
+  ['^Urutan ronde memakai (.+)\\.$','Round order uses {?1}.'],
+  ['^Bahan tie-breaker memakai semua 1 hasil, termasuk yang di-drop\\.$','Tie-breaker material uses the 1 result, including dropped results.'],
+  ['^Bahan tie-breaker memakai semua ([0-9]+) hasil, termasuk yang di-drop\\.$','Tie-breaker material uses all {1} results, including dropped ones.'],
+  ['^Hanya 1 hasil terhitung yang dipakai; hasil yang di-drop tidak ikut\\.$','Only 1 counted result is used; dropped results are not included.'],
+  ['^Hanya ([0-9]+) hasil terhitung yang dipakai; hasil yang di-drop tidak ikut\\.$','Only the {1} counted results are used; dropped results are not included.'],
+  ['^Bahan tie-breaker memakai 1 hasil\\.$','Tie-breaker material uses 1 result.'],
+  ['^Bahan tie-breaker memakai ([0-9]+) hasil\\.$','Tie-breaker material uses {1} results.'],
+  ['^Termasuk hasil yang di-drop\\. (.+)$','Including dropped results. {?1}'],
+  ['^Pemimpin = (.+) · ([0-9]+(?:\\.[0-9]+)?) poin\\.$','Leader = {1} · {2} points.'],
+  ['^Pemimpin = (.+) · (.+)\\.$','Leader = {1} · {?2}.'],
+  ['^= (.+) · ([0-9]+(?:\\.[0-9]+)?) poin\\.$','= {1} · {2} points.'],
+  ['^= (.+) · (.+)\\.$','= {1} · {?2}.'],
+  ['^Poin posisi ([0-9]+) harus angka$','Position {1} points must be a number'],
+  ['^Poin posisi ([0-9]+) tidak boleh negatif$','Position {1} points must not be negative'],
+  ['^Poin posisi ([0-9]+)$','Position {1} points'],
+  ['^(.+) di luar batas yang diizinkan$','{?1} is outside the allowed range'],
+  ['^Posisi setelah P([0-9]+) memakai poin terakhir \\(([^)]+)\\)\\. (.+)\\.$','Positions after P{1} use the last score ({2}). {?3}.'],
+  ['^Tabel maksimal ([0-9]+) posisi$','The table is capped at {1} positions']
+ ]);
+ const expected={
+  'Urutan tampilan: Poin menurun. Posisi resmi tidak berubah.':'Display order: Points descending. Official positions do not change.',
+  'Urutan tampilan: Poin menaik. Posisi resmi tidak berubah.':'Display order: Points ascending. Official positions do not change.',
+  'Poin menurun':'Points descending',
+  'Poin menaik':'Points ascending',
+  'Urutan resmi':'Official order',
+  'Poin ronde':'Round points',
+  'Klasemen Poin':'Points Standings',
+  'Klasifikasi 1 Hasil Terbaik':'1 Best Result Classification',
+  'Panggilan':'Call',
+  'Peta':'Heatmap',
+  'Klasifikasi':'Classification',
+  'Fase':'Phase',
+  '2 Championship':'2 Championships',
+  '0 Championship':'0 Championships',
+  '2 terbit':'2 published',
+  '2 draft':'2 drafts',
+  '2 Event final':'2 final Events',
+  '2 Event tertaut':'2 linked Events',
+  '2 kelas di website':'2 classes on the website',
+  '1 kelas · 1 kelas terbit · 1 Event final tertaut':'1 class · 1 published class · 1 linked final Event',
+  '2 kelas · 1 kelas terbit · 2 Event final tertaut':'2 classes · 1 published class · 2 linked final Events',
+  '2 kelas · 2 kelas terbit':'2 classes · 2 published classes',
+  '1 dari 2 kelas terbit':'1 of 2 classes published',
+  'Series · Perubahan belum disimpan':'Series · Unsaved changes',
+  'Tabel kustom · 10 posisi':'Custom table · 10 positions',
+  'Tabel kustom (poin kecil menang): 10, 8, 6':'Custom table (lower points win): 10, 8, 6',
+  'Rata3':'Avg3',
+  'Rata5':'Avg5',
+  'Urutan ronde memakai rata-rata 3 lap terbaik.':'Round order uses average of the best 3 laps.',
+  'Urutan ronde memakai rata-rata 5 lap terbaik.':'Round order uses average of the best 5 laps.',
+  'Urutan ronde memakai 3 lap berurutan tercepat.':'Round order uses the 3 fastest consecutive laps.',
+  'Urutan ronde memakai 5 lap berurutan tercepat.':'Round order uses the 5 fastest consecutive laps.',
+  'Termasuk hasil yang di-drop.':'Including dropped results.',
+  'Bahan tie-breaker memakai semua 1 hasil, termasuk yang di-drop.':'Tie-breaker material uses the 1 result, including dropped results.',
+  'Bahan tie-breaker memakai semua 4 hasil, termasuk yang di-drop.':'Tie-breaker material uses all 4 results, including dropped ones.',
+  'Bahan tie-breaker memakai 1 hasil.':'Tie-breaker material uses 1 result.',
+  'Termasuk hasil yang di-drop. Bahan tie-breaker memakai semua 4 hasil, termasuk yang di-drop.':'Including dropped results. Tie-breaker material uses all 4 results, including dropped ones.',
+  'Hanya 1 hasil terhitung yang dipakai; hasil yang di-drop tidak ikut.':'Only 1 counted result is used; dropped results are not included.',
+  'Hanya 3 hasil terhitung yang dipakai; hasil yang di-drop tidak ikut.':'Only the 3 counted results are used; dropped results are not included.',
+  'Pemimpin = Budi · 25 poin.':'Leader = Budi · 25 points.',
+  'Pemimpin = Budi · 01:23.456.':'Leader = Budi · 01:23.456.',
+  '= Budi · 25 poin.':'= Budi · 25 points.',
+  'Poin posisi 10 di luar batas yang diizinkan':'Position 10 points is outside the allowed range',
+  'Poin posisi 10 harus angka':'Position 10 points must be a number',
+  'Poin posisi 2 tidak boleh negatif':'Position 2 points must not be negative',
+  'Tabel poin harus berurutan naik (poin kecil menang) atau turun (poin besar menang)':'The points table must increase (lower points win) or decrease (higher points win)',
+  'Tabel poin harus daftar angka':'The points table must be a list of numbers',
+  'Posisi setelah P10 memakai poin terakhir (1.0). Tabel maksimal 100 posisi.':'Positions after P10 use the last score (1.0). The table is capped at 100 positions.'
+ };
+ for(const [source,translated] of Object.entries(expected)){
+  assert.equal(h.i18n.translate(source),translated,source);
+  assert.doesNotMatch(translated,/\b(Championship|terbit|tertaut|kelas|posisi|tie-breaker memakai|dihitung|Poin posisi|Tabel poin|Pemimpin|menurun|menaik|Perubahan|Panggilan|Klasemen)\b/,source);
  }
 });

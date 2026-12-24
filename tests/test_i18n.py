@@ -161,42 +161,269 @@ class TranslationTests(unittest.TestCase):
             self.assertEqual(translate(source, "en"), expected, source)
             self.assertEqual(translate(source, "id"), source, source)
 
-    def test_piper_voice_management_messages_translate(self):
+    def test_kokoro_and_shared_sound_messages_translate(self):
         cases = {
-            "Status Piper tidak tersedia": "Piper status is unavailable",
-            "Piper belum terpasang": "Piper is not installed yet",
-            "Piper siap · 1 voice": "Piper ready · 1 voice",
-            "Piper siap · 2 voice": "Piper ready · 2 voices",
-            "Belum ada voice Piper untuk bahasa ini":
-                "No Piper voice for this language yet",
-            "Belum ada voice Piper. Tambahkan pasangan file .onnx dan "
-            ".onnx.json.":
-                "No Piper voices yet. Add a matching .onnx and .onnx.json "
-                "file pair.",
+            "Status Kokoro tidak tersedia": "Kokoro status is unavailable",
+            "Kokoro belum siap": "Kokoro is not ready yet",
+            "Kokoro siap dipakai": "Kokoro is ready to use",
+            "Kokoro siap · 1 voice": "Kokoro ready · 1 voice",
+            "Kokoro siap · 2 voice": "Kokoro ready · 2 voices",
+            "Kokoro siap · 6 voice": "Kokoro ready · 6 voices",
+            "Belum ada voice Kokoro": "No Kokoro voices yet",
+            "Bahasa TTS hanya mendukung bahasa Inggris (en-US)":
+                "TTS language only supports English (en-US)",
+            "Voice Kokoro tidak ditemukan": "Kokoro voice not found",
+            "Kokoro tidak menghasilkan audio WAV yang valid":
+                "Kokoro did not produce valid WAV audio",
+            "Mesin Kokoro belum terpasang":
+                "The Kokoro engine is not installed yet",
+            "Model Kokoro belum tersedia": "Kokoro model is not available yet",
+            "File voice Kokoro belum tersedia":
+                "Kokoro voice file is not available yet",
+            "Kokoro gagal": "Kokoro failed",
+            "Kokoro audio kosong": "Kokoro audio is empty",
+            "Kokoro gagal dimuat: boom": "Kokoro failed to load: boom",
+            "Kokoro gagal membuat suara: boom":
+                "Kokoro failed to generate speech: boom",
+            "Gagal: Kokoro gagal dimuat: boom":
+                "Failed: Kokoro failed to load: boom",
+            "Gagal menyiapkan aset Kokoro bawaan: disk penuh":
+                "Failed to prepare bundled Kokoro assets: disk penuh",
+            "Teks TTS kosong": "TTS text is empty",
+            "Teks TTS terlalu panjang": "TTS text is too long",
             "Tes": "Test",
             "Horn MP3 kustom tersimpan": "Custom horn MP3 saved",
             "Layanan lokal tidak tersedia": "Local service is unavailable",
             "Gagal: Layanan lokal tidak tersedia":
                 "Failed: Local service is unavailable",
             "Unggah gagal (500)": "Upload failed (500)",
-            "Pilih file .onnx dan .onnx.json terlebih dahulu":
-                "Choose the .onnx and .onnx.json files first",
-            "Mengunggah voice Piper…": "Uploading Piper voice…",
-            "Voice Piper ditambahkan": "Piper voice added",
-            "Voice Piper ditambahkan: en_US-amy":
-                "Piper voice added: en_US-amy",
-            'Hapus voice Piper "en_US-amy"?':
-                'Delete Piper voice "en_US-amy"?',
-            "Voice Piper dihapus": "Piper voice deleted",
-            "Gagal menghapus voice: boom": "Failed to delete voice: boom",
-            "Gagal menambah voice: Layanan lokal tidak tersedia":
-                "Failed to add voice: Local service is unavailable",
-            "Memutar tes voice: en_US-amy": "Playing voice test: en_US-amy",
             "Gagal memutar tes voice": "Failed to play voice test",
-            "Piper gagal; tes memakai suara browser":
-                "Piper failed; using the browser voice for the test",
             "Tes suara YurLaps": "YurLaps sound test",
             "Waktu latihan habis": "Practice time is up",
+            "Nilai pengaturan tidak valid": "Invalid settings value",
+        }
+        for source, expected in cases.items():
+            self.assertEqual(translate(source, "en"), expected, source)
+
+    def test_decoder_plain_language_messages_translate(self):
+        cases = {
+            "Decoder siap dipakai": "Decoder is ready to use",
+            "Decoder siap menerima data passing.":
+                "Decoder is ready to receive passing data.",
+            "Driver decoder belum terpasang":
+                "Decoder driver is not installed yet",
+            "Driver decoder belum terpasang. Pasang driver agar YurLaps "
+            "Decoder dapat dipakai.":
+                "Decoder driver is not installed yet. Install the driver so "
+                "YurLaps Decoder can be used.",
+            "Decoder belum terhubung": "Decoder not connected",
+            "Decoder belum terhubung. Hubungkan YurLaps Decoder ke port USB "
+            "lalu periksa ulang.":
+                "Decoder is not connected yet. Connect YurLaps Decoder to a "
+                "USB port and check again.",
+            "Status decoder belum dapat dipastikan":
+                "Decoder status cannot be determined yet",
+            "Periksa sambungan YurLaps Decoder lalu coba lagi.":
+                "Check the YurLaps Decoder connection and try again.",
+            "Memeriksa decoder…": "Checking decoder…",
+            "Memeriksa sambungan YurLaps Decoder…":
+                "Checking the YurLaps Decoder connection…",
+            "Detail teknis decoder": "Decoder technical details",
+            "Perangkat decoder": "Decoder device",
+            "Waktu passing, nomor decoder, dan status teknis lain ada di "
+            "Detail teknis decoder.":
+                "Passing times, decoder numbers, and other technical status "
+                "are in Decoder technical details.",
+            "Terdeteksi, belum aktif": "Detected, not active",
+            "Aktif otomatis saat tersambung":
+                "Activates automatically when connected",
+            "Aktifkan decoder": "Activate decoder",
+            "Nonaktifkan": "Deactivate",
+            "ID belum terbaca": "ID not read yet",
+            "Belum dipilih": "Not selected",
+            "Menerima data passing (5 terbaca)":
+                "Receiving passing data (5 read)",
+            "Menerima data passing (0 terbaca)":
+                "Receiving passing data (0 read)",
+            "Decoder aktif, menunggu passing.":
+                "Decoder active, waiting for a passing.",
+            "Decoder belum berjalan. Periksa perangkat dan sambungan USB.":
+                "Decoder is not running yet. Check the device and USB "
+                "connection.",
+        }
+        for source, expected in cases.items():
+            self.assertEqual(translate(source, "en"), expected, source)
+
+    def test_event_sesi_and_lap_drilldown_messages_translate(self):
+        cases = {
+            "Jadwal sesi": "Session schedule",
+            "Belum ada sesi": "No sessions yet",
+            "Belum ada sesi.": "No sessions yet.",
+            "Tidak ada sesi pada filter ini.": "No sessions in this filter.",
+            "3 sesi · 1 tersimpan": "3 sessions · 1 saved",
+            "Kelas 1 · Kualifikasi · 8 peserta":
+                "Class 1 · Qualifying · 8 entrants",
+            "Kelas 1 · Final · 6 peserta · 2 bumper":
+                "Class 1 · Final · 6 entrants · 2 bumpers",
+            "Kelas 1 · Final · 6 peserta · menunggu final B":
+                "Class 1 · Final · 6 entrants · waiting for final B",
+            "Kelas 1 · Kualifikasi · 8 peserta · 2 bumper · "
+            "menunggu final B":
+                "Class 1 · Qualifying · 8 entrants · 2 bumpers · "
+                "waiting for final B",
+            "Kualifikasi 1 · Kelas 1 · 8 peserta":
+                "Qualifying 1 · Class 1 · 8 entrants",
+            "Final A · Kelas 1 · 6 peserta":
+                "Final A · Class 1 · 6 entrants",
+            "Lap tersimpan per driver": "Saved laps per driver",
+            "Lihat semua lap tersimpan": "View all saved laps",
+            "Semua lap yang tersimpan untuk driver ini.":
+                "All laps saved for this driver.",
+            "Lap tersimpan · Budi": "Saved laps · Budi",
+            "Belum ada lap tersimpan untuk driver ini.":
+                "No saved laps for this driver yet.",
+            "Lap tersimpan tersedia setelah sesi disimpan":
+                "Saved laps are available after the session is saved",
+            "Hanya baca. Gunakan Koreksi lap di tab Timing untuk "
+            "mengubah hasil tersimpan.":
+                "Read-only. Use Lap corrections on the Timing tab to change "
+                "saved results.",
+            "Driver A · TP 11 · 2 lap · 2 lap dihitung · 1 lap nyata · "
+            "1 estimasi · Best 1:23.456":
+                "Driver A · TP 11 · 2 laps · 2 laps counted · 1 real lap · "
+                "1 estimated · Best 1:23.456",
+            "2 lap": "2 laps",
+            "2 lap dihitung": "2 laps counted",
+            "1 lap nyata": "1 real lap",
+            "1 estimasi": "1 estimated",
+            "Ya": "Yes",
+            "Tidak": "No",
+            "Sudah": "Reviewed",
+            "Belum": "Not yet",
+            "Ditinjau": "Reviewed",
+            "Sumber": "Source",
+            "Waktu": "Time",
+            "Diabaikan": "Ignored",
+        }
+        for source, expected in cases.items():
+            self.assertEqual(translate(source, "en"), expected, source)
+
+    def test_event_stage_and_correction_labels_translate(self):
+        cases = {
+            "Belum siap": "Not ready",
+            "Siap": "Ready",
+            "Aktif": "Active",
+            "Tersimpan": "Saved",
+            "Terkunci": "Locked",
+            "Publik": "Public",
+            "Dibatalkan": "Cancelled",
+            "Terdaftar": "Registered",
+            "Disetujui": "Approved",
+            "Hadir": "Check in",
+            "Mundur": "Withdrawn",
+            "Ditolak": "Rejected",
+            "Arsip · koreksi ditutup": "Archived · corrections closed",
+            "Event final · koreksi ditutup":
+                "Event final · corrections closed",
+            "Bisa dikoreksi sampai sesi berikutnya dimulai":
+                "Can be corrected until the next session starts",
+            "Terkunci · sesi berikutnya sudah dimulai":
+                "Locked · the next session has started",
+            "Terkunci · Event sudah final": "Locked · the Event is final",
+            "Koreksi lap tersedia sebelum disimpan":
+                "Lap correction is available before saving",
+            "Siap dijalankan": "Ready to run",
+            "Belum ada hasil": "No result yet",
+        }
+        for source, expected in cases.items():
+            self.assertEqual(translate(source, "en"), expected, source)
+
+    def test_championship_sort_chips_and_tie_break_messages_translate(self):
+        cases = {
+            "Urutan tampilan: Poin menurun. Posisi resmi tidak berubah.":
+                "Display order: Points descending. Official positions do not "
+                "change.",
+            "Urutan tampilan: Poin menaik. Posisi resmi tidak berubah.":
+                "Display order: Points ascending. Official positions do not "
+                "change.",
+            "Poin menurun": "Points descending",
+            "Poin menaik": "Points ascending",
+            "Urutan resmi": "Official order",
+            "Poin ronde": "Round points",
+            "Klasemen Poin": "Points Standings",
+            "Klasifikasi 1 Hasil Terbaik": "1 Best Result Classification",
+            "Panggilan": "Call",
+            "Peta": "Heatmap",
+            "Klasifikasi": "Classification",
+            "Fase": "Phase",
+            "2 Championship": "2 Championships",
+            "0 Championship": "0 Championships",
+            "2 terbit": "2 published",
+            "2 draft": "2 drafts",
+            "2 Event final": "2 final Events",
+            "2 Event tertaut": "2 linked Events",
+            "2 kelas di website": "2 classes on the website",
+            "1 kelas · 1 kelas terbit · 1 Event final tertaut":
+                "1 class · 1 published class · 1 linked final Event",
+            "2 kelas · 1 kelas terbit · 2 Event final tertaut":
+                "2 classes · 1 published class · 2 linked final Events",
+            "2 kelas · 2 kelas terbit": "2 classes · 2 published classes",
+            "1 dari 2 kelas terbit": "1 of 2 classes published",
+            "Series · Perubahan belum disimpan": "Series · Unsaved changes",
+            "Tabel kustom · 10 posisi": "Custom table · 10 positions",
+            "Tabel kustom (poin kecil menang): 10, 8, 6":
+                "Custom table (lower points win): 10, 8, 6",
+            "Rata3": "Avg3",
+            "Rata5": "Avg5",
+            "Urutan ronde memakai rata-rata 3 lap terbaik.":
+                "Round order uses average of the best 3 laps.",
+            "Urutan ronde memakai rata-rata 5 lap terbaik.":
+                "Round order uses average of the best 5 laps.",
+            "Urutan ronde memakai 3 lap berurutan tercepat.":
+                "Round order uses the 3 fastest consecutive laps.",
+            "Urutan ronde memakai 5 lap berurutan tercepat.":
+                "Round order uses the 5 fastest consecutive laps.",
+            "Termasuk hasil yang di-drop.": "Including dropped results.",
+            "Bahan tie-breaker memakai semua 4 hasil, termasuk yang di-drop.":
+                "Tie-breaker material uses all 4 results, including dropped "
+                "ones.",
+            "Termasuk hasil yang di-drop. Bahan tie-breaker memakai semua "
+            "4 hasil, termasuk yang di-drop.":
+                "Including dropped results. Tie-breaker material uses all 4 "
+                "results, including dropped ones.",
+            "Hanya 1 hasil terhitung yang dipakai; hasil yang di-drop "
+            "tidak ikut.":
+                "Only 1 counted result is used; dropped results are not "
+                "included.",
+            "Hanya 3 hasil terhitung yang dipakai; hasil yang di-drop "
+            "tidak ikut.":
+                "Only the 3 counted results are used; dropped results are "
+                "not included.",
+            "Bahan tie-breaker memakai 1 hasil.":
+                "Tie-breaker material uses 1 result.",
+            "Bahan tie-breaker memakai semua 1 hasil, termasuk yang "
+            "di-drop.":
+                "Tie-breaker material uses the 1 result, including dropped "
+                "results.",
+            "Pemimpin = Budi · 25 poin.": "Leader = Budi · 25 points.",
+            "Pemimpin = Budi · 01:23.456.": "Leader = Budi · 01:23.456.",
+            "= Budi · 25 poin.": "= Budi · 25 points.",
+            "Poin posisi 10 di luar batas yang diizinkan":
+                "Position 10 points is outside the allowed range",
+            "Poin posisi 10 harus angka":
+                "Position 10 points must be a number",
+            "Poin posisi 2 tidak boleh negatif":
+                "Position 2 points must not be negative",
+            "Tabel poin harus berurutan naik (poin kecil menang) atau "
+            "turun (poin besar menang)":
+                "The points table must increase (lower points win) or "
+                "decrease (higher points win)",
+            "Tabel poin harus daftar angka":
+                "The points table must be a list of numbers",
+            "Posisi setelah P10 memakai poin terakhir (1.0). "
+            "Tabel maksimal 100 posisi.":
+                "Positions after P10 use the last score (1.0). The table is "
+                "capped at 100 positions.",
         }
         for source, expected in cases.items():
             self.assertEqual(translate(source, "en"), expected, source)
@@ -234,9 +461,21 @@ class TranslationTests(unittest.TestCase):
             "Kelas 2: Jumlah final maksimal 26",
             "Kelas 2: Nama Event maksimal 120 karakter",
             "Budi: stint #1 ditutup (sesi baru) · 10 lap",
-            'Hapus voice Piper "en_US-amy"?',
-            "Piper siap · 2 voice",
+            "Kokoro siap · 2 voice",
+            "Gagal: Kokoro gagal dimuat: boom",
+            "Gagal menyiapkan aset Kokoro bawaan: disk penuh",
             "Gagal: Layanan lokal tidak tersedia",
+            "Menerima data passing (5 terbaca)",
+            "Lap tersimpan · Budi",
+            "Driver A · TP 11 · 2 lap · 2 lap dihitung · 1 lap nyata · "
+            "1 estimasi · Best 1:23.456",
+            "3 sesi · 1 tersimpan",
+            "Kelas 1 · Final · 6 peserta · 2 bumper · menunggu final B",
+            "Kualifikasi 1 · Kelas 1 · 8 peserta",
+            "Urutan tampilan: Poin menurun. Posisi resmi tidak berubah.",
+            "2 kelas · 1 kelas terbit · 2 Event final tertaut",
+            "Termasuk hasil yang di-drop. Bahan tie-breaker memakai semua "
+            "4 hasil, termasuk yang di-drop.",
             "Tanggal: 17 Agu 2026",
             "25 Des 2026",
             "Budi: Sari, Ana",

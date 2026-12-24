@@ -355,7 +355,7 @@
   .rekap .chip{font-size:10.5px}
 
   #boardWrap,.report-table{overflow-x:auto} #board{min-width:680px} #board td,#board th{white-space:nowrap;font-size:11px}
-  #view-decoder .stat{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#fff;border:1px solid var(--line);border-radius:12px}
+  #view-decoder .stat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#fff;border:1px solid var(--line);border-radius:12px}
   #view-decoder .grid{grid-template-columns:minmax(0,1fr) 260px} #view-decoder .big{overflow:auto}
   #view-decoder td{font-variant-numeric:tabular-nums} #view-decoder tbody tr:nth-child(even){background:#f7f9fc}
   #noiseChart{background:#f7f9fc;border-radius:8px} #modalSesi .dlg{width:min(1280px,96vw);max-width:1280px}
@@ -460,13 +460,6 @@
   .save-warning .btn{margin-top:6px}
   @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}.warn-strip #warnText{white-space:normal}}
   .sound-grid{display:grid;gap:12px}.sound-grid .check-label{display:flex;gap:9px;align-items:center;color:var(--ink);font-size:12px}.sound-grid input{width:17px;height:17px;accent-color:var(--blue)}
-  .piper-upload{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
-  .piper-group{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}
-  .piper-group-title{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.04em;text-transform:uppercase;margin-bottom:4px}
-  .piper-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line2)}
-  .piper-row:first-of-type{border-top:0}
-  .piper-name{font-weight:600;color:var(--ink);min-width:120px;overflow-wrap:anywhere}
-  #piperVoiceList .note{margin:0}
   .btn.danger{color:var(--bad);border-color:#f5c2be}
   #view-sound .check-label{display:flex;gap:9px;align-items:center;margin:10px 0}.practice-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member img.avatar{object-fit:cover}#dLapList{max-height:240px}.plog{max-height:300px}.plog td{font-size:11px}.plog td.nm{min-width:110px}.plog tr.skip{color:var(--muted)}@media(max-width:700px){.practice-metrics{grid-template-columns:1fr 1fr}}
 </style>
@@ -1018,27 +1011,18 @@
           </div>
           <div class="card"><h3>Bahasa &amp; Audio</h3>
             <div class="two">
-              <div class="field"><label for="soundLanguage">Bahasa TTS</label><select id="soundLanguage"><option value="id-ID">Indonesia</option><option value="en-US">English</option></select></div>
-              <div class="field"><label for="soundVoice">Voice Piper untuk bahasa ini</label><select id="soundVoice"></select><p class="note">Voice dipilih terpisah untuk bahasa Indonesia dan Inggris.</p></div>
+              <div class="field"><label for="soundLanguage">Bahasa TTS</label><input id="soundLanguage" type="text" value="English (en-US)" readonly aria-readonly="true"><p class="note">TTS hanya mendukung bahasa Inggris (en-US) untuk semua pengumuman. Bahasa antarmuka dan pengaturan suara tetap terpisah.</p></div>
+              <div class="field"><label for="soundVoice">Voice Kokoro</label><select id="soundVoice"></select><p class="note">Voice Inggris dari katalog Kokoro bawaan. Pilihan disimpan otomatis.</p></div>
               <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.5" max="2" step="0.1" value="1"></div>
               <div class="field"><label for="soundVolume">Volume beep dan horn</label><input id="soundVolume" type="range" min="0.1" max="1" step="0.1" value="0.6"></div>
               <div class="field"><label for="soundBeepMs">Durasi beep passing (ms)</label><input id="soundBeepMs" type="number" min="20" max="300" step="10" value="80"><p class="note">Karakter suara square-wave seperti buzzer 5V. Setiap passing tetap menghasilkan satu beep.</p></div>
             </div>
             <button class="btn primary" id="soundTest" type="button">Tes suara</button>
           </div>
-          <div class="card"><h3>Voice Piper lokal</h3>
-            <p class="note">Piper adalah mesin TTS lokal dan offline. Tidak ada suara yang dikirim ke internet. Semua pengumuman memakai bahasa TTS yang dipilih: Indonesia untuk id-ID, Inggris untuk en-US.</p>
-            <p class="note">Status: <span class="chip" id="piperStatus">Memuat status Piper…</span></p>
-            <div class="piper-upload">
-              <label class="btn sm" for="piperModelFile">Pilih file model .onnx</label>
-              <input id="piperModelFile" type="file" accept=".onnx" hidden>
-              <label class="btn sm" for="piperConfigFile">Pilih konfigurasi .onnx.json</label>
-              <input id="piperConfigFile" type="file" accept=".onnx.json,.json" hidden>
-              <button class="btn primary sm" id="piperUploadBtn" type="button">Tambahkan voice Piper</button>
-            </div>
-            <p class="note" id="piperMessage"></p>
-            <div id="piperVoiceList"></div>
-            <p class="note">Tambahkan pasangan file dengan nama yang sama, misalnya <code>id_ID-sample.onnx</code> dan <code>id_ID-sample.onnx.json</code>. Voice yang sudah ada dapat dites atau dihapus. Jika Piper gagal, aplikasi memakai suara browser yang bahasanya cocok.</p>
+          <div class="card"><h3>Kokoro TTS lokal</h3>
+            <p class="note">Kokoro adalah mesin TTS lokal dan offline berbahasa Inggris. Tidak ada teks atau suara yang dikirim ke internet. Semua pengumuman memakai bahasa Inggris, termasuk untuk pengaturan lama.</p>
+            <p class="note">Status: <span class="chip" id="kokoroStatus">Memuat status Kokoro…</span></p>
+            <p class="note">Jika runtime Kokoro lokal belum terpasang atau gagal, aplikasi memakai suara browser berbahasa Inggris sebagai cadangan terakhir. Katalog voice bawaan: Heart, Bella, Michael, Adam, Emma, dan George.</p>
           </div>
         </div>
       </div><div><div class="side-card"><h3>Nama pengumuman</h3><p class="note">Race memakai nama TTS member. Practice memakai nama TTS jika tersedia, lalu ID transponder sebagai cadangan.</p></div><div class="side-card"><h3>Audio perangkat</h3><p class="note" id="soundAudioState">Suara memakai output perangkat yang aktif, termasuk speaker Bluetooth. Jika membuka melalui browser, tekan Tes suara sekali untuk mengaktifkan audio.</p></div></div></div>
@@ -1056,35 +1040,41 @@
       <div class="decoder-overview">
       <div class="stat">
         <div class="cell"><span>Status</span><div style="margin-top:7px"><span class="led" id="decLed"><i></i>menunggu</span></div></div>
-        
+        <div class="cell"><span>Kualitas sinyal</span><b id="decSignal">—</b><small id="decSignalLabel" class="note">Menunggu passing</small><div class="signal-meter"><i id="decSignalBar"></i></div></div>
         <div class="cell"><span>Gain</span><b id="decGain">—</b><small id="decGainState" class="note">—</small></div>
         <div class="cell"><span>Passing diterima</span><b id="decRate">0</b></div>
-        <div class="cell"><span>Noise</span><b id="decNoise">—</b><small id="decNoiseStable" class="note">—</small></div>
       </div>
-      <div class="big decoder-signal">
-        <div class="decoder-signal-title">Kualitas sinyal <span id="decSignalSource">MER</span></div>
-        <div class="decoder-signal-value"><b id="decSignal">—</b><span id="decSignalLabel">Menunggu passing</span></div>
-        <div class="signal-meter"><i id="decSignalBar"></i></div>
-        <div class="note" id="decDiagnostic">Menunggu YurLaps Decoder…</div>
-        <div class="decoder-signal-chart-label">Riwayat noise</div>
-        <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg>
-      </div>
+      <details class="big decoder-details" id="decoderDetails">
+        <summary>Detail teknis decoder</summary>
+        <div class="decoder-details-body">
+          <div class="decoder-detail-grid">
+            <div class="kv"><span>Sumber sinyal</span><b id="decSignalSource">MER</b></div>
+            <div class="kv"><span>Noise</span><b id="decNoise">—</b><small id="decNoiseStable" class="note">—</small></div>
+            <div class="kv"><span>Status data</span><b id="decDiagnostic" class="note">Menunggu YurLaps Decoder…</b></div>
+            <div class="kv"><span>Decoder ID</span><b id="decSelectedSerial" class="mono">—</b></div>
+            <div class="kv"><span>Layanan driver</span><b id="driverService">—</b></div>
+          </div>
+          <div class="decoder-signal-chart-label">Riwayat noise</div>
+          <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg>
+          <div class="decoder-signal-chart-label">Waktu passing terakhir</div>
+          <div class="decoder-scroll decoder-tech-table"><table><thead><tr><th>Transponder</th><th class="r">Hit</th><th class="r" style="text-transform:none">Passing · µs</th><th class="r">Timestamp · ms</th></tr></thead><tbody id="decTimingBody"></tbody></table></div>
+        </div>
+      </details>
       </div>
       <div class="driver-card" id="driverCard" data-state="checking">
         <span class="driver-dot" id="driverDot" aria-hidden="true"></span>
         <div class="driver-copy">
-          <b id="driverTitle">Status driver WinUSB</b>
-          <span id="driverMessage">Memeriksa driver YurLaps Decoder…</span>
+          <b id="driverTitle">Memeriksa decoder…</b>
+          <span id="driverMessage">Memeriksa sambungan YurLaps Decoder…</span>
         </div>
         <div class="driver-actions">
-          <span class="driver-service" id="driverService"></span>
           <button class="btn sm" type="button" id="btnDriverCheck">Periksa ulang</button>
           <button class="btn sm primary" type="button" id="btnDriverInstall" hidden>Pasang driver</button>
         </div>
       </div>
       <div class="decoder-controls">
       <div class="big decoder-devices">
-        <div class="big-bar"><span>Perangkat tersedia</span><span class="note">Satu decoder aktif</span></div>
+        <div class="big-bar"><span>Perangkat decoder</span><span class="note">Pilih satu decoder aktif</span></div>
         <div id="decSerialList"></div>
       </div>
       <div class="big decoder-gain">
@@ -1102,15 +1092,15 @@
       </div>
       <div class="grid decoder-bottom">
         <div class="big decoder-passing">
-          <div class="big-bar"><span>Lintasan terakhir</span><span style="margin-left:auto" id="decLogN">0</span></div>
+          <div class="big-bar"><span>Lintasan terakhir</span><span style="margin-left:auto" id="decLogN">0 terakhir</span></div>
           <div class="decoder-scroll"><table><thead><tr><th>Transponder</th><th>Pembalap</th>
-            <th class="r">Sinyal</th><th class="r">Hit</th><th class="r" style="text-transform:none">Passing · µs</th><th class="r">Timestamp · ms</th></tr></thead>
+            <th class="r">Kualitas sinyal</th></tr></thead>
             <tbody id="decLogBody"></tbody></table></div>
         </div>
         <div>
           <div class="side-card"><h3>Perangkat</h3>
             <div class="kv"><span>Decoder</span><b id="decDev">YurLaps Decoder</b></div>
-            <div class="kv"><span>Decoder ID</span><b id="decSelectedSerial">—</b></div></div>
+            <div class="note">Waktu passing, nomor decoder, dan status teknis lain ada di Detail teknis decoder.</div></div>
         </div>
       </div>
     </div>
@@ -1313,6 +1303,25 @@
     </div>
     <div class="foot">
       <button type="button" class="btn" id="lapClose">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: LAP TERSIMPAN DRIVER ==================== -->
+<div class="modal" id="modalSesiLaps" hidden>
+  <div class="dlg lap-dlg">
+    <h2 id="sesiLapsTitle">Lap tersimpan</h2>
+    <div class="sub" id="sesiLapsSub">Semua lap yang tersimpan untuk driver ini.</div>
+    <div class="lap-summary" id="sesiLapsSummary"></div>
+    <div class="lap-table" style="margin-top:10px">
+      <table>
+        <thead><tr><th>Lap</th><th>Waktu</th><th>Sumber</th><th>Valid</th><th>Ditinjau</th></tr></thead>
+        <tbody id="sesiLapsRows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="sesiLapsNote">Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.</p>
+    <div class="foot">
+      <button type="button" class="btn" id="sesiLapsClose">Tutup</button>
     </div>
   </div>
 </div>

@@ -13,10 +13,19 @@ berkas lisensi OpenStint maupun RC Hourglass yang disalin.
 | **ZeroMQ / libzmq** | https://zeromq.org/ | MPL-2.0 | Kanal data decoder ke engine pada `tcp://127.0.0.1:5556`. |
 | **Zadig** (opsional) | https://github.com/pbatard/libwdi | GPL-3.0 | Alat GUI manual untuk memasang driver WinUSB, hanya dibundel bila `tools/fetch_vendor.py` dijalankan. |
 | **wdi-simple / libwdi** | https://github.com/pbatard/libwdi | LGPL-3.0 | CLI pemasang driver WinUSB. Dibangun CI dari libwdi v1.5.1 dan dibundel sebagai `vendor/win/wdi-simple.exe`. |
-| **Piper voice `id_ID-news_tts-medium`** | https://huggingface.co/rhasspy/piper-voices/tree/main/id/id_ID/news_tts/medium | CC BY-NC-SA 4.0 (non-komersial) | Voice TTS Indonesia bawaan di `app/tts_voices/`; atribusi & model card ikut disertakan. |
-| **Piper voice `en_US-lessac-medium`** | https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium | Lisensi dataset Lessac Blizzard 2013 | Voice TTS Inggris AS bawaan di `app/tts_voices/`; atribusi & model card ikut disertakan. |
+| **Kokoro ONNX (`kokoro_onnx`)** | https://github.com/thewh1teagle/kokoro-onnx | MIT | Runtime TTS lokal opsional (Python ≥3.10,<3.14). Tidak diunduh otomatis dan tidak tercantum di `requirements.txt`; menarik dependensi `onnxruntime`, `espeakng-loader`, `phonemizer`, dan `numpy`. |
+| **Kokoro-82M v1.0 (model + voice pack)** | https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 | Apache-2.0 (Kokoro-82M) | Berkas `kokoro-v1.0.int8.onnx` dan `voices-v1.0.bin` tidak disimpan di repo; operator atau paket distribusi menyediakannya terpisah di `app/tts_voices/` atau `YURLAPS_TTS_BUNDLED`. Hanya voice Inggris (`en-US`). |
+| **phonemizer / eSpeak NG** | https://github.com/bootphon/phonemizer dan https://github.com/espeak-ng/espeak-ng | GPL-3.0 / GPL-3.0 | Dependensi transitif `kokoro_onnx` untuk konversi teks ke fonem. Tidak disalin ke repo; distribusi biner yang membawanya wajib memenuhi kewajiban GPL dan ditinjau sebelum rilis komersial. |
 
 ## Pemberitahuan distribusi
+
+Aset TTS Kokoro tidak dibundel di repositori ini. Bila runtime `kokoro_onnx`
+dan aset model/voice disertakan dalam paket rilis, pemelihara harus memeriksa
+ulang lisensi versi yang diunduh (termasuk lisensi `Kokoro-82M`, `phonemizer`,
+eSpeak NG, `onnxruntime`, `espeakng-loader`, dan `numpy`) serta memenuhi
+kewajiban GPL-3.0 dari `phonemizer`/eSpeak NG sebelum distribusi komersial
+tertutup. Tanpa runtime tersebut, YurLaps memakai suara browser berbahasa
+Inggris sebagai cadangan.
 
 Workflow Windows mengunduh `YurLapsDecoder.exe` dari release decoder yang dipin
 (`DECODER_RELEASE_TAG`) dan membawa `librtlsdr.dll` dari fork RTL-SDR Blog. Karena librtlsdr adalah GPL,

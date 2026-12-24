@@ -5,8 +5,8 @@ menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
 menyinkronkannya ke website YurLaps.
 Target installer: Windows 10/11 x64. Source Python juga dapat dijalankan sebagai
 server web lokal; dukungan hardware ARM memerlukan build dan pengujian tersendiri.
-Panduan appliance offline Orange Pi 4 Pro (backend + Chromium kiosk + Piper TTS):
-[docs/ORANGE-PI-4-PRO.md](docs/ORANGE-PI-4-PRO.md).
+Panduan appliance offline Orange Pi 4 Pro (backend + Chromium kiosk + Kokoro TTS
+English-only): [docs/ORANGE-PI-4-PRO.md](docs/ORANGE-PI-4-PRO.md).
 
 ## Paket yang benar
 
@@ -43,9 +43,12 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   status noise relatif terhadap sinyal, status gain, diagnostik perangkat, dan
   passing log.
 - **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
-  Piper lokal offline dua bahasa dengan voice bawaan Indonesia dan Inggris
-  berurutan, posisi Grid, lap, last lap, finish, best lap global, waktu habis,
-  dan sisa waktu 5 menit/1 menit/30 detik/10 detik.
+  Kokoro lokal offline berbahasa Inggris (`en-US`) dengan enam voice bawaan
+  (Heart, Bella, Michael, Adam, Emma, George), posisi Grid, lap, last lap,
+  finish, best lap global, waktu habis, dan sisa waktu 5 menit/1 menit/30
+  detik/10 detik. Bila runtime Kokoro lokal belum terpasang atau gagal, aplikasi
+  memakai suara browser berbahasa Inggris sebagai cadangan terakhir. Bahasa
+  antarmuka dan pengaturan TTS tetap terpisah.
 
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
@@ -168,6 +171,12 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m app --web --host 0.0.0.0 --port 8080 --no-browser
 ```
+
+TTS Kokoro lokal membutuhkan Python 3.10–3.13, paket `kokoro-onnx` di
+virtualenv, serta berkas `kokoro-v1.0.int8.onnx` dan `voices-v1.0.bin` yang
+tidak disimpan di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
+Tanpa runtime/aset tersebut, pengumuman memakai fallback suara browser
+berbahasa Inggris; tidak ada teks atau suara yang dikirim ke internet.
 
 Buka `http://IP-KOMPUTER:8080` dari LAN. Untuk desktop source di Windows,
 `python run_stintlab.py` membuka UI melalui Edge/Chrome mode aplikasi. Argumen

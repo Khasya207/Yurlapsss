@@ -108,23 +108,42 @@ def normalize_rules(raw: Any = None, *, base: Optional[dict] = None) -> dict:
     table_source = table_raw.get("table") if isinstance(table_raw, dict) else table_raw
     table = []
     if isinstance(table_source, (list, tuple)):
-        for index, value in enumerate(table_source):
-            table.append(_number(value, f"Poin posisi {index + 1}"))
-    elif table_source not in (None, ""):
+        parts = list(table_source)
+    elif table_source in (None, ""):
+        parts = []
+    else:
         # A comma separated string is handy in compact forms.
-        for index, part in enumerate(str(table_source).split(",")):
-            table.append(_number(part, f"Poin posisi {index + 1}"))
-    if table and len(table) > 200:
+        parts = [part for part in re.split(r"[,;\s]+", str(table_source))
+                 if part]
+    if len(parts) > 200:
         raise ChampionshipError("Tabel poin maksimal 200 posisi")
+    for index, value in enumerate(parts):
+        table.append(_number(value, f"Poin posisi {index + 1}", low=0,
+                             high=100000))
 
-    direction = merged.get("direction")
-    if direction not in ("high", "low"):
-        if table:
-            rises = any(table[i] > table[i - 1] for i in range(1, len(table)))
-            falls = any(table[i] < table[i - 1] for i in range(1, len(table)))
-            direction = "low" if rises and not falls else "high"
-        else:
+    rises = any(later > earlier for earlier, later in zip(table, table[1:]))
+    falls = any(later < earlier for earlier, later in zip(table, table[1:]))
+    explicit_direction = merged.get("direction")
+    if mode == "event_position":
+        # Direction always follows the table, exactly like Event scoring.
+        if not table:
             direction = "high"
+        elif rises and falls:
+            raise ChampionshipError(
+                "Tabel poin harus berurutan naik (poin kecil menang) "
+                "atau turun (poin besar menang)")
+        elif not rises and not falls:
+            raise ChampionshipError(
+                "Tabel poin tidak boleh semua sama karena arah juara "
+                "tidak jelas")
+        else:
+            direction = "low" if rises else "high"
+    elif explicit_direction in ("high", "low"):
+        direction = explicit_direction
+    elif rises and not falls:
+        direction = "low"
+    else:
+        direction = "high"
 
     drop_raw = merged.get("drop") if isinstance(merged.get("drop"), dict) else {}
     drop_worst = merged.get("drop_worst", merged.get("dropWorst",
@@ -821,9 +840,12 @@ def build_class_standings(document: dict, class_item: dict,
             "_first_position": driver["first_position"],
         })
 
-    def sort_key(row):
+    def rank_key(row):
+        """Ranking criteria in order.  Ties stay ties: the driver identity is
+        only an ordering fallback so output is deterministic, never a way to
+        split an otherwise equal pair."""
         low = direction == "low"
-        key = [row["points"] if low else -float(row["points"])]
+        key = [float(row["points"]) if low else -float(row["points"])]
         tie = rules.get("tie_break") or []
         for criterion in tie:
             if criterion == "points":
@@ -845,14 +867,20 @@ def build_class_standings(document: dict, class_item: dict,
                 key.append(_time_key(row.get("best_round_time")))
             elif criterion == "seed":
                 key.append((row.get("_first_round", 0), row.get("_first_position", 0)))
-        key.append(str(row.get("identity_key") or ""))
         return tuple(key)
 
-    matrix.sort(key=sort_key)
+    matrix.sort(key=lambda row: (rank_key(row),
+                                 str(row.get("identity_key") or "")))
     leader_points = None
+    previous_key = None
+    shared_position = 0
     for index, row in enumerate(matrix, 1):
-        row["officialPosition"] = index
-        row["position"] = index
+        key = rank_key(row)
+        if previous_key is None or key != previous_key:
+            shared_position = index
+            previous_key = key
+        row["officialPosition"] = shared_position
+        row["position"] = shared_position
         if leader_points is None:
             leader_points = row["points"]
         row["gap"] = (leader_points - row["points"]) if direction != "low" \

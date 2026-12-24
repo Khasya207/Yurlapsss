@@ -25,13 +25,43 @@ ENTRY_STATUSES = ("registered", "approved", "checked_in", "withdrawn",
 INACTIVE_ENTRY_STATUSES = ("withdrawn", "rejected")
 SAVED_STAGE_STATUSES = ("saved", "locked", "published")
 PHASE_PREFIX = {"qualifying": "Q", "heat": "H", "final": "F"}
-CLASSIFICATION_MODES = ("points_drop", "best_lap", "best_round")
+CLASSIFICATION_MODES = ("points_drop", "best_result")
+LEGACY_CLASSIFICATION_MODES = {"best_lap": "best", "best_round": "result"}
 CLASSIFICATION_LABELS = {
     "points_drop": "Poin + drop terburuk",
-    "best_lap": "1 hasil terbaik — Best lap",
-    "best_round": "1 hasil terbaik — Waktu ronde terbaik",
+    "best_result": "1 hasil terbaik",
+}
+TIEBREAK_OPTIONS = {
+    "qualifying": ["points", "second_points", "third_points",
+                   "best_round_time", "second_round_time", "best_lap",
+                   "second_best_lap", "third_best_lap", "seed"],
+    "heat": ["points", "wins", "best_finish", "best_lap", "second_best_lap",
+             "seed"],
+    "final": ["best_finish", "best_finish_time", "second_finish_time",
+              "wins", "best_lap", "second_best_lap", "seed"],
+}
+TIEBREAK_MIN_RESULTS = {
+    "points": 1, "second_points": 2, "third_points": 3,
+    "best_round_time": 1, "second_round_time": 2,
+    "best_finish": 1, "best_finish_time": 1, "second_finish_time": 2,
+    "wins": 1, "seed": 1,
+    "best_lap": 1, "second_best_lap": 2, "third_best_lap": 3,
 }
 GROUP_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+RANK_LABELS = {
+    "result": ("Hasil sesi", "Session result"),
+    "best": ("Lap tercepat", "Fastest lap"),
+    "top3": ("Rata-rata 3 lap terbaik", "Average of best 3 laps"),
+    "top5": ("Rata-rata 5 lap terbaik", "Average of best 5 laps"),
+    "consecutive3": ("3 lap berurutan tercepat", "Fastest 3 consecutive laps"),
+    "consecutive5": ("5 lap berurutan tercepat", "Fastest 5 consecutive laps"),
+}
+
+
+def rank_label(rank: str, english: bool = False) -> str:
+    pair = RANK_LABELS.get(str(rank or "result"), ("Hasil sesi", "Session result"))
+    return pair[1] if english else pair[0]
+
 POINTS_MODES = ("none", "position", "tq")
 POINTS_DIRECTIONS = ("high", "low")
 PENALTY_MODES = ("penalty", "last")
@@ -230,6 +260,7 @@ def _default_phase(kind: str, index: int) -> dict:
         "seed": {
             "mode": "registration" if not is_final else "standings",
             "best_of": None,
+            "include_dropped": False,
             "tiebreak": _copy(DEFAULT_TIEBREAK[kind]),
         },
         "drop": {
@@ -289,6 +320,7 @@ def _default_bump_up() -> dict:
     qualifying["seed"] = {
         "mode": "registration",
         "best_of": None,
+        "include_dropped": False,
         "tiebreak": _copy(DEFAULT_TIEBREAK["qualifying"]),
     }
     qualifying["drop"] = {"worst": 1 if qualifying["sessions"] > 1 else 0}
@@ -314,6 +346,7 @@ def _default_bump_up() -> dict:
     final["seed"] = {
         "mode": "standings",
         "best_of": None,
+        "include_dropped": False,
         "tiebreak": _copy(DEFAULT_TIEBREAK["final"]),
     }
     final["drop"] = {"worst": 0}
@@ -346,6 +379,7 @@ def _default_ifmar() -> dict:
     qualifying["seed"] = {
         "mode": "registration",
         "best_of": None,
+        "include_dropped": False,
         "tiebreak": _copy(DEFAULT_TIEBREAK["qualifying"]),
     }
     qualifying["drop"] = {"worst": 1 if qualifying["sessions"] > 1 else 0}
@@ -371,6 +405,7 @@ def _default_ifmar() -> dict:
     final["seed"] = {
         "mode": "standings",
         "best_of": None,
+        "include_dropped": False,
         "tiebreak": _copy(DEFAULT_TIEBREAK["final"]),
     }
     final["drop"] = {"worst": 1 if final["sessions"] > 1 else 0}
@@ -391,14 +426,15 @@ DEFAULT_FORMATS = {
 
 
 def default_formats() -> dict:
-    return {key: factory() for key, factory in DEFAULT_FORMATS.items()}
+    return {key: normalize_format(factory())
+            for key, factory in DEFAULT_FORMATS.items()}
 
 
 def default_format(key: str = "3q3f") -> dict:
     key = str(key or "3q3f").lower()
     if key not in DEFAULT_FORMATS:
         raise EventError("Format default tidak dikenal")
-    return DEFAULT_FORMATS[key]()
+    return normalize_format(DEFAULT_FORMATS[key]())
 
 
 def _normalize_phase(raw: dict, index: int) -> dict:
@@ -486,6 +522,12 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         raise EventError("Pengaturan klasifikasi harus objek")
     classification_mode = str(classification_raw.get(
         "mode", "points_drop") or "points_drop").lower()
+    if classification_mode in LEGACY_CLASSIFICATION_MODES:
+        # Old Events store best_lap/best_round.  Keep their old meaning by
+        # translating them to the generic best-result mode plus the matching
+        # phase rank; new documents only expose "1 hasil terbaik".
+        phase["rank"] = LEGACY_CLASSIFICATION_MODES[classification_mode]
+        classification_mode = "best_result"
     if classification_mode not in CLASSIFICATION_MODES:
         raise EventError("Mode klasifikasi tidak dikenal")
     # Only qualification has a selectable classification mode. Finals and
@@ -609,18 +651,21 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         best_of = _int(best_of_raw, "Jumlah sesi terbaik", 1, phase["sessions"])
     if seed_mode == "best_n" and best_of is None:
         best_of = min(2, phase["sessions"])
+    include_dropped = _bool(
+        seed_raw.get("include_dropped",
+                     base["seed"].get("include_dropped", False)),
+        "Tie-breaker memakai hasil drop")
     tiebreak = seed_raw.get("tiebreak") or base["seed"]["tiebreak"]
     if isinstance(tiebreak, str):
         tiebreak = [tiebreak]
     if not isinstance(tiebreak, (list, tuple)) or not tiebreak:
         raise EventError("Tie-breaker seeding wajib diisi")
-    known_tiebreak = set(TIEBREAK_LABELS)
-    tiebreak = [str(item) for item in tiebreak if str(item) in known_tiebreak]
-    if not tiebreak:
-        raise EventError("Tie-breaker seeding tidak dikenal")
-    # Keep the list unique while preserving the operator's order.
-    tiebreak = list(dict.fromkeys(tiebreak))
+    # Keep the list unique while preserving the operator's order.  Known keys
+    # are filtered once drop/classification are parsed so criteria that need
+    # more results than the phase can provide are rejected automatically.
+    tiebreak = list(dict.fromkeys(str(item) for item in tiebreak))
     phase["seed"] = {"mode": seed_mode, "best_of": best_of,
+                     "include_dropped": include_dropped,
                      "tiebreak": tiebreak}
 
     drop_raw = raw.get("drop") or {}
@@ -634,6 +679,22 @@ def _normalize_phase(raw: dict, index: int) -> dict:
     # Every result can be the discarded worst round; the legacy per-status
     # drop flags are no longer exposed.
     phase["drop"] = {"worst": worst}
+    include_dropped = bool(include_dropped and worst > 0
+                           and classification_mode == "points_drop")
+    phase["seed"]["include_dropped"] = include_dropped
+    pool = tiebreak_pool_size(phase)
+    allowed = [item for item in tiebreak
+               if item in TIEBREAK_OPTIONS.get(kind, ())
+               and TIEBREAK_MIN_RESULTS.get(item, 1) <= pool]
+    if not allowed:
+        # Drop invalid saved/default criteria.  If nothing remains, fall back
+        # to the first valid default so the table still has a deterministic
+        # order; "seed" is always available.
+        allowed = [item for item in base["seed"]["tiebreak"]
+                   if item in TIEBREAK_OPTIONS.get(kind, ())
+                   and TIEBREAK_MIN_RESULTS.get(item, 1) <= pool]
+        allowed = allowed or ["seed"]
+    phase["seed"]["tiebreak"] = list(dict.fromkeys(allowed))
     if target == "laps" and phase["value"] < RANK_MIN_LAPS.get(rank, 1):
         raise EventError(
             f"Target {phase['value']} lap tidak cukup untuk ranking yang dipilih "
@@ -714,6 +775,46 @@ def _classification_mode(phase: dict) -> str:
     return mode if mode in CLASSIFICATION_MODES else "points_drop"
 
 
+def tiebreak_pool_size(phase: dict, include_dropped: Optional[bool] = None) -> int:
+    """How many round results can feed a tie-breaker in this phase.
+
+    ``best_result`` never drops results.  A points phase uses the counted
+    rounds by default, or all configured rounds when the operator opts into
+    using dropped results for tie-breaks.
+    """
+    sessions = max(1, int(phase.get("sessions") or 1))
+    seed = phase.get("seed") or {}
+    if include_dropped is None:
+        include_dropped = bool(seed.get("include_dropped"))
+    if _classification_mode(phase) == "best_result":
+        return sessions
+    if include_dropped:
+        return sessions
+    drop = int((phase.get("drop") or {}).get("worst") or 0)
+    drop = min(max(0, drop), max(0, sessions - 1))
+    return max(1, sessions - drop)
+
+
+def tiebreak_available(phase: dict, criterion: str,
+                       include_dropped: Optional[bool] = None) -> bool:
+    kind = str(phase.get("kind") or "qualifying")
+    if criterion not in TIEBREAK_OPTIONS.get(kind, ()):
+        return False
+    needed = TIEBREAK_MIN_RESULTS.get(criterion, 1)
+    return needed <= tiebreak_pool_size(phase, include_dropped)
+
+
+def effective_tiebreak(phase: dict) -> list:
+    """Configured tie-breakers filtered to the currently available ones."""
+    seed = phase.get("seed") or {}
+    configured = seed.get("tiebreak")
+    if not configured:
+        configured = DEFAULT_TIEBREAK.get(str(phase.get("kind") or ""), [])
+    result = [str(key) for key in configured
+              if tiebreak_available(phase, str(key))]
+    return list(dict.fromkeys(result))
+
+
 def format_summary(data: Any, language: str = "id") -> str:
     format_data = normalize_format(data)
     english = str(language or "").lower().startswith("en")
@@ -725,16 +826,12 @@ def format_summary(data: Any, language: str = "id") -> str:
             if english:
                 label = (f"{sessions} qualifying "
                          + ("round" if sessions == 1 else "rounds"))
-                if mode == "best_lap":
-                    label += " (best lap)"
-                elif mode == "best_round":
-                    label += " (best round time)"
+                if mode == "best_result":
+                    label += f" (best result · {rank_label(phase['rank'], True)})"
             else:
                 label = f"{sessions} ronde kualifikasi"
-                if mode == "best_lap":
-                    label += " (best lap)"
-                elif mode == "best_round":
-                    label += " (waktu ronde terbaik)"
+                if mode == "best_result":
+                    label += f" (1 hasil terbaik · {rank_label(phase['rank'])})"
         elif phase["kind"] == "heat":
             label = (f"{sessions} heat" + ("" if sessions == 1 else "s")
                      + " (legacy)") if english else f"{sessions} heat (lama)"
@@ -828,31 +925,25 @@ def event_regulations(event: dict, language: str = "id") -> dict:
                 label = f"{phase_name}: {sessions} leg final"
         format_lines.append(label + ".")
         mode = _classification_mode(phase)
-        if phase["kind"] == "qualifying" and mode == "best_lap":
-            format_lines.append(
-                "  Qualifying classification: Best lap — the single fastest "
-                "valid lap across all rounds; drops are not used." if en else
-                "  Klasifikasi kualifikasi: Best lap — satu lap tercepat sah "
-                "dari semua ronde; drop tidak dipakai.")
-        elif phase["kind"] == "qualifying" and mode == "best_round":
-            format_lines.append(
-                "  Qualifying classification: Best round time — the single "
-                "fastest complete round across all rounds; drops are not used."
-                if en else
-                "  Klasifikasi kualifikasi: Waktu ronde terbaik — satu ronde "
-                "penuh tercepat dari semua ronde; drop tidak dipakai.")
-        drop = int(phase["drop"]["worst"] or 0)
-        if phase["kind"] == "qualifying" and mode != "points_drop":
+        if phase["kind"] == "qualifying" and mode == "best_result":
+            rank_text = rank_label(phase.get("rank"), en)
             if en:
                 format_lines.append(
-                    "  Drop worst: ignored for "
-                    + ("Best lap classification." if mode == "best_lap"
-                       else "best round time classification."))
+                    f"  Qualifying classification: Best result — one best round "
+                    f"per driver, ranked by {rank_text}; drops are not used.")
             else:
                 format_lines.append(
-                    "  Drop worst: diabaikan untuk klasifikasi "
-                    + ("Best lap." if mode == "best_lap"
-                       else "waktu ronde terbaik."))
+                    f"  Klasifikasi kualifikasi: 1 hasil terbaik — satu ronde "
+                    f"terbaik per pembalap, diurutkan dengan Peringkat "
+                    f"{rank_text}; drop tidak dipakai.")
+        drop = int(phase["drop"]["worst"] or 0)
+        if phase["kind"] == "qualifying" and mode == "best_result":
+            if en:
+                format_lines.append(
+                    "  Drop worst: ignored for best-result classification.")
+            else:
+                format_lines.append(
+                    "  Drop worst: diabaikan untuk klasifikasi 1 hasil terbaik.")
         else:
             if en:
                 format_lines.append(
@@ -956,45 +1047,31 @@ def event_regulations(event: dict, language: str = "id") -> dict:
                 points_line += (f" DNQ/DNS uses {count} points." if en
                                 else f" DNQ/DNS memakai {count} poin.")
         format_lines.append(points_line)
-        tiebreak = (phase.get("seed") or {}).get("tiebreak") or []
-        if phase["kind"] == "qualifying" and mode == "best_lap":
+        tiebreak = effective_tiebreak(phase)
+        if tiebreak:
+            labels = {
+                "points": "Poin ronde terbaik" if not en else "Best round points",
+                "second_points": "Poin ronde terbaik kedua" if not en else "Second-best round points",
+                "third_points": "Poin ronde terbaik ketiga" if not en else "Third-best round points",
+                "best_round_time": "Lap/waktu ronde terbaik" if not en else "Best round lap/time",
+                "second_round_time": "Lap/waktu ronde terbaik kedua" if not en else "Second-best round lap/time",
+                "best_finish": "Posisi finis terbaik" if not en else "Best finish position",
+                "best_finish_time": "Lap/waktu finis terbaik" if not en else "Best finish lap/time",
+                "second_finish_time": "Lap/waktu finis terbaik kedua" if not en else "Second-best finish lap/time",
+                "wins": "Jumlah kemenangan" if not en else "Number of wins",
+                "seed": "Urutan kualifikasi" if not en else "Qualifying order",
+                "best_lap": "Lap tercepat" if not en else "Fastest lap",
+                "second_best_lap": "Lap tercepat kedua" if not en else "Second-fastest lap",
+                "third_best_lap": "Lap tercepat ketiga" if not en else "Third-fastest lap",
+            }
             format_lines.append(
-                "  Tie-breaker: Fastest lap → second-fastest lap → "
-                "seeding order." if en else
-                "  Tie-breaker: Lap tercepat → lap tercepat kedua → "
-                "urutan seeding.")
-        elif phase["kind"] == "qualifying" and mode == "best_round":
-            format_lines.append(
-                "  Tie-breaker: Best round time → fastest lap → "
-                "seeding order." if en else
-                "  Tie-breaker: Waktu ronde terbaik → lap tercepat → "
-                "urutan seeding.")
-        elif tiebreak:
-            if en:
-                labels = {
-                    "points": "Best round points",
-                    "second_points": "Second-best round points",
-                    "third_points": "Third-best round points",
-                    "best_round_time": "Best round lap/time",
-                    "second_round_time": "Second-best round lap/time",
-                    "best_finish": "Best finish position",
-                    "best_finish_time": "Best finish lap/time",
-                    "second_finish_time": "Second-best finish lap/time",
-                    "wins": "Number of wins",
-                    "seed": "Qualifying order",
-                    "best_lap": "Fastest lap",
-                    "second_best_lap": "Second-fastest lap",
-                    "third_best_lap": "Third-fastest lap",
-                }
+                "  Tie-breaker: " + " → ".join(
+                    labels.get(str(key), str(key)) for key in tiebreak) + ".")
+            if (mode == "points_drop"
+                    and phase["seed"].get("include_dropped")):
                 format_lines.append(
-                    "  Tie-breaker: " + " → ".join(
-                        labels.get(str(key), str(key)) for key in tiebreak)
-                    + ".")
-            else:
-                format_lines.append(
-                    "  Tie-breaker: " + " → ".join(
-                        TIEBREAK_LABELS.get(str(key), str(key))
-                        for key in tiebreak) + ".")
+                    "  Tie-breaker pool: includes dropped results." if en else
+                    "  Bahan tie-breaker: termasuk hasil yang di-drop.")
     sections.append({
         "title": "Format and scoring" if en else "Format dan penilaian",
         "lines": format_lines,
@@ -3317,88 +3394,92 @@ def _valid_round_timing(row: dict) -> bool:
     return total is not None or (laps > 0 and best is not None)
 
 
-def _time_summary_from_results(results: list, mode: str) -> dict:
-    """Classification summary for ``best_lap`` and ``best_round`` modes."""
-    for item in results:
-        item["dropped"] = False
-        item["counted"] = False
-        item["best_round"] = False
-    valid_lap_rows = []
-    for item in results:
-        best = _as_ms(item.get("best_ms"))
-        status = str(item.get("status") or "").upper()
-        if best is not None and best > 0 and status != "DNS":
-            valid_lap_rows.append(item)
-    lap_values = sorted(_as_ms(item.get("best_ms")) for item in valid_lap_rows)
-    best_lap = lap_values[0] if lap_values else None
-    second_best_lap = lap_values[1] if len(lap_values) > 1 else None
-    third_best_lap = lap_values[2] if len(lap_values) > 2 else None
-
-    best_round_row = None
-    if mode == "best_lap":
-        for item in valid_lap_rows:
-            item["counted"] = True
-        if valid_lap_rows:
-            best_round_row = min(valid_lap_rows, key=lambda item: (
-                _as_ms(item.get("best_ms")) or 10 ** 18,
-                int(item.get("round") or 0),
-                str(item.get("stage_id") or ""),
-            ))
-    else:
-        timed_rows = []
-        for item in results:
-            if _valid_round_timing(item):
-                item["counted"] = True
-                timed_rows.append(item)
-        if timed_rows:
-            best_round_row = min(timed_rows, key=lambda item: (
-                _round_time_key(item),
-                int(item.get("round") or 0),
-                str(item.get("stage_id") or ""),
-            ))
-    if best_round_row is not None:
-        best_round_row["best_round"] = True
-
-    counted = [item for item in results if item.get("counted")]
-    best_finishes = _best_finish_rows(counted)
-    wins = sum(1 for item in counted
+def _summary_stat_fields(rows: list, direction: str) -> dict:
+    """Time/finish tie-break fields computed from a pool of round results."""
+    best_rounds = _best_rounds(rows, direction)
+    best_finishes = _best_finish_rows(rows)
+    wins = sum(1 for item in rows
                if str(item.get("status") or "").upper() == "FIN"
                and _overall_position(item) == 1)
+    best_laps = sorted(
+        value for value in (_as_ms(item.get("best_ms")) for item in rows)
+        if value is not None)
     return {
-        "points": 0,
         "wins": wins,
         "best_finish": (_overall_position(best_finishes[0])
                         if best_finishes else None),
-        "best_finish_time": _round_time_key(best_finishes[0]) if best_finishes else None,
+        "best_finish_time": (_round_time_key(best_finishes[0])
+                             if best_finishes else None),
         "second_finish_time": (_round_time_key(best_finishes[1])
                                if len(best_finishes) > 1 else None),
-        "best_lap": best_lap,
-        "second_best_lap": second_best_lap,
-        "third_best_lap": third_best_lap,
-        "best_round_points": None,
-        "second_round_points": None,
-        "third_round_points": None,
-        "best_round_time": (_round_time_key(best_round_row)
-                            if best_round_row is not None else None),
-        "second_round_time": None,
-        "best_round_stage_id": (str(best_round_row.get("stage_id") or "") or None
-                                if best_round_row is not None else None),
-        "classification_mode": mode,
+        "best_lap": best_laps[0] if best_laps else None,
+        "second_best_lap": best_laps[1] if len(best_laps) > 1 else None,
+        "third_best_lap": best_laps[2] if len(best_laps) > 2 else None,
+        "best_round_points": (float(best_rounds[0].get("points") or 0)
+                              if best_rounds else None),
+        "second_round_points": (float(best_rounds[1].get("points") or 0)
+                                if len(best_rounds) > 1 else None),
+        "third_round_points": (float(best_rounds[2].get("points") or 0)
+                               if len(best_rounds) > 2 else None),
+        "best_round_time": _round_time_key(best_rounds[0]) if best_rounds else None,
+        "second_round_time": (_round_time_key(best_rounds[1])
+                              if len(best_rounds) > 1 else None),
+    }
+
+
+def _best_result_summary_from_results(results: list, phase: dict,
+                                      direction: str) -> dict:
+    """Classification summary for the single-best-result mode.
+
+    Every round is ranked with the phase preset's ``rank`` (finish result,
+    fastest lap, top-3/top-5 pace, or consecutive laps).  The driver's single
+    best round is the primary classification key; points and drop are unused.
+    """
+    for item in results:
+        item["dropped"] = False
+        item["counted"] = str(item.get("status") or "").upper() in ("FIN", "DNF")
+        item["best_round"] = False
+    candidates = [item for item in results if item.get("counted")]
+    best_row = None
+    if candidates:
+        best_row = min(candidates, key=lambda item: (
+            _round_metric(item, phase),
+            int(item.get("round") or 0),
+            str(item.get("stage_id") or ""),
+        ))
+        best_row["best_round"] = True
+    summary = _summary_stat_fields(candidates, direction)
+    best_key = _round_metric(best_row, phase)[:-1] if best_row is not None else None
+    summary.update({
+        "points": 0,
+        "best_result_key": best_key,
+        "best_result_stage_id": (str(best_row.get("stage_id") or "") or None
+                                 if best_row is not None else None),
+        "best_round_stage_id": (str(best_row.get("stage_id") or "") or None
+                                if best_row is not None else None),
+        "classification_mode": "best_result",
+        "classification_rank": _phase_rank(phase),
         "rounds": results,
         "results": results,
         "dropped": 0,
-    }
+        "include_dropped": False,
+    })
+    return summary
 
 
 def _summary_from_results(results: list, drop: dict,
                           direction: str = "high", *,
                           mode: str = "points_drop",
-                          protect_dns: bool = False) -> dict:
+                          protect_dns: bool = False,
+                          phase: Optional[dict] = None) -> dict:
     results = [dict(item) for item in results]
     for item in results:
         item.setdefault("status", "FIN")
-    if mode in ("best_lap", "best_round"):
-        return _time_summary_from_results(results, mode)
+    if mode == "best_result":
+        return _best_result_summary_from_results(
+            results, phase or {"rank": "result", "kind": "qualifying",
+                               "classification": {"mode": "best_result"}},
+            direction)
     dropped = 0
     drop_limit = min(int(drop.get("worst") or 0), max(0, len(results) - 1))
     low = direction == "low"
@@ -3431,39 +3512,21 @@ def _summary_from_results(results: list, drop: dict,
         item["best_round"] = False
     counted = [item for item in results if not item.get("dropped")]
     points = sum(float(item.get("points") or 0) for item in counted)
-    best_rounds = _best_rounds(counted, direction)
-    best_finishes = _best_finish_rows(counted)
-    wins = sum(1 for item in counted
-               if str(item.get("status") or "").upper() == "FIN"
-               and _overall_position(item) == 1)
-    best_laps = sorted(_as_ms(item.get("best_ms")) for item in counted
-                       if _as_ms(item.get("best_ms")) is not None)
-    summary = {
+    seed_cfg = phase.get("seed") or {} if phase is not None else {}
+    include_dropped = bool(seed_cfg.get("include_dropped"))
+    # The official total always uses counted results.  Tie-breakers may
+    # optionally inspect every result, including the dropped/worst rounds.
+    tie_rows = results if include_dropped else counted
+    summary = _summary_stat_fields(tie_rows, direction)
+    summary.update({
         "points": points,
-        "wins": wins,
-        "best_finish": (_overall_position(best_finishes[0])
-                        if best_finishes else None),
-        "best_finish_time": _round_time_key(best_finishes[0]) if best_finishes else None,
-        "second_finish_time": (_round_time_key(best_finishes[1])
-                               if len(best_finishes) > 1 else None),
-        "best_lap": best_laps[0] if best_laps else None,
-        "second_best_lap": best_laps[1] if len(best_laps) > 1 else None,
-        "third_best_lap": best_laps[2] if len(best_laps) > 2 else None,
-        "best_round_points": (float(best_rounds[0].get("points") or 0)
-                              if best_rounds else None),
-        "second_round_points": (float(best_rounds[1].get("points") or 0)
-                                if len(best_rounds) > 1 else None),
-        "third_round_points": (float(best_rounds[2].get("points") or 0)
-                               if len(best_rounds) > 2 else None),
-        "best_round_time": _round_time_key(best_rounds[0]) if best_rounds else None,
-        "second_round_time": (_round_time_key(best_rounds[1])
-                              if len(best_rounds) > 1 else None),
         "best_round_stage_id": None,
         "classification_mode": "points_drop",
         "rounds": results,
         "results": results,
         "dropped": dropped,
-    }
+        "include_dropped": include_dropped,
+    })
     return summary
 
 
@@ -3474,26 +3537,17 @@ def _summary_key(summary: dict, phase: dict) -> tuple:
     # Entries with no completed round (waiting/never scheduled) always sort
     # behind every driver who has at least one round, even with 0 points.
     has_rounds = 0 if summary.get("rounds") else 1
-    if mode == "best_lap":
-        best = summary.get("best_lap")
-        second = summary.get("second_best_lap")
-        return (has_rounds,
-                best if best is not None else 10 ** 18,
-                second if second is not None else 10 ** 18,
-                seed, entry_id)
-    if mode == "best_round":
-        best_round_time = summary.get("best_round_time") or (
-            10 ** 18, 10 ** 18, 10 ** 18)
-        best = summary.get("best_lap")
-        return (has_rounds,
-                best_round_time,
-                best if best is not None else 10 ** 18,
-                seed, entry_id)
     low = _direction(phase) == "low"
-    key = [has_rounds,
-           summary.get("points") if low else -float(summary.get("points") or 0)]
-    tiebreak = (phase.get("seed") or {}).get("tiebreak") or DEFAULT_TIEBREAK.get(
-        phase.get("kind"), [])
+    if mode == "best_result":
+        # The single best round, ranked with the preset's Peringkat, is the
+        # primary key.  Configured tie-breakers refine equal best results.
+        key = [has_rounds,
+               summary.get("best_result_key") or (1, 10**18, 10**18,
+                                                  10**18, 10**18)]
+    else:
+        key = [has_rounds,
+               summary.get("points") if low else -float(summary.get("points") or 0)]
+    tiebreak = effective_tiebreak(phase)
     for criterion in tiebreak:
         if criterion == "points":
             value = summary.get("best_round_points")
@@ -3781,7 +3835,7 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
     for entry_id, results in by_entry.items():
         summary = _summary_from_results(
             results, phase["drop"], direction, mode=mode,
-            protect_dns=is_qualifying)
+            protect_dns=is_qualifying, phase=phase)
         summary["entry_id"] = entry_id
         summary["seed"] = seed_index.get(entry_id, 10**9)
         summaries.append(summary)

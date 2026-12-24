@@ -88,7 +88,9 @@ tidak mengklaim pengujian yang belum dijalankan.
   gangguan. Tidak boleh muncul lap melintasi reset timestamp.
 - Uji dua transponder lewat hampir bersamaan, passing terlalu cepat, driver
   bukan peserta, dan driver yang sudah finish: masing-masing bunyi beep; TTS
-  tidak saling menimpa. Uji voice bahasa Indonesia yang terpasang di Windows.
+  tidak saling menimpa. Uji TTS Kokoro berbahasa Inggris (bila runtime dan aset
+  tersedia) serta fallback suara browser berbahasa Inggris saat runtime gagal;
+  tidak boleh ada pengumuman berbahasa Indonesia.
 - Uji GO acak aktif/nonaktif, Grid/Bergiliran, Panggilan driver manual/otomatis,
   target jumlah lap/batas waktu, aturan finis lap berjalan/semua lap, Stop manual,
   enam peringkat, Batal Finish, Simpan, Buang, Reset, dan buka ulang aplikasi.

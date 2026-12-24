@@ -819,15 +819,6 @@ def make_handler(ctx: AppContext):
             except Exception:
                 return {}
 
-        def _body_raw(self, limit: int) -> Optional[bytes]:
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except (TypeError, ValueError):
-                return None
-            if length <= 0 or length > limit:
-                return None
-            return self.rfile.read(length)
-
         def _origin_ok(self):
             origin = self.headers.get("Origin")
             return (not origin or origin == "http://" + self.headers.get("Host", "")) and \
@@ -966,11 +957,11 @@ def make_handler(ctx: AppContext):
                         "announce_position_mode", "announce_lap", "announce_best_lap_mode",
                         "announce_best_lap_every", "announce_last_lap", "announce_finish",
                         "announce_practice_lap", "announce_time_up", "announce_remaining_scope",
-                        "tts_rate", "tts_voice", "tts_voice_map", "tts_language",
+                        "tts_rate", "tts_voice", "tts_language",
                         "beep_volume", "beep_duration_ms")
                 return self._json({"ok": True, "settings": {k: getattr(cfg, k) for k in keys}})
 
-            if path in ("/api/tts/status", "/api/tts/voices"):
+            if path == "/api/tts/status":
                 from . import tts
                 return self._json({"ok": True, **tts.status(cfg)})
 
@@ -1280,23 +1271,6 @@ def make_handler(ctx: AppContext):
                 return self._err(403, "Origin tidak diizinkan")
             if path.startswith("/api/cloud/") and not self._cloud_local():
                 return self._err(403, "Akun hanya dapat dikelola di komputer YurLaps")
-            if path == "/api/tts/voices/upload/part":
-                from . import tts
-                upload_id = (qs.get("upload_id") or [""])[0]
-                kind = (qs.get("kind") or [""])[0]
-                filename = (qs.get("name") or [""])[0]
-                limit = (tts.MAX_VOICE_MODEL_BYTES if kind == "model"
-                         else tts.MAX_VOICE_CONFIG_BYTES)
-                blob = self._body_raw(limit)
-                if blob is None:
-                    return self._err(413, "Ukuran file terlalu besar")
-                if not blob:
-                    return self._err(400, "Data unggahan kosong")
-                try:
-                    saved = tts.save_upload_part(upload_id, kind, filename, blob)
-                except tts.TTSError as exc:
-                    return self._err(400, str(exc))
-                return self._json({"ok": True, **saved})
             data = self._body_json(_body_limit(path))
             if not isinstance(data, dict):
                 return self._err(400, "Badan permintaan harus objek JSON")
@@ -1357,58 +1331,13 @@ def make_handler(ctx: AppContext):
                 cfg.save()
                 return self._json({"ok": True, "file": "custom", "url": "/api/sound/horn"})
 
-            # ---------------- Piper TTS (local, offline) ----------------
+            # ---------------- Kokoro TTS (local, offline, English) ----------------
             if path.startswith("/api/tts/"):
                 from . import tts
-                if path == "/api/tts/voices/upload/start":
-                    return self._json({"ok": True,
-                                       "upload_id": tts.begin_upload()})
-                if path == "/api/tts/voices/upload/finish":
-                    try:
-                        voice = tts.finish_upload(
-                            str(data.get("upload_id") or ""),
-                            replace=bool(data.get("replace")))
-                    except tts.VoiceConflictError as exc:
-                        return self._err(409, str(exc))
-                    except tts.TTSError as exc:
-                        return self._err(400, str(exc))
-                    return self._json({"ok": True, "voice": voice,
-                                       **tts.status(cfg)})
-                if path == "/api/tts/voices/upload/cancel":
-                    tts._discard_upload(str(data.get("upload_id") or ""))
-                    return self._json({"ok": True})
-                if path == "/api/tts/voices/delete":
-                    try:
-                        deleted = tts.delete_voice(
-                            str(data.get("voice_id") or data.get("id") or ""),
-                            cfg)
-                    except tts.TTSError as exc:
-                        return self._err(404 if "tidak ditemukan" in str(exc)
-                                         else 400, str(exc))
-                    return self._json({"ok": True, "deleted": deleted,
-                                       **tts.status(cfg)})
-                if path == "/api/tts/voice":
-                    try:
-                        language = tts.parse_tts_language(data.get("language"))
-                        voice_id = str(data.get("voice") or
-                                       data.get("voice_id") or "").strip()
-                        if voice_id:
-                            voice = tts.get_voice(voice_id)
-                            if voice["language"] != language:
-                                raise tts.TTSError(
-                                    "Voice Piper tidak cocok dengan bahasa TTS")
-                        mapping = tts.configured_voice_map(cfg)
-                        mapping[language] = voice_id
-                        cfg.tts_voice_map = {key: value for key, value
-                                             in mapping.items() if value}
-                        cfg.save()
-                    except tts.TTSError as exc:
-                        return self._err(400, str(exc))
-                    return self._json({"ok": True, **tts.status(cfg)})
                 if path == "/api/tts/synthesize":
                     text_value = str(data.get("text") or "")
                     language = data.get("language") or getattr(
-                        cfg, "tts_language", "id-ID")
+                        cfg, "tts_language", "en-US")
                     voice_id = str(data.get("voice") or "").strip() or None
                     try:
                         canonical = tts.parse_tts_language(language)
@@ -1416,17 +1345,13 @@ def make_handler(ctx: AppContext):
                             return self._err(400, "Teks TTS kosong")
                         if len(text_value) > tts.MAX_TTS_TEXT_LENGTH:
                             return self._err(400, "Teks TTS terlalu panjang")
-                        if voice_id:
-                            voice = tts.get_voice(voice_id)
-                            if voice["language"] != canonical:
-                                return self._err(
-                                    400, "Voice Piper tidak cocok dengan bahasa TTS")
                         wav, _ = tts.synthesize_for_language(
                             text_value, cfg, canonical, voice_id)
                     except tts.TTSError as exc:
                         message = str(exc)
                         unavailable = ("belum terpasang" in message
-                                       or "Piper gagal" in message
+                                       or "belum tersedia" in message
+                                       or "Kokoro gagal" in message
                                        or "tidak menghasilkan audio" in message)
                         return self._err(503 if unavailable else 400, message)
                     return self._send(200, wav, "audio/wav",
@@ -3377,7 +3302,7 @@ def make_handler(ctx: AppContext):
                     "announce_last_lap": bool, "announce_finish": bool,
                     "announce_practice_lap": bool, "announce_time_up": bool,
                     "announce_remaining_scope": str,
-                    "tts_rate": float, "tts_voice": str, "tts_voice_map": dict,
+                    "tts_rate": float, "tts_voice": str,
                     "tts_language": str, "beep_duration_ms": int,
                     "manage_decoder": bool, "decoder_exe": str,
                     "decoder_args": str, "decoder_auto_download": bool,
@@ -3406,27 +3331,12 @@ def make_handler(ctx: AppContext):
                         if key not in data:
                             continue
                         value = data[key]
-                        if key == "tts_voice_map":
-                            if not isinstance(value, dict):
-                                raise ValueError("tts_voice_map harus objek")
-                            normalized = {}
-                            for raw_lang, raw_voice in value.items():
-                                try:
-                                    language = tts_engine.parse_tts_language(raw_lang)
-                                except tts_engine.TTSError:
-                                    raise ValueError("Bahasa pada tts_voice_map tidak valid")
-                                voice_id = ("" if raw_voice is None
-                                            else str(raw_voice).strip())
-                                if not voice_id:
-                                    continue
-                                try:
-                                    voice = tts_engine.get_voice(voice_id)
-                                except tts_engine.TTSError:
-                                    raise ValueError("Voice Piper tidak ditemukan")
-                                if voice["language"] != language:
-                                    raise ValueError("Voice Piper tidak cocok dengan bahasa TTS")
-                                normalized[language] = voice["id"]
-                            updates[key] = normalized
+                        if key == "tts_voice":
+                            try:
+                                value = tts_engine.get_voice(str(value or ""))["id"]
+                            except tts_engine.TTSError:
+                                raise ValueError("Voice Kokoro tidak ditemukan")
+                            updates[key] = value
                             continue
                         if key == "tts_language":
                             try:

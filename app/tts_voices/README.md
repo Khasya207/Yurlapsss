@@ -1,20 +1,45 @@
-# Voice Piper bawaan
+# Aset Kokoro bawaan (English-only)
 
-Dua voice Piper medium ini dibundel agar TTS lokal Indonesia dan Inggris
-langsung tersedia tanpa unduhan manual. Aplikasi menyalin pasangan file yang
-belum ada ke folder data pengguna (`tts/voices/`) saat mulai; file yang sudah
-ada tidak ditimpa.
+YurLaps memakai [Kokoro ONNX](https://github.com/thewh1teagle/kokoro-onnx)
+sebagai mesin TTS lokal dan offline. Hanya bahasa Inggris (`en-US`) yang
+didukung. Letakkan dua file berikut di folder ini agar ikut tersalin ke folder
+data pengguna (`tts/kokoro/`) saat aplikasi mulai; salinan tidak pernah menimpa
+file pengguna yang sudah ada:
 
-| Bahasa | File | Sumber | Lisensi |
+| File | Ukuran perkiraan | Sumber |
+|---|---|---|
+| `kokoro-v1.0.int8.onnx` | ± 90 MB | [Kokoro-82M v1.0 ONNX (quantized int8)](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) |
+| `voices-v1.0.bin` | ± 27 MB | [Voice pack Kokoro v1.0](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) |
+
+File model/voice tidak disimpan di repositori ini. Untuk pengembangan, unduh
+keduanya ke folder ini atau arahkan variabel lingkungan berikut:
+
+- `YURLAPS_TTS_BUNDLED` — folder sumber aset bawaan.
+- `YURLAPS_TTS_ASSETS` — folder aset Kokoro pengguna (default `tts/kokoro/` di
+  folder data aplikasi).
+- `YURLAPS_TTS_CACHE` — folder cache WAV (default `tts/cache/`).
+
+## Dependensi Python
+
+- Paket `kokoro_onnx` (butuh Python 3.10 atau lebih baru).
+- `kokoro_onnx` bergantung pada `phonemizer`/eSpeak NG (GPLv3+) untuk
+  konversi teks ke fonem. Tinjau kewajiban lisensinya sebelum mendistribusikan
+  aplikasi secara komersial/tertutup.
+
+## Voice bawaan
+
+Katalog voice ada di `app/tts.py`:
+
+| ID | Nama | Gender | Default |
 |---|---|---|---|
-| `id-ID` | `id_ID-news_tts-medium.onnx` + `.onnx.json` | [rhasspy/piper-voices — id_ID/news_tts/medium](https://huggingface.co/rhasspy/piper-voices/tree/main/id/id_ID/news_tts/medium) | CC BY-NC-SA 4.0 (non-komersial) |
-| `en-US` | `en_US-lessac-medium.onnx` + `.onnx.json` | [rhasspy/piper-voices — en_US/lessac/medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium) | Lisensi dataset Lessac Blizzard 2013 |
+| `af_heart` | Heart | female | ya |
+| `af_bella` | Bella | female | |
+| `am_michael` | Michael | male | |
+| `am_adam` | Adam | male | |
+| `bf_emma` | Emma | female | |
+| `bm_george` | George | male | |
 
-Model card asli ada di samping masing-masing model
-(`*.MODEL_CARD`). Voice Indonesia membutuhkan Piper 1.5 atau lebih baru.
-
-SHA-256:
-- `id_ID-news_tts-medium.onnx`: `8c57c071ceef15308b56d7a6860b096d4c85d18195ad62fb118bfa7e7e48163f`
-- `id_ID-news_tts-medium.onnx.json`: `aaf5db003f2cfcd478340b52abe7cdea2f68dbdfe503c677f03470fa4f90b8fd`
-- `en_US-lessac-medium.onnx`: `5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f`
-- `en_US-lessac-medium.onnx.json`: `efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0`
+Jika modul `kokoro_onnx` belum terpasang, file model/voice belum tersedia,
+atau sintesis gagal, UI menampilkan status dan memakai suara browser berbahasa
+Inggris sebagai cadangan terakhir. Tidak ada teks atau suara yang dikirim ke
+internet.

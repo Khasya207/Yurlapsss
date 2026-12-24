@@ -140,10 +140,8 @@ class Config:
     announce_time_up: bool = True
     announce_remaining_scope: str = "off"  # off / first / all
     tts_rate: float = 1.0
-    tts_voice: str = ""
-    # Selected Piper voice per canonical TTS language (id-ID / en-US).
-    tts_voice_map: dict[str, str] = field(default_factory=dict)
-    tts_language: str = "id-ID"
+    tts_voice: str = "af_heart"
+    tts_language: str = "en-US"
 
     # --- antarmuka ---------------------------------------------------------
     ui_language: str = "id"          # id | en (TTS language stays separate)
@@ -288,7 +286,34 @@ class Config:
         if cfg.decoder_device_serial and cfg.decoder_device_serial not in cfg.decoder_devices:
             cfg.decoder_devices[cfg.decoder_device_serial] = {
                 "gain": cfg.decoder_gain, "enabled": True}
+        cfg._migrate_tts(raw)
         return cfg
+
+    def _migrate_tts(self, raw: dict) -> None:
+        """Migrate legacy Piper TTS settings to English-only Kokoro.
+
+        Old configs may contain ``tts_voice_map``, Piper voice file names in
+        ``tts_voice``, and ``id-ID`` in ``tts_language``.  Normalise them and
+        persist once so the removed keys disappear from ``config.json``.
+        """
+        from .tts import DEFAULT_VOICE, TTSError, get_voice, normalize_tts_language
+        changed = False
+        if "tts_voice_map" in raw:
+            changed = True
+        language = normalize_tts_language(self.tts_language)
+        if self.tts_language != language:
+            self.tts_language = language
+            changed = True
+        try:
+            voice = get_voice(self.tts_voice)
+            voice_id = voice["id"]
+        except TTSError:
+            voice_id = DEFAULT_VOICE
+        if self.tts_voice != voice_id:
+            self.tts_voice = voice_id
+            changed = True
+        if changed:
+            self.save()
 
     def save(self) -> None:
         p = self.path()

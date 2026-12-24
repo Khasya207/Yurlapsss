@@ -158,7 +158,7 @@ function clearError(){
    without keyboard focus. These keep the whole flow inside the page and
    restore focus to the button that opened them.
    ------------------------------------------------------------------------- */
-const MODAL_IDS = ['modalPeserta','modalSetting','modalSave','modalLap','modalTrack',
+const MODAL_IDS = ['modalPeserta','modalSetting','modalSave','modalLap','modalSesiLaps','modalTrack',
   'modalGenerate','modalRegulations','modalEntry','modalStageEntries','modalSesi',
   'modalLogin','modalFinish','modalUpdates','modalConfirm'];
 function modalOpen(){
@@ -1701,18 +1701,27 @@ function renderDriver(device){
   const status = driverDevice.status || 'unknown';
   const present = !!driverDevice.present;
   const canInstall = !!driverDevice.can_install;
-  let state = 'unknown', title = 'Status driver belum dapat dipastikan';
-  if(status === 'ok'){ state = 'ok'; title = 'Driver WinUSB siap'; }
-  else if(status === 'no_driver'){ state = 'warn'; title = 'Driver WinUSB belum terpasang'; }
-  else if(status === 'not_plugged'){ state = 'idle'; title = 'Decoder belum terhubung'; }
+  let state = 'unknown', title = 'Status decoder belum dapat dipastikan';
+  let message = 'Periksa sambungan YurLaps Decoder lalu coba lagi.';
+  if(status === 'ok'){
+    state = 'ok'; title = 'Decoder siap dipakai';
+    message = 'Decoder siap menerima data passing.';
+  }else if(status === 'no_driver'){
+    state = 'warn'; title = 'Driver decoder belum terpasang';
+    message = 'Driver decoder belum terpasang. Pasang driver agar YurLaps Decoder dapat dipakai.';
+  }else if(status === 'not_plugged'){
+    state = 'idle'; title = 'Decoder belum terhubung';
+    message = 'Decoder belum terhubung. Hubungkan YurLaps Decoder ke port USB lalu periksa ulang.';
+  }else if(driverDevice.message){
+    message = driverDevice.message;
+  }
   card.dataset.state = state;
   $('driverTitle').textContent = title;
-  let message = driverDevice.message || 'Status driver YurLaps Decoder belum tersedia.';
   if(!canInstall && status !== 'ok' && driverDevice.install_reason){
     message += ' ' + driverDevice.install_reason;
   }
   $('driverMessage').textContent = message;
-  const service = driverDevice.service ? ('Layanan: ' + driverDevice.service) : '';
+  const service = driverDevice.service ? String(driverDevice.service) : '—';
   $('driverService').textContent = service;
   const install = $('btnDriverInstall');
   install.hidden = !(canInstall && present && status !== 'ok');
@@ -1768,9 +1777,9 @@ async function segarkanDecoder(){
       ? gainLabel + (levelPercent == null ? '' : ' · Level ' + levelPercent + '%')
       : 'Menunggu passing untuk menilai gain.';
     $('decDiagnostic').textContent = decOnline
-      ? `Menerima passing · ${d.counters.P || 0} terbaca`
-      : manager.running ? 'Menunggu passing dari YurLaps Decoder.'
-      : manager.last_error || manager.message || 'YurLaps Decoder belum berjalan. Periksa perangkat dan driver USB.';
+      ? `Menerima data passing (${d.counters.P || 0} terbaca)`
+      : manager.running ? 'Decoder aktif, menunggu passing.'
+      : manager.last_error || manager.message || 'Decoder belum berjalan. Periksa perangkat dan sambungan USB.';
     const g = Number(d.gain ?? 20);
     $('decGain').textContent = g.toFixed(1) + ' dB';
     gainTersimpan = g;
@@ -1780,9 +1789,14 @@ async function segarkanDecoder(){
     const passes = allPasses.slice().reverse();
     $('decLogN').textContent = passes.length + ' terakhir';
     $('decLogBody').innerHTML = passes.map(p=>`<tr><td class="mono">${esc(p.transponder_id)}</td><td class="nm">${esc(p.driver || 'Belum terdaftar')}</td>
-      <td class="num r">${signalCell(p)}</td>
-      <td class="num r">${p.hit_count ?? '—'}</td><td class="num r">${p.pass_duration_us ?? '—'}</td>
-      <td class="num r">${p.decoder_timecode ?? '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Belum ada passing. Transponder yang belum terdaftar juga akan muncul di sini.</td></tr>';
+      <td class="num r">${signalCell(p)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Belum ada passing. Transponder yang belum terdaftar juga akan muncul di sini.</td></tr>';
+    const timingBody = $('decTimingBody');
+    if(timingBody){
+      timingBody.innerHTML = passes.map(p=>`<tr><td class="mono">${esc(p.transponder_id)}</td>
+        <td class="num r">${p.hit_count ?? '—'}</td><td class="num r">${p.pass_duration_us ?? p.dur_us ?? '—'}</td>
+        <td class="num r">${p.decoder_timecode ?? '—'}</td></tr>`).join('') ||
+        '<tr><td colspan="4" class="empty">Belum ada data waktu passing.</td></tr>';
+    }
     const values = (d.noise_history || []).map(x=>x.noise).filter(Number.isFinite);
     if(values.length){const low=Math.min(...values)-2, high=Math.max(...values)+2;
       $('noiseChart').innerHTML=`<polyline fill="none" stroke="#278bc7" stroke-width="2" points="${values.map((v,i)=>`${80+i*800/Math.max(1,values.length-1)},${100-(v-low)/(high-low)*90}`).join(' ')}"/>`;
@@ -1805,10 +1819,10 @@ $('decSerialList').onclick = async event => {
 };
 $('btnDriverInstall').onclick = async () => {
   if(driverBusy) return;
-  const ya = await uiConfirm('Pasang driver WinUSB untuk YurLaps Decoder?\n\n'
+  const ya = await uiConfirm('Pasang driver decoder untuk YurLaps Decoder?\n\n'
     + 'Windows akan menampilkan dialog izin administrator (UAC). Setujui agar '
     + 'driver dapat dipasang. Decoder akan dijeda sebentar.', {
-      title:'Pasang driver WinUSB', okLabel:'Pasang driver'
+      title:'Pasang driver decoder', okLabel:'Pasang driver'
     });
   if(!ya) return;
   driverBusy = true;
@@ -1818,7 +1832,7 @@ $('btnDriverInstall').onclick = async () => {
   $('driverMessage').textContent = 'Menunggu izin Windows dan memasang driver…';
   try{
     const r = await api('/api/device/install-driver', {});
-    toast(r.message || 'Driver WinUSB selesai dipasang.');
+    toast(r.message || 'Driver decoder selesai dipasang.');
   }catch(err){
     gagal(err);
   }finally{
@@ -1832,7 +1846,7 @@ $('btnDriverCheck').onclick = async () => {
   if(driverBusy) return;
   driverBusy = true;
   $('btnDriverCheck').disabled = true;
-  $('driverMessage').textContent = 'Memeriksa driver YurLaps Decoder…';
+  $('driverMessage').textContent = 'Memeriksa sambungan YurLaps Decoder…';
   try{
     const r = await api('/api/device/redetect', {});
     toast((r.device && r.device.message) || 'Pemeriksaan perangkat selesai.');
@@ -2184,6 +2198,75 @@ async function openEventLapModal(stage){
   }
   openSavedLapModal(stage);
 }
+function eventSesiStageDriverRows(event, stage){
+  const board = DATA.eventLapBoard[stage.id] || [];
+  if(board.length) return board.map(row => ({
+    id:String(row.uid),
+    label:row.nick || row.name || String(row.uid)
+  }));
+  return (stage.entry_ids || []).map(id => ({
+    id:String(id),
+    label:eventEntryName(event, id)
+  }));
+}
+function renderEventSesiLapsModal(stage, entryId){
+  const event = DATA.eventCurrent;
+  const board = DATA.eventLapBoard[stage.id] || [];
+  const row = board.find(item => String(item.uid) === String(entryId));
+  const entry = eventEntry(event, entryId) || {};
+  const name = row?.nick || row?.name || entry.nick || entry.name || String(entryId);
+  const stored = (DATA.eventStageLaps[stage.id] || []).filter(lap =>
+    String(lap.entry_id) === String(entryId));
+  const meta = row?.lap_meta || [];
+  const laps = stored.length ? stored : (row?.laps || []).map((lap_ms, index) => ({
+    entry_id: entryId, lap_no: index + 1, lap_ms,
+    source: meta[index]?.source || 'decoder',
+    valid: meta[index]?.valid !== false,
+    reviewed: !!meta[index]?.reviewed
+  }));
+  $('sesiLapsTitle').textContent = 'Lap tersimpan · ' + name;
+  $('sesiLapsSub').textContent = [event?.name, stage.name].filter(Boolean).join(' · ');
+  const bits = [`${laps.length} lap`];
+  if(row){
+    if(row.n_lap != null) bits.push(`${row.n_lap} lap dihitung`);
+    if(row.real_laps != null) bits.push(`${row.real_laps} lap nyata`);
+    if(row.synthetic_laps) bits.push(`${row.synthetic_laps} estimasi`);
+    if(row.best_ms != null) bits.push(`Best ${fmtLap(row.best_ms)}`);
+  }
+  $('sesiLapsSummary').innerHTML = `<b>${esc(name)}</b>`
+    + (entry.transponder ? ` · TP ${esc(entry.transponder)}` : '')
+    + `<small>${esc(bits.join(' · '))}</small>`;
+  $('sesiLapsRows').innerHTML = laps.map((lap, index) => {
+    const m = meta[index] || {};
+    const source = String(lap.source || m.source || 'decoder');
+    const valid = lap.valid === undefined ? m.valid !== false : !!lap.valid;
+    const reviewed = lap.reviewed === undefined ? !!m.reviewed : !!lap.reviewed;
+    return `<tr${!valid ? ' class="est-row"' : ''}>
+      <td>L${esc(lap.lap_no ?? index + 1)}</td>
+      <td class="num">${fmtLap(lap.lap_ms)}</td>
+      <td class="mono">${esc(source)}</td>
+      <td>${valid ? 'Ya' : 'Tidak'}</td>
+      <td>${reviewed ? 'Sudah' : 'Belum'}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">Belum ada lap tersimpan untuk driver ini.</td></tr>';
+  $('sesiLapsNote').textContent = 'Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.';
+}
+async function openEventSesiDriverLaps(stageId, entryId){
+  const event = DATA.eventCurrent;
+  const stage = (event?.stages || []).find(item =>
+    String(item.id) === String(stageId));
+  if(!event || !stage || entryId == null) return;
+  if(!['saved','locked','published'].includes(String(stage.status))){
+    toast('Lap tersimpan tersedia setelah sesi disimpan');
+    return;
+  }
+  if(!DATA.eventLapBoard[stage.id]){
+    try{ await loadEventLapBoard(stage); }
+    catch(e){ return gagal(e); }
+  }
+  renderEventSesiLapsModal(stage, String(entryId));
+  $('modalSesiLaps').hidden = false;
+}
 function renderLapModal(){
   const ctx=lapModalContext();
   const select=$('lapDriver');
@@ -2383,6 +2466,7 @@ $('lapNext').onclick=()=>{
 };
 $('lockHistory').onclick=()=>{show('history');};
 $('lapClose').onclick=()=>{$('modalLap').hidden=true;};
+$('sesiLapsClose').onclick=()=>{$('modalSesiLaps').hidden=true;};
 $('lapUndo').onclick=()=>lapAction('undo',{});
 $('lapReset').onclick=async()=>{
   if(!lapModalUid)return;
@@ -2471,6 +2555,10 @@ document.addEventListener('keydown',e=>{
   }
   if($('modalStageEntries') && !$('modalStageEntries').hidden){
     closeStageEntriesModal();
+    return;
+  }
+  if($('modalSesiLaps') && !$('modalSesiLaps').hidden){
+    $('modalSesiLaps').hidden = true;
     return;
   }
   clearError();
@@ -2766,17 +2854,22 @@ const EVENT_ENTRY_LABEL = {
 const EVENT_ENTRY_INACTIVE = ['withdrawn', 'rejected'];
 const EVENT_PHASE_KIND = {qualifying:'Kualifikasi', final:'Final', heat:'Heat (lama)'};
 const EVENT_CLASSIFICATION_LABEL = {
-  points_drop:'Poin + drop terburuk', best_lap:'Best lap',
-  best_round:'Waktu ronde terbaik'
+  points_drop:'Poin + drop terburuk', best_result:'1 hasil terbaik'
 };
 function eventClassificationMode(phase){
   if(!phase || phase.kind !== 'qualifying') return 'points_drop';
   const mode = String(phase.classification?.mode || 'points_drop');
-  return ['points_drop', 'best_lap', 'best_round'].includes(mode)
+  return ['points_drop', 'best_result'].includes(mode)
     ? mode : 'points_drop';
 }
 function eventClassificationTimeMode(phase){
-  return ['best_lap', 'best_round'].includes(eventClassificationMode(phase));
+  return eventClassificationMode(phase) === 'best_result';
+}
+function eventClassificationDetail(phase){
+  const mode = eventClassificationMode(phase);
+  if(mode === 'best_result')
+    return `${EVENT_CLASSIFICATION_LABEL.best_result} · Peringkat ${EVENT_RANK_LABEL[evRank(phase?.rank)] || EVENT_RANK_LABEL.result}`;
+  return EVENT_CLASSIFICATION_LABEL.points_drop;
 }
 const EVENT_RANK_LABEL = {
   result:'Hasil (lap + total waktu)', best:'Lap tercepat',
@@ -2808,6 +2901,33 @@ const EVENT_TIEBREAK_OPTIONS = {
     'second_round_time','best_lap','second_best_lap','third_best_lap','seed'],
   final:['best_finish','best_finish_time','second_finish_time','wins','seed']
 };
+const EVENT_TIEBREAK_MIN_RESULTS = {
+  points:1, second_points:2, third_points:3,
+  best_round_time:1, second_round_time:2,
+  best_finish:1, best_finish_time:1, second_finish_time:2,
+  wins:1, seed:1, best_lap:1, second_best_lap:2, third_best_lap:3
+};
+function eventTiebreakPool(phase, includeDropped){
+  const sessions = Math.max(1, Number(phase?.sessions) || 1);
+  const mode = eventClassificationMode(phase);
+  const useDropped = includeDropped == null
+    ? !!phase?.seed?.include_dropped : !!includeDropped;
+  if(mode === 'best_result' || useDropped) return sessions;
+  const drop = Math.max(0, Math.min(sessions - 1,
+    Number(phase?.drop?.worst) || 0));
+  return Math.max(1, sessions - drop);
+}
+function eventTiebreakAvailable(phase, key, includeDropped){
+  const kind = phase?.kind || 'qualifying';
+  if(!(EVENT_TIEBREAK_OPTIONS[kind] || []).includes(key)) return false;
+  return (EVENT_TIEBREAK_MIN_RESULTS[key] || 1)
+    <= eventTiebreakPool(phase, includeDropped);
+}
+function eventEffectiveTiebreak(phase, includeDropped){
+  const rows = Array.isArray(phase?.seed?.tiebreak) ? phase.seed.tiebreak : [];
+  const filtered = rows.filter(key => eventTiebreakAvailable(phase, key, includeDropped));
+  return [...new Set(filtered)];
+}
 
 function eventUid(prefix){
   const id = (window.crypto && window.crypto.randomUUID)
@@ -2864,8 +2984,7 @@ function eventFormatSummary(format){
       text += '·' + phase.groups.count + 'g';
     }
     const mode = eventClassificationMode(phase);
-    if(mode === 'best_lap') text += '·best lap';
-    else if(mode === 'best_round') text += '·waktu terbaik';
+    if(mode === 'best_result') text += '·1 terbaik ' + (EVENT_RANK_LABEL[evRank(phase.rank)] || EVENT_RANK_LABEL.result);
     else if(Number(phase.drop?.worst)) text += '·drop ' + Number(phase.drop.worst);
     return text;
   }).join(' → ');
@@ -3047,8 +3166,14 @@ function eventClampPhase(phase){
   phase.classification = phase.classification || {};
   if(phase.kind === 'qualifying'){
     const rawMode = String(phase.classification.mode || 'points_drop');
-    phase.classification.mode = ['points_drop', 'best_lap', 'best_round']
-      .includes(rawMode) ? rawMode : 'points_drop';
+    const legacy = {best_lap:'best', best_round:'result'};
+    if(legacy[rawMode]){
+      phase.rank = legacy[rawMode];
+      phase.classification.mode = 'best_result';
+    } else {
+      phase.classification.mode = ['points_drop', 'best_result'].includes(rawMode)
+        ? rawMode : 'points_drop';
+    }
   } else {
     phase.classification.mode = 'points_drop';
   }
@@ -3067,6 +3192,12 @@ function eventClampPhase(phase){
   }
   phase.drop.worst = Math.max(0, Math.min(phase.sessions - 1,
     Number(phase.drop.worst) || 0));
+  phase.seed = phase.seed || {};
+  phase.seed.include_dropped = phase.classification.mode === 'points_drop'
+    && phase.drop.worst > 0 && !!phase.seed.include_dropped;
+  if(!Array.isArray(phase.seed.tiebreak)) phase.seed.tiebreak = [];
+  phase.seed.tiebreak = eventEffectiveTiebreak(phase);
+  if(!phase.seed.tiebreak.length) phase.seed.tiebreak = ['seed'];
   if(phase.rank && !EVENT_RANK_LABEL[phase.rank]) phase.rank = 'result';
   if(phase.target !== 'laps' && phase.target !== 'time') phase.target = 'time';
   phase.value = Math.max(1, Number(phase.value) || (phase.target === 'time' ? 300 : 10));
@@ -3673,25 +3804,45 @@ function eventPhaseAutoGroups(event, phase){
   }).filter(Boolean);
   return rows.join(' · ');
 }
-function eventTiebreakOptions(kind, current){
+function eventTiebreakOptions(phase, current){
+  const kind = phase?.kind || 'qualifying';
   const options = EVENT_TIEBREAK_OPTIONS[kind] || EVENT_TIEBREAK_OPTIONS.qualifying;
-  return options.map(key =>
-    `<option value="${esc(key)}"${key === current ? ' selected' : ''}>${esc(EVENT_TIEBREAK_LABEL[key] || key)}</option>`
-  ).join('');
+  return options.map(key => {
+    const ok = eventTiebreakAvailable(phase, key);
+    return `<option value="${esc(key)}"${key === current ? ' selected' : ''}${ok ? '' : ' disabled'}>${esc(EVENT_TIEBREAK_LABEL[key] || key)}${ok ? '' : ' — butuh hasil lebih banyak'}</option>`;
+  }).join('');
 }
-function eventTiebreakBuilder(phase, index){
+function eventTiebreakBuilder(phase, index, lock){
   const rows = phase.seed?.tiebreak || [];
   const items = rows.map((key, order) => `<div class="ev-tb-row">
     <span class="ev-tb-order">${order + 1}</span>
-    <select data-evt="format.phases.${index}.seed.tiebreak.${order}">${eventTiebreakOptions(phase.kind, key)}</select>
+    <select data-evt="format.phases.${index}.seed.tiebreak.${order}" ${lock ? 'disabled' : ''}>${eventTiebreakOptions(phase, key)}</select>
     <button type="button" class="btn icon" data-ev-tb-up="${index}:${order}" title="Naikkan"${order === 0 ? ' disabled' : ''}>↑</button>
     <button type="button" class="btn icon" data-ev-tb-down="${index}:${order}" title="Turunkan"${order === rows.length - 1 ? ' disabled' : ''}>↓</button>
-    <button type="button" class="btn icon danger" data-ev-tb-del="${index}:${order}" title="Hapus">×</button>
+    <button type="button" class="btn icon danger" data-ev-tb-del="${index}:${order}" title="Hapus"${lock ? ' disabled' : ''}>×</button>
   </div>`).join('');
-  const available = (EVENT_TIEBREAK_OPTIONS[phase.kind] || []).length;
+  const used = new Set(rows);
+  const remaining = (EVENT_TIEBREAK_OPTIONS[phase.kind] || [])
+    .filter(key => !used.has(key) && eventTiebreakAvailable(phase, key));
+  const pointsMode = eventClassificationMode(phase) === 'points_drop';
+  const dropWorst = Math.max(0, Number(phase.drop?.worst) || 0);
+  const showDropToggle = pointsMode && dropWorst > 0;
+  const includeDropped = showDropToggle && !!phase.seed?.include_dropped;
+  const pool = eventTiebreakPool(phase);
+  const poolNote = includeDropped
+    ? `Bahan tie-breaker memakai semua ${pool} hasil, termasuk yang di-drop.`
+    : (pointsMode && dropWorst > 0
+      ? `Hanya ${pool} hasil terhitung yang dipakai; hasil yang di-drop tidak ikut.`
+      : `Bahan tie-breaker memakai ${pool} hasil.`);
+  const dropToggle = showDropToggle ? `
+    <label class="ev-check ev-tb-include"><input type="checkbox"
+      data-evt="format.phases.${index}.seed.include_dropped"
+      data-evt-rerender="1"${includeDropped ? ' checked' : ''}${lock ? ' disabled' : ''}>
+      Gunakan hasil yang di-drop untuk tie-breaker</label>` : '';
   return `<div class="ev-tb">${items || '<div class="note">Belum ada tie-breaker.</div>'}
-    <button type="button" class="btn sm" data-ev-tb-add="${index}"${rows.length >= available ? ' disabled' : ''}>+ Tambah tie-breaker</button>
-    <p class="note">Urutan dibaca dari atas. Kriteria pertama yang membedakan menentukan posisi. Drop worst tidak dihitung.</p>
+    <button type="button" class="btn sm" data-ev-tb-add="${index}"${lock || !remaining.length ? ' disabled' : ''}>+ Tambah tie-breaker</button>
+    ${dropToggle}
+    <p class="note">Urutan dibaca dari atas. Kriteria pertama yang membedakan menentukan posisi. ${esc(poolNote)} Kriteria yang butuh lebih banyak hasil otomatis dinonaktifkan.</p>
   </div>`;
 }
 
@@ -3948,28 +4099,20 @@ function eventPhaseScoring(phase, index, lock){
   const preview = eventIfmarTable(points.winner, 10)
     .map((value, position) => 'P' + (position + 1) + '=' + value).join('  ');
   const classificationControl = isQualifying
-    ? `<label class="ev-field"><span>Mode klasifikasi ${evHelp('Poin + drop terburuk: urutan dari total poin ronde yang dihitung. 1 hasil terbaik: urutan dari satu hasil terbaik saja — Best lap (satu lap tercepat sah) atau Waktu ronde terbaik (satu ronde penuh tercepat). Poin dan drop tidak dipakai pada mode 1 hasil terbaik.')}</span>
+    ? `<label class="ev-field"><span>Mode klasifikasi ${evHelp('Poin + drop terburuk: urutan dari total poin ronde yang dihitung. 1 hasil terbaik: urutan dari satu ronde terbaik per pembalap, memakai Peringkat dari preset fase. Poin dan drop tidak dipakai pada mode 1 hasil terbaik.')}</span>
         <select data-ev-classification-mode="${index}" ${lock ? 'disabled' : ''}>
           <option value="points_drop"${classification === 'points_drop' ? ' selected' : ''}>Poin + drop terburuk</option>
-          <optgroup label="1 hasil terbaik">
-            <option value="best_lap"${classification === 'best_lap' ? ' selected' : ''}>Best lap</option>
-            <option value="best_round"${classification === 'best_round' ? ' selected' : ''}>Waktu ronde terbaik</option>
-          </optgroup>
+          <option value="best_result"${classification === 'best_result' ? ' selected' : ''}>1 hasil terbaik (ikut Peringkat preset)</option>
         </select></label>`
     : `<div class="ev-readonly"><span>Mode klasifikasi</span><b>Poin + drop terburuk</b></div>`;
   if(timeMode){
+    const rankText = EVENT_RANK_LABEL[evRank(phase.rank)] || EVENT_RANK_LABEL.result;
     return `
       <div class="ev-form two">
         ${classificationControl}
-        <div class="ev-readonly"><span>Dasar klasifikasi</span><b>${classification === 'best_lap'
-          ? 'Satu lap tercepat sah'
-          : 'Satu ronde penuh tercepat'}</b></div>
+        <div class="ev-readonly"><span>Dasar klasifikasi</span><b>1 hasil terbaik · ${esc(rankText)}</b></div>
       </div>
-      <p class="note ev-classification-note">Mode 1 hasil terbaik memakai satu hasil terbaik dari semua ronde kualifikasi. ${
-        classification === 'best_lap'
-          ? 'Lap tercepat dari sesi yang sah; DSQ/DNS tidak dihitung.'
-          : 'Ronde dengan lap terbanyak lalu total waktu tercepat; ronde tanpa waktu penuh tidak dihitung.'
-      } Poin ronde dan drop tidak dipakai; pengaturan poin di bawah tetap tersimpan untuk mode Poin + drop terburuk.</p>`;
+      <p class="note ev-classification-note">Mode 1 hasil terbaik memakai satu ronde terbaik per pembalap. Peringkat tiap ronde mengikuti preset fase: <b>${esc(rankText)}</b>. Poin ronde dan drop tidak dipakai; pengaturan poin di bawah tetap tersimpan untuk mode Poin + drop terburuk.</p>`;
   }
   const editor = tableMode === 'custom' ? `
     <div class="ev-points-editor">
@@ -4023,6 +4166,8 @@ function renderEventPhase(event, phase, index, lock){
   const classification = eventClassificationMode(phase);
   const timeMode = phase.kind === 'qualifying' && classification !== 'points_drop';
   const modeLabel = EVENT_CLASSIFICATION_LABEL[classification] || classification;
+  const rankText = EVENT_RANK_LABEL[evRank(phase.rank)] || EVENT_RANK_LABEL.result;
+  const bestResultLabel = `${modeLabel} · ${rankText}`;
   const steps = isFinal
     ? ['Jumlah leg', 'Drop worst', 'Preset', bump ? 'Final bertingkat' : 'Pembagian grup', 'Scoring', 'Tie-breaker']
     : ['Jumlah ronde', 'Drop worst', 'Preset', 'Seeding', 'Scoring', 'Tie-breaker'];
@@ -4035,11 +4180,11 @@ function renderEventPhase(event, phase, index, lock){
           ? 'Final bertingkat: jalankan dari bawah, bumper start di belakang'
           : isFinal ? 'Grid dan grup dari klasemen kualifikasi'
           : timeMode
-            ? '1 hasil terbaik · ' + modeLabel
+            ? '1 hasil terbaik · ' + rankText
             : (phase.points?.basis === 'group'
                 ? 'Tiap grup dinilai sendiri per ronde'
                 : 'Semua grup digabung per ronde')}</span></div>
-      <span class="ev-pill">${Number(phase.sessions) || 1} ${isFinal ? 'leg' : 'ronde'}${bump ? ' · bump ' + (Number(phase.bump_up?.count) || 1) : ''}${timeMode ? ' · ' + modeLabel : Number(phase.drop?.worst) ? ' · drop ' + Number(phase.drop.worst) : ''}</span>
+      <span class="ev-pill">${Number(phase.sessions) || 1} ${isFinal ? 'leg' : 'ronde'}${bump ? ' · bump ' + (Number(phase.bump_up?.count) || 1) : ''}${timeMode ? ' · ' + rankText : Number(phase.drop?.worst) ? ' · drop ' + Number(phase.drop.worst) : ''}</span>
     </div>
     <div class="ev-phase-body">
       <div class="ev-flow-grid">
@@ -4053,7 +4198,7 @@ function renderEventPhase(event, phase, index, lock){
             <label class="ev-field"><span>${isFinal ? 'Leg final' : 'Ronde'}</span>
               ${evNumber(`format.phases.${index}.sessions`, phase.sessions, {min:1,max:20,disabled:lock,rerender:true})}</label>
             <div class="ev-readonly"><span>${timeMode ? 'Mode klasifikasi' : 'Poin per ronde'}</span>
-              <b>${esc(timeMode ? modeLabel : eventPointsSummary(phase))}${!isFinal && !timeMode && phase.points?.basis === 'group' ? ' · per grup' : ''}</b></div>
+              <b>${esc(timeMode ? bestResultLabel : eventPointsSummary(phase))}${!isFinal && !timeMode && phase.points?.basis === 'group' ? ' · per grup' : ''}</b></div>
           </div>
         </div>
 
@@ -4091,8 +4236,8 @@ function renderEventPhase(event, phase, index, lock){
         </div>
 
         <div class="ev-flow-block">
-          <div class="ev-flow-title">${label(6)} Tie-breaker ${evHelp('Urutan kriteria saat poin sama. Kriteria pertama yang membedakan menentukan posisi.')}</div>
-          ${eventTiebreakBuilder(phase, index)}
+          <div class="ev-flow-title">${label(6)} Tie-breaker ${evHelp('Urutan kriteria saat hasil sama. Kriteria pertama yang membedakan menentukan posisi. Opsi hasil drop memakai ronde yang sudah dibuang sebagai bahan tie-breaker, tanpa mengubah total resmi.')}</div>
+          ${eventTiebreakBuilder(phase, index, lock)}
         </div>
       </div>
     </div>
@@ -4817,6 +4962,8 @@ function renderEventSesi(){
           : '';
         const correction = eventStageCorrectionText(event, stage);
         const canEditEntries = eventCanEditStageEntries(event, stage);
+        const stored = ['saved','locked','published'].includes(status);
+        const driverLinks = stored ? eventSesiStageDriverRows(event, stage) : [];
         return `<article class="ev-stage-card ${esc(status)}">
           <div class="ev-stage-card-head">
             <span class="ev-stage-badge">${esc(stage.kind === 'qualifying' ? 'Q' : stage.kind === 'final' ? 'F' : 'H')}${Number(stage.round) || 1}${esc(stage.group || '')}</span>
@@ -4826,6 +4973,10 @@ function renderEventSesi(){
           <div class="ev-stage-meta">${esc(klass.name || 'Kelas')}
             · ${esc(kindLabel)} · ${entries.length} peserta${bumpers.length ? ' · ' + bumpers.length + ' bumper' : ''}${waiting}</div>
           <div class="ev-stage-correction ${correction.tone}">${esc(correction.text)}</div>
+          ${driverLinks.length ? `<div class="ev-stage-drivers">
+            <span class="ev-stage-drivers-label">Lap tersimpan per driver</span>
+            ${driverLinks.map(item => `<button type="button" class="ev-stage-driver" data-ev-sesi-stage="${esc(stage.id)}" data-ev-sesi-entry="${esc(item.id)}" title="Lihat semua lap tersimpan">${esc(item.label)}</button>`).join('')}
+          </div>` : ''}
           ${bumpers.length ? `<div class="ev-stage-bump">Bumper:
             ${bumpers.map(item => `<span>${esc(eventEntryName(event, item.entry_id))}</span>`).join('')}</div>` : ''}
           <div class="ev-stage-actions">
@@ -5820,44 +5971,49 @@ function eventStandingsMode(kind, phase){
   return kind === 'qualifying' ? eventClassificationMode(phase) : 'points_drop';
 }
 function eventStandingsTimeMode(mode){
-  return mode === 'best_lap' || mode === 'best_round';
+  return mode === 'best_result';
 }
 function eventStandingsModeShort(mode){
-  return mode === 'best_lap' ? 'Best lap'
-    : mode === 'best_round' ? 'Waktu ronde terbaik' : 'Poin + drop terburuk';
+  return mode === 'best_result' ? '1 hasil terbaik' : 'Poin + drop terburuk';
 }
-function eventStandingsModeLabel(mode){
-  if(mode === 'best_lap') return '1 hasil terbaik — Best lap';
-  if(mode === 'best_round') return '1 hasil terbaik — Waktu ronde terbaik';
+function eventStandingsModeLabel(mode, phase){
+  if(mode === 'best_result'){
+    const rank = EVENT_RANK_LABEL[evRank(phase?.rank)] || EVENT_RANK_LABEL.result;
+    return '1 hasil terbaik · ' + rank;
+  }
   return 'Poin + drop terburuk';
 }
-function eventStandingsModeHint(mode){
-  if(mode === 'best_lap')
-    return 'Satu lap tercepat sah dari semua ronde kualifikasi. Drop dan poin tidak dipakai.';
-  if(mode === 'best_round')
-    return 'Satu ronde penuh tercepat dari semua ronde kualifikasi (lap terbanyak, lalu total waktu). Drop dan poin tidak dipakai.';
+function eventStandingsModeHint(mode, phase){
+  if(mode === 'best_result'){
+    const rank = EVENT_RANK_LABEL[evRank(phase?.rank)] || EVENT_RANK_LABEL.result;
+    return `Satu ronde terbaik per pembalap, diurutkan dengan Peringkat preset: ${rank}. Drop dan poin tidak dipakai.`;
+  }
   return 'Total poin dari ronde yang dihitung setelah drop terburuk.';
 }
-function eventStandingsModeCriteria(mode){
-  if(mode === 'best_lap') return [
-    {key:'total', label:'Best lap',
-      hint:'Satu lap tercepat sah dari semua ronde kualifikasi.'},
-    {key:'second_best_lap', label:'Lap tercepat kedua',
-      hint:'Pembeda bila best lap sama.'},
-    {key:'third_best_lap', label:'Lap tercepat ketiga',
-      hint:'Pembeda bila dua lap terbaik sama.'},
-    {key:'seed', label:'Urutan kualifikasi',
-      hint:'Urutan awal peserta.'}
-  ];
-  if(mode === 'best_round') return [
-    {key:'total', label:'Waktu ronde terbaik',
-      hint:'Satu ronde penuh tercepat: lap terbanyak, lalu total waktu, lalu best lap.'},
-    {key:'best_lap', label:'Best lap',
-      hint:'Lap tercepat sebagai pembeda.'},
-    {key:'seed', label:'Urutan kualifikasi',
-      hint:'Urutan awal peserta.'}
-  ];
-  return null;
+function eventStandingsRankMetricText(row, rank){
+  if(!row) return '—';
+  const status = String(row.status || '').toUpperCase();
+  if(['DNS', 'DNQ'].includes(status)) return '—';
+  const key = evRank(rank);
+  if(key === 'best') return fmtLap(row.best_ms);
+  if(key === 'top3') return fmtLap(row.top3_ms);
+  if(key === 'top5') return fmtLap(row.top5_ms);
+  if(key === 'consecutive3') return fmtLap(row.consecutive_ms ?? row.consecutive3_ms);
+  if(key === 'consecutive5') return fmtLap(row.consecutive5_ms);
+  return fmtLap(row.total_ms);
+}
+function eventStandingsRankNumeric(row, rank){
+  if(!row) return null;
+  const status = String(row.status || '').toUpperCase();
+  if(['DNS', 'DNQ'].includes(status)) return null;
+  const key = evRank(rank);
+  const field = key === 'best' ? 'best_ms'
+    : key === 'top3' ? 'top3_ms'
+      : key === 'top5' ? 'top5_ms'
+        : key === 'consecutive3' ? 'consecutive_ms'
+          : key === 'consecutive5' ? 'consecutive5_ms' : 'total_ms';
+  const value = Number(row[field] ?? (key === 'consecutive3' ? row.consecutive3_ms : null));
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 function eventClassificationRules(event, kind){
   const phase = eventStandingsKindPhase(event, kind);
@@ -5874,10 +6030,11 @@ function eventClassificationRules(event, kind){
   const dnqMode = points.dnq_mode === 'penalty' ? 'penalty' : 'last';
   const dnqPoints = dnqMode === 'penalty' ? Number(points.dnq_points ?? 0) : null;
   const dropWorst = Math.max(0, Number(phase.drop?.worst || 0));
-  const configured = Array.isArray(phase.seed?.tiebreak)
-    ? phase.seed.tiebreak.filter(Boolean) : [];
-  const tiebreak = configured.length ? configured
-    : (EVENT_DEFAULT_TIEBREAK[kind] || []);
+  const tiebreak = eventEffectiveTiebreak(phase);
+  const rank = evRank(phase.rank);
+  const rankLabel = EVENT_RANK_LABEL[rank] || EVENT_RANK_LABEL.result;
+  const includeDropped = classificationMode === 'points_drop'
+    && dropWorst > 0 && !!phase.seed?.include_dropped;
   const pointHints = {
     points: low ? 'Poin terendah dari satu ronde yang dihitung.'
       : 'Poin tertinggi dari satu ronde yang dihitung.',
@@ -5886,35 +6043,40 @@ function eventClassificationRules(event, kind){
     third_points: low ? 'Poin terendah ketiga dari ronde yang dihitung.'
       : 'Poin tertinggi ketiga dari ronde yang dihitung.'
   };
-  const criteria = eventStandingsModeCriteria(classificationMode)
-    || [{
-      key: 'total',
-      label: 'Total poin',
-      hint: table.length
-        ? `Tabel kustom ${tablePreview}. ${low ? 'Total kecil menang.' : 'Total besar menang.'}`
-        : `Jumlah poin dari hasil yang dihitung. ${low ? 'Makin kecil makin baik.' : 'Makin besar makin baik.'}`
-    }, ...tiebreak.map(key => ({
-      key,
-      label: EVENT_TIEBREAK_LABEL[key] || String(key).replace(/_/g, ' '),
-      hint: pointHints[key] || EVENT_TIEBREAK_HINT[key] || ''
-    }))];
+  const primaryCriterion = timeMode ? {
+    key: 'total',
+    label: 'Hasil terbaik · ' + rankLabel,
+    hint: `Satu ronde terbaik per pembalap, diurutkan dengan Peringkat preset: ${rankLabel}.`
+  } : {
+    key: 'total',
+    label: 'Total poin',
+    hint: table.length
+      ? `Tabel kustom ${tablePreview}. ${low ? 'Total kecil menang.' : 'Total besar menang.'}`
+      : `Jumlah poin dari hasil yang dihitung. ${low ? 'Makin kecil makin baik.' : 'Makin besar makin baik.'}`
+  };
+  const criteria = [primaryCriterion, ...tiebreak.map(key => ({
+    key,
+    label: EVENT_TIEBREAK_LABEL[key] || String(key).replace(/_/g, ' '),
+    hint: (includeDropped ? 'Termasuk hasil yang di-drop. ' : '')
+      + (pointHints[key] || EVENT_TIEBREAK_HINT[key] || '')
+  }))];
   const staggerGap = Number(phase.stagger_gap_ms || 10000);
   return {
     phase,
     kind,
     name: phase.name || eventPhaseKindLabel(kind),
-    rank: phase.rank || 'result',
-    rankLabel: EVENT_RANK_LABEL[phase.rank] || phase.rank || 'Hasil sesi',
+    rank,
+    rankLabel,
     rankBasis: eventRankBasis(phase.rank),
     classificationMode,
     timeMode,
-    classificationLabel: eventStandingsModeLabel(classificationMode),
+    classificationLabel: eventStandingsModeLabel(classificationMode, phase),
     modeLabel: eventStandingsModeShort(classificationMode),
-    modeHint: eventStandingsModeHint(classificationMode),
+    modeHint: eventStandingsModeHint(classificationMode, phase),
     winner,
     direction,
     pointsText: timeMode
-      ? '1 hasil terbaik · ' + eventStandingsModeShort(classificationMode)
+      ? '1 hasil terbaik · ' + rankLabel
       : table.length
         ? `Tabel kustom (${low ? 'poin kecil menang' : 'poin besar menang'}): ${tablePreview}`
         : `P1 = ${winner}, P2 = 2, P3 = 3, dst.`,
@@ -6147,6 +6309,10 @@ function eventBuildMatrix(standings, columns, stageMap, direction = 'low', timeM
         best_ms: cell.best_ms ?? null,
         total_ms: cell.total_ms ?? null,
         laps: cell.laps ?? null,
+        top3_ms: cell.top3_ms ?? null,
+        top5_ms: cell.top5_ms ?? null,
+        consecutive_ms: cell.consecutive_ms ?? null,
+        consecutive5_ms: cell.consecutive5_ms ?? null,
         group: stageMap.get(String(cell.stage_id))?.group || ''
       } : null;
     });
@@ -6226,7 +6392,7 @@ function eventStandingsModel(event, classId, kind){
     classificationMode,
     timeMode,
     modeLabel: eventStandingsModeShort(classificationMode),
-    modeHint: eventStandingsModeHint(classificationMode),
+    modeHint: eventStandingsModeHint(classificationMode, phase),
     rules: eventClassificationRules(event, kind),
     groups,
     columns,
@@ -6423,7 +6589,7 @@ function eventStandingsRoundCard(event, model, group, block){
   const rules = model.rules;
   const timeMode = Boolean(model.timeMode || rules?.timeMode);
   const mode = model.classificationMode || rules?.classificationMode || 'points_drop';
-  const bestLabel = mode === 'best_lap' ? 'Best lap' : 'Best round';
+  const bestLabel = mode === 'best_result' ? 'Hasil terbaik' : 'Best';
   const metricColumn = eventStandingsMetric(rules);
   const showGroup = model.groups.length > 1 || eventIsBumpUp(model.phase)
     || new Set(group.stages.map(stage => String(stage.group || ''))).size > 1;
@@ -6542,19 +6708,19 @@ function eventStandingsPointsCard(event, model, block){
   const showGroup = model.rules?.bumpUp
     || new Set(model.matrix.map(row => row.group).filter(Boolean)).size > 1;
   if(timeMode){
-    const classificationMode = model.classificationMode || 'points_drop';
+    const rank = model.rules?.rank || evRank(model.phase?.rank);
+    const rankLabel = model.rules?.rankLabel || EVENT_RANK_LABEL[rank] || EVENT_RANK_LABEL.result;
     const accessors = {
       name: row => eventStandingsName(event, row),
       group: row => row.group,
       best: row => Number(row.best_lap) > 0 ? Number(row.best_lap) : null,
       bestRound: row => {
         const best = eventStandingsBestRoundOf(row);
-        const total = Number(best?.total_ms);
-        return Number.isFinite(total) && total > 0 ? total : null;
+        return eventStandingsRankNumeric(best, rank);
       }
     };
     const sortLabels = {name:'Pembalap', group:'Grup', best:'Best lap',
-      bestRound:'Waktu ronde terbaik'};
+      bestRound:'Hasil terbaik'};
     model.columns.forEach(column => {
       accessors['col:' + column.key] = row =>
         row.cells?.[column.key]?.position ?? null;
@@ -6568,8 +6734,7 @@ function eventStandingsPointsCard(event, model, block){
       showGroup ? `<th>${eventStandingsSortButton('matrix', model.kind, 'group', 'Grup', block.matrixSort, 'asc')}</th>` : '',
       ...model.columns.map(column =>
         `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'col:' + column.key, column.shortLabel, block.matrixSort, 'asc', 'Urutkan berdasarkan posisi ' + column.label)}</th>`),
-      classificationMode === 'best_round'
-        ? `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'bestRound', 'Waktu ronde', block.matrixSort, 'asc', 'Total waktu ronde terbaik')}</th>` : '',
+      `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'bestRound', 'Hasil terbaik', block.matrixSort, 'asc', 'Nilai hasil terbaik menurut Peringkat preset')}</th>`,
       `<th class="r">${eventStandingsSortButton('matrix', model.kind, 'best', 'Best lap', block.matrixSort, 'asc')}</th>`
     ].filter(Boolean).join('');
     const body = rows.map(row => {
@@ -6579,17 +6744,14 @@ function eventStandingsPointsCard(event, model, block){
       const cells = model.columns.map(column => {
         const cell = row.cells?.[column.key];
         if(!cell) return '<td class="r"><span class="ev-std-empty-cell">—</span></td>';
-        const metric = classificationMode === 'best_lap'
-          ? (Number(cell.best_ms) > 0 ? fmtLap(cell.best_ms) : '—')
-          : (Number(cell.total_ms) > 0 ? fmtLap(cell.total_ms) : '—');
+        const metric = eventStandingsRankMetricText(cell, rank);
         const title = [
           column.label,
           cell.position ? 'P' + cell.position : null,
           cell.best_ms ? 'best ' + fmtLap(cell.best_ms) : null,
           cell.total_ms ? 'total ' + fmtLap(cell.total_ms) : null,
           cell.laps ? cell.laps + ' lap' : null,
-          cell.best_round ? (classificationMode === 'best_lap'
-            ? 'Best lap klasifikasi' : 'Ronde terbaik klasifikasi') : null,
+          cell.best_round ? `Hasil terbaik klasifikasi (${rankLabel})` : null,
           cell.status || null
         ].filter(Boolean).join(' · ');
         return `<td class="r"><span class="ev-std-cell ev-std-timecell${cell.best_round ? ' best' : ''}${cell.counted ? '' : ' uncounted'}" title="${esc(title)}">
@@ -6603,31 +6765,22 @@ function eventStandingsPointsCard(event, model, block){
         <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
           ${row.officialPosition === 1
             ? '<small class="leader-label">Pemimpin klasifikasi</small>' : ''}
-          ${best ? `<small class="ev-std-bestnote">${esc(bestCode || 'Hasil terbaik')}${classificationMode === 'best_lap'
-            ? ' · ' + fmtLap(row.best_lap)
-            : (Number(best.laps) > 0 ? ' · ' + best.laps + ' lap' : '')}</small>` : ''}</td>
+          ${best ? `<small class="ev-std-bestnote">${esc(bestCode || 'Hasil terbaik')}${' · ' + eventStandingsRankMetricText(best, rank)}</small>` : ''}</td>
         ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp)}</td>` : ''}
         ${cells}
-        ${classificationMode === 'best_round'
-          ? `<td class="r strong">${best && Number(best.total_ms) > 0
-              ? fmtLap(best.total_ms) + (Number(best.laps) > 0
-                ? `<small class="ev-std-bestlaps">${best.laps} lap</small>` : '')
-              : '—'}</td>` : ''}
+        <td class="r strong">${best ? esc(eventStandingsRankMetricText(best, rank)) : '—'}</td>
         <td class="r strong">${fmtLap(row.best_lap)}</td>
       </tr>`;
     }).join('');
     const leaderBest = leader ? eventStandingsBestRoundOf(leader) : null;
-    const leaderValue = classificationMode === 'best_lap'
-      ? fmtLap(leader?.best_lap)
-      : (leaderBest && Number(leaderBest.total_ms) > 0
-        ? fmtLap(leaderBest.total_ms) : '—');
+    const leaderValue = leaderBest
+      ? eventStandingsRankMetricText(leaderBest, rank) : '—';
     return `<section class="ev-std-card">
       <div class="ev-std-card-head">
         <div>
           <div class="ev-std-title-row"><h4>Klasifikasi 1 Hasil Terbaik</h4>
-            <span class="ev-std-state total">${classificationMode === 'best_lap'
-              ? 'BEST LAP' : 'WAKTU RONDE'}</span></div>
-          <p>${esc(model.modeLabel)}: satu hasil terbaik menentukan urutan. Poin dan drop tidak dipakai.</p>
+            <span class="ev-std-state total">${esc(rankLabel)}</span></div>
+          <p>${esc(model.modeLabel)}: satu hasil terbaik per pembalap, diurutkan dengan Peringkat preset. Poin dan drop tidak dipakai.</p>
         </div>
         <div class="ev-std-rulechips">
           <span class="ev-std-rulechip">${esc(model.rules?.pointsText || model.modeLabel)}</span>
@@ -6944,8 +7097,7 @@ function eventStandingsHeatmap(event, model, rows, block){
         timeMode ? '' : `${cell.points ?? 0} poin`,
         cell.best_ms ? 'best ' + fmtLap(cell.best_ms) : null,
         timeMode && cell.total_ms ? 'total ' + fmtLap(cell.total_ms) : null,
-        cell.best_round ? (classificationMode === 'best_lap'
-          ? 'Best lap klasifikasi' : 'Ronde terbaik klasifikasi') : null,
+        cell.best_round ? 'Hasil terbaik klasifikasi' : null,
         !timeMode && cell.dropped ? 'drop' : null
       ].filter(Boolean).join(' · ');
       const outline = cell.best_round
@@ -6954,9 +7106,7 @@ function eventStandingsHeatmap(event, model, rows, block){
           ? 'background-image:' + droppedTile + ';outline:1px solid rgba(255,255,255,.45);'
           : '');
       const small = timeMode
-        ? (classificationMode === 'best_lap'
-          ? (Number(cell.best_ms) > 0 ? fmtLap(cell.best_ms) : '—')
-          : (Number(cell.total_ms) > 0 ? fmtLap(cell.total_ms) : '—'))
+        ? eventStandingsRankMetricText(cell, model.rules?.rank)
         : (mode === 'position' ? (cell.points ?? 0) + ' pt' : 'P' + (cell.position || '—'));
       return `<td class="ev-std-heattile${cell.best_round ? ' best' : ''}" title="${esc(title)}"
         style="background-color:${tileColor(cell)};${outline}">
@@ -7424,7 +7574,7 @@ function handleEventEdit(e){
     const phase = event.format?.phases?.[Number(field.dataset.evClassificationMode)];
     if(phase && phase.kind === 'qualifying'){
       phase.classification = phase.classification || {};
-      phase.classification.mode = ['points_drop', 'best_lap', 'best_round']
+      phase.classification.mode = ['points_drop', 'best_result']
         .includes(field.value) ? field.value : 'points_drop';
       eventClampPhase(phase);
       markEventDirty();
@@ -7596,8 +7746,8 @@ function handleEventClick(e){
     phase.seed.tiebreak = phase.seed.tiebreak || [];
     const used = new Set(phase.seed.tiebreak);
     const option = (EVENT_TIEBREAK_OPTIONS[phase.kind] || [])
-      .find(key => !used.has(key));
-    if(!option){ toast('Semua tie-breaker sudah dipakai'); return; }
+      .find(key => !used.has(key) && eventTiebreakAvailable(phase, key));
+    if(!option){ toast('Tidak ada tie-breaker lain yang tersedia untuk jumlah hasil ini'); return; }
     phase.seed.tiebreak.push(option);
     markEventDirty();
     renderEventSetup();
@@ -7661,6 +7811,11 @@ function handleEventClick(e){
   }
   if(button.dataset.evStageEntries != null){
     openStageEntriesModal(button.dataset.evStageEntries);
+    return;
+  }
+  if(button.dataset.evSesiEntry != null){
+    openEventSesiDriverLaps(button.dataset.evSesiStage || '',
+                             button.dataset.evSesiEntry);
     return;
   }
   if(button.dataset.evActivate != null){
@@ -7905,15 +8060,30 @@ function champDefaultRules(){
     direction:'high'
   };
 }
-function champDirectionForTable(table){
+function champDefaultTable(){
+  return [10, 8, 6, 5, 4, 3, 2, 1];
+}
+function champTableDirection(table){
   const values = Array.isArray(table) ? table.map(Number) : [];
-  if(values.length < 2) return 'high';
+  if(!values.length) return '';
+  if(values.some(value => !Number.isFinite(value) || value < 0)) return '';
+  if(values.length === 1) return 'high';
   let rises = false, falls = false;
   for(let index = 1; index < values.length; index += 1){
     if(values[index] > values[index - 1]) rises = true;
     if(values[index] < values[index - 1]) falls = true;
   }
-  return rises && !falls ? 'low' : 'high';
+  if(rises && falls) return '';
+  if(!rises && !falls) return '';
+  return rises ? 'low' : 'high';
+}
+function champDirectionForTable(table){
+  return champTableDirection(table) === 'low' ? 'low' : 'high';
+}
+function champDirectionText(direction){
+  if(direction === 'low') return 'Poin kecil menang';
+  if(direction === 'high') return 'Poin besar menang';
+  return 'Tabel belum valid';
 }
 function champNormalizeRuleForUi(raw, base){
   const defaults = Object.assign({}, champDefaultRules(),
@@ -7985,19 +8155,6 @@ function champRulesForScope(doc, scope){
   if(!scope || scope === 'default') return doc.rules.default;
   return doc.rules.classes?.[scope] || null;
 }
-function champParsePoints(raw){
-  const text = String(raw == null ? '' : raw).trim();
-  if(!text) return [];
-  const parts = text.split(/[\s,;]+/).filter(Boolean);
-  if(parts.length > 200) return null;
-  const table = [];
-  for(const part of parts){
-    const number = Number(part);
-    if(!Number.isFinite(number) || number < 0) return null;
-    table.push(number);
-  }
-  return table;
-}
 function champRulePayload(rules){
   const normalized = champNormalizeRuleForUi(rules);
   const payload = {
@@ -8037,19 +8194,21 @@ function champFormatPoints(value){
   return String(Math.round(number * 100) / 100);
 }
 function champDirectionHint(table){
-  const values = Array.isArray(table) && table.length ? table : [10, 8, 6, 5, 4, 3, 2, 1];
-  const label = champDirectionForTable(values) === 'low'
-    ? 'poin kecil menang' : 'poin besar menang';
-  return (Array.isArray(table) && table.length
-    ? String(table.length) + ' posisi · ' : 'Kosong memakai 10, 8, 6, 5, 4, 3, 2, 1 · ')
-    + label;
+  const hasTable = Array.isArray(table) && table.length;
+  const values = hasTable ? table : champDefaultTable();
+  const direction = champTableDirection(values);
+  const label = direction === 'low' ? 'poin kecil menang'
+    : direction === 'high' ? 'poin besar menang'
+    : 'tabel harus berurutan naik atau turun dan tidak semua sama';
+  return (hasTable
+    ? String(values.length) + ' posisi · '
+    : 'Kosong memakai 10, 8, 6, 5, 4, 3, 2, 1 · ') + label;
 }
 function champRuleEditorHtml(doc, scope, rules){
   const safeScope = esc(scope);
-  const tableKey = scope + ':points_table';
-  const rawTable = DATA.championshipRuleTables[tableKey] != null
-    ? DATA.championshipRuleTables[tableKey]
-    : (rules.points_table || []).join(', ');
+  const rawTable = Array.isArray(rules.points_table) ? rules.points_table : [];
+  const table = rawTable.length ? rawTable : champDefaultTable();
+  const tableDirection = champTableDirection(table);
   const mode = rules.points_mode === 'event_points'
     ? 'event_points' : 'event_position';
   const direction = rules.direction === 'low' ? 'low' : 'high';
@@ -8064,9 +8223,29 @@ function champRuleEditorHtml(doc, scope, rules){
       </span>
     </li>`).join('');
   const remaining = CHAMP_TIEBREAK_OPTIONS.filter(([key]) => !tie.includes(key));
+  const tableEditor = mode === 'event_points'
+    ? `<p class="note ev-points-preview">Tabel poin hanya dipakai pada mode Posisi klasemen akhir Event. Total poin akhir Event dijumlahkan apa adanya.</p>`
+    : `<div class="ev-points-editor champ-points-editor">
+        <div class="ev-points-grid">${table.map((value, row) => `
+          <label><span>P${row + 1}</span>
+            <input type="number" min="0" max="100000" step="any"
+              data-champ-points-index="${safeScope}:${row}"
+              value="${esc(champFormatPoints(value))}" autocomplete="off">
+          </label>`).join('')}</div>
+        <div class="ev-points-actions">
+          <button class="btn xs" type="button" data-champ-points-add="${safeScope}"
+            ${table.length >= 200 ? 'disabled' : ''}>+ 5 posisi</button>
+          <button class="btn xs" type="button" data-champ-points-remove="${safeScope}"
+            ${table.length <= 5 ? 'disabled' : ''}>− 5 posisi</button>
+          <button class="btn xs" type="button" data-champ-points-reset="${safeScope}">Isi ulang 10, 8, 6, …</button>
+        </div>
+        <p class="note">${tableDirection
+          ? `Posisi setelah P${table.length} memakai poin terakhir (${esc(champFormatPoints(table[table.length - 1] ?? 0))}). ${esc(champDirectionHint(table))}.`
+          : 'Tabel harus berurutan naik (poin kecil menang) atau turun (poin besar menang) dan tidak boleh semua angka sama.'}</p>
+      </div>`;
   return `<div class="champ-rules">
     <div class="ev-form two">
-      <label class="ev-field"><span>Mode poin ${evHelp('Posisi klasemen akhir Event: poin diambil dari posisi akhir pembalap di klasemen Event memakai tabel poin kustom. Total poin akhir Event: jumlahkan poin akhir Event apa adanya.')}</span>
+      <label class="ev-field"><span>Mode poin ${evHelp('Posisi klasemen akhir Event: poin diambil dari posisi akhir pembalap di klasemen Event memakai tabel poin posisi. Total poin akhir Event: jumlahkan poin akhir Event apa adanya.')}</span>
         <select data-champ-rule="points_mode" data-champ-scope="${safeScope}">
           ${CHAMP_POINTS_MODES.map(([value, label]) => `<option value="${value}"${mode === value ? ' selected' : ''}>${esc(label)}</option>`).join('')}
         </select></label>
@@ -8076,13 +8255,10 @@ function champRuleEditorHtml(doc, scope, rules){
               <option value="high"${direction === 'high' ? ' selected' : ''}>Poin besar menang</option>
               <option value="low"${direction === 'low' ? ' selected' : ''}>Poin kecil menang</option>
             </select></label>`
-        : `<div class="ev-readonly"><span>Arah poin mengikuti tabel</span><b>${champDirectionForTable(rules.points_table) === 'low' ? 'Poin kecil menang' : 'Poin besar menang'}</b></div>`}
-      <label class="ev-field span2"><span>Tabel poin posisi ${evHelp('Isi poin untuk P1, P2, P3, dan seterusnya, pisahkan dengan koma. Contoh 10, 8, 6, 5, 4, 3, 2, 1. Tabel naik berarti poin kecil menang; tabel turun berarti poin besar menang.')}</span>
-        <input class="event-points-input" data-champ-rule="points_table" data-champ-scope="${safeScope}" value="${esc(rawTable)}" placeholder="10, 8, 6, 5, 4, 3, 2, 1" autocomplete="off">
-        <small class="ev-hint">${mode === 'event_points'
-          ? 'Diabaikan saat mode Total poin akhir Event.'
-          : esc(champDirectionHint(rules.points_table))}</small>
-      </label>
+        : `<div class="ev-readonly"><span>Arah poin mengikuti tabel</span><b>${esc(champDirectionText(tableDirection))}</b></div>`}
+      <div class="ev-field span2"><span>Tabel poin posisi ${evHelp('Isi poin untuk P1, P2, P3, dan seterusnya. Posisi setelah baris terakhir memakai poin terakhir. Tabel naik berarti poin kecil menang; tabel turun berarti poin besar menang. Maksimal 200 posisi.')}</span>
+        ${tableEditor}
+      </div>
       <label class="ev-field"><span>Poin ronde terlewat ${evHelp('Poin yang diberikan bila peserta tidak ikut ronde atau kelasnya tidak ada di Event tersebut.')}</span>
         <input type="number" min="0" step="1" data-champ-rule="missing_points" data-champ-scope="${safeScope}" value="${esc(String(Number(rules.missing_points) || 0))}"></label>
       <label class="ev-field"><span>Buang hasil terburuk ${evHelp('Jumlah hasil ronde terburuk yang tidak dihitung. Hasil tersimpan tidak pernah dibuang semuanya; minimal satu hasil tersimpan tetap dihitung.')}</span>
@@ -8091,7 +8267,7 @@ function champRuleEditorHtml(doc, scope, rules){
         <span>Boleh membuang ronde terlewat ${evHelp('Bila aktif, ronde yang tidak diikuti dapat ikut dibuang sebagai hasil terburuk. Bila mati, hanya ronde yang benar-benar diikuti yang dapat dibuang.')}</span></label>
     </div>
     <div class="champ-tb">
-      <div class="champ-tb-head"><b>Tie-break</b><span class="note">Urutan kriteria setelah total poin; yang atas dipakai lebih dulu.</span></div>
+      <div class="champ-tb-head"><b>Tie-break</b><span class="note">Urutan kriteria setelah total poin; yang atas dipakai lebih dulu. Bila semua tie-break masih sama, posisi resmi dibagi bersama.</span></div>
       <ol class="champ-tb-list">${tieRows || '<li class="champ-tb-empty">Belum ada tie-break.</li>'}</ol>
       <div class="ev-inline">
         <select id="champTbPick-${safeScope}" data-champ-tb-pick="${safeScope}" ${remaining.length ? '' : 'disabled'}>
@@ -8636,28 +8812,33 @@ function handleChampionshipEdit(e){
     renderChampionshipDetail();
     return;
   }
+  if(field.dataset.champPointsIndex != null){
+    const raw = String(field.dataset.champPointsIndex);
+    const cut = raw.lastIndexOf(':');
+    if(cut < 0) return;
+    const scope = raw.slice(0, cut);
+    const index = Number(raw.slice(cut + 1));
+    const rules = champRulesForScope(doc, scope);
+    if(!rules || !Number.isInteger(index) || index < 0) return;
+    if(!Array.isArray(rules.points_table) || !rules.points_table.length)
+      rules.points_table = champDefaultTable();
+    if(index >= rules.points_table.length) return;
+    const number = field.value === '' ? 0 : Number(field.value);
+    if(Number.isFinite(number) && number >= 0)
+      rules.points_table[index] = Math.min(100000, number);
+    else if(!fromInput)
+      rules.points_table[index] = 0;
+    if(rules.points_mode === 'event_position')
+      rules.direction = champDirectionForTable(rules.points_table);
+    champMarkDirty();
+    if(!fromInput) renderChampionshipDetail();
+    return;
+  }
   const rule = field.dataset.champRule;
   if(rule){
     const scope = field.dataset.champScope || 'default';
     const rules = champRulesForScope(doc, scope);
     if(!rules) return;
-    if(rule === 'points_table'){
-      DATA.championshipRuleTables[scope + ':points_table'] = field.value;
-      champMarkDirty();
-      if(fromInput) return;
-      const parsed = champParsePoints(field.value);
-      if(parsed == null){
-        toast('Tabel poin harus angka 0 atau lebih');
-        return;
-      }
-      rules.points_table = parsed;
-      delete DATA.championshipRuleTables[scope + ':points_table'];
-      if(rules.points_mode === 'event_position')
-        rules.direction = champDirectionForTable(parsed);
-      champMarkDirty();
-      renderChampionshipDetail();
-      return;
-    }
     if(rule === 'points_mode'){
       rules.points_mode = field.value === 'event_points'
         ? 'event_points' : 'event_position';
@@ -8751,6 +8932,34 @@ async function handleChampionshipClick(e){
     const currently = d.champPublished === '1'
       || champClassPublished(doc, classId);
     await publishChampionshipClass(classId, !currently);
+    return;
+  }
+  if(d.champPointsAdd != null || d.champPointsRemove != null
+      || d.champPointsReset != null){
+    const scope = String(d.champPointsAdd ?? d.champPointsRemove
+      ?? d.champPointsReset);
+    const rules = champRulesForScope(doc, scope);
+    if(!rules) return;
+    let table = Array.isArray(rules.points_table) && rules.points_table.length
+      ? rules.points_table.slice() : champDefaultTable();
+    if(d.champPointsReset != null){
+      table = champDefaultTable();
+    } else if(d.champPointsAdd != null){
+      const direction = champTableDirection(table) || 'high';
+      const step = direction === 'low' ? 1 : -1;
+      const target = Math.min(200, Math.max(table.length, 5) + 5);
+      while(table.length < target){
+        const last = Number(table[table.length - 1]) || 0;
+        table.push(Math.max(0, last + step));
+      }
+    } else {
+      table = table.slice(0, Math.max(5, table.length - 5));
+    }
+    rules.points_table = table.slice(0, 200);
+    if(rules.points_mode === 'event_position')
+      rules.direction = champDirectionForTable(rules.points_table);
+    champMarkDirty();
+    renderChampionshipDetail();
     return;
   }
   if(d.champTbAdd != null){

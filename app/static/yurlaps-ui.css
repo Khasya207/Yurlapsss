@@ -782,6 +782,19 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 #view-decoder .stat .cell small { display: block; margin-top: 4px; color: #b9d1de !important; font-size: 11px; }
 #view-decoder .stat .cell .led { color: #e9f5fa !important; font-size: 14px; }
 #view-decoder .stat .cell .led i { box-shadow: 0 0 0 3px rgba(36, 204, 145, .17); }
+#view-decoder .stat .cell .signal-meter { height: 6px; margin: 8px 0 0; }
+.decoder-details { min-width: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.decoder-details > summary { cursor: pointer; padding: 14px 16px; color: var(--ink); font-size: 13px; font-weight: 700; }
+.decoder-details > summary:hover { background: #f6fafc; }
+.decoder-details[open] > summary { border-bottom: 1px solid var(--line); }
+.decoder-details-body { padding: 0 16px 14px; }
+.decoder-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 4px 0 8px; }
+.decoder-detail-grid .kv { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line2); }
+.decoder-detail-grid .kv span { color: var(--muted); font-size: 11px; }
+.decoder-detail-grid .kv b { color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+.decoder-tech-table { max-height: 170px; margin: 4px 0 2px; border: 1px solid var(--line); border-radius: 8px; }
+.decoder-details .decoder-signal-chart-label { margin-top: 12px; }
+#noiseChart { height: 70px; }
 .decoder-signal { min-width: 0; padding: 17px 18px 8px; }
 .decoder-signal-title { color: var(--ink); font-size: 13px; font-weight: 700; }
 .decoder-signal-title span { color: var(--muted); font-size: 11px; font-weight: 500; }
@@ -1718,10 +1731,19 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .ev-stage-correction.locked { background: #fff7e8; border-color: #efd9ad; color: #7a5410; }
 .ev-stage-correction.locked::before { background: #c98a16; }
 .ev-stage-correction.muted { color: var(--muted); }
+.ev-stage-drivers { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ev-stage-drivers-label {
+  width: 100%; color: var(--muted); font-size: 9px; font-weight: 700;
+  letter-spacing: .03em; text-transform: uppercase;
+}
 .ev-stage-driver {
   display: inline-flex; align-items: center; max-width: 100%; padding: 2px 6px;
   border: 1px solid #dfeaf0; border-radius: 5px; background: #f8fbfc;
   color: #35576b; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+button.ev-stage-driver { cursor: pointer; appearance: none; }
+button.ev-stage-driver:hover, button.ev-stage-driver:focus-visible {
+  background: var(--blue-l); border-color: #9fcde0; color: #075d85;
 }
 .ev-stage-driver.more { background: var(--blue-l); color: #075d85; border-color: #c4e0ec; }
 .ev-stage-bump {

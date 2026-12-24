@@ -9,7 +9,7 @@
 #   YURLAPS_DATA_DIR=/var/lib/yurlaps
 #   YURLAPS_VENV_DIR=/opt/yurlaps/.venv
 #   YURLAPS_PORT=8080
-#   YURLAPS_INSTALL_PIPER=1   # 0 = skip pip install piper-tts
+# Aset Kokoro tidak diunduh otomatis; lihat ORANGE-PI-4-PRO.md
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -30,7 +30,6 @@ APP_DIR="${YURLAPS_APP_DIR:-/opt/yurlaps}"
 DATA_DIR="${YURLAPS_DATA_DIR:-/var/lib/yurlaps}"
 VENV_DIR="${YURLAPS_VENV_DIR:-$APP_DIR/.venv}"
 PORT="${YURLAPS_PORT:-8080}"
-INSTALL_PIPER="${YURLAPS_INSTALL_PIPER:-1}"
 
 APP_DIR="${APP_DIR%/}"
 DATA_DIR="${DATA_DIR%/}"
@@ -80,21 +79,11 @@ if [[ ! -x "$VENV_DIR/bin/python" ]]; then
   python3 -m venv "$VENV_DIR"
 fi
 "$VENV_DIR/bin/pip" install --no-cache-dir -r "$APP_DIR/requirements.txt"
-if [[ "$INSTALL_PIPER" == "1" ]]; then
-  if ! "$VENV_DIR/bin/python" -c 'import piper_tts' 2>/dev/null \
-     && ! "$VENV_DIR/bin/python" -c 'import piper' 2>/dev/null \
-     && [[ ! -x "$VENV_DIR/bin/piper" ]]; then
-    echo "Mencoba memasang paket Python piper-tts (opsional; bisa dilewati dengan YURLAPS_INSTALL_PIPER=0)."
-    if ! "$VENV_DIR/bin/pip" install --no-cache-dir piper-tts; then
-      echo "Peringatan: piper-tts gagal dipasang. Pasang biner Piper aarch64 di $APP_DIR/bin/piper." >&2
-    fi
-  fi
-fi
 mkdir -p "$APP_DIR/bin"
 
 echo "[4/8] Folder data, suara, dan konfigurasi offline awal"
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 \
-  "$DATA_DIR" "$DATA_DIR/tts" "$DATA_DIR/tts/voices" "$DATA_DIR/tts/cache" \
+  "$DATA_DIR" "$DATA_DIR/tts" "$DATA_DIR/tts/kokoro" "$DATA_DIR/tts/cache" \
   "$DATA_DIR/bin" "$DATA_DIR/sounds"
 chown -R "$SERVICE_USER:$SERVICE_GROUP" "$APP_DIR" "$DATA_DIR"
 if [[ ! -f "$DATA_DIR/config.json" ]]; then

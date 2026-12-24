@@ -1,5 +1,5 @@
 [Unit]
-Description=YurLaps backend (local lap timing + local Piper TTS)
+Description=YurLaps backend (local lap timing + local Kokoro TTS)
 After=network-online.target sound.target
 Wants=network-online.target
 
@@ -10,8 +10,8 @@ Group=orangepi
 WorkingDirectory=/opt/yurlaps
 Environment=YURLAPS_DATA=/var/lib/yurlaps
 Environment=YURLAPS_TTS_DIR=/var/lib/yurlaps/tts
+Environment=YURLAPS_TTS_ASSETS=/var/lib/yurlaps/tts/kokoro
 Environment=YURLAPS_TTS_CACHE=/var/lib/yurlaps/tts/cache
-Environment=YURLAPS_PIPER_BIN=/opt/yurlaps/bin/piper
 Environment=PATH=/opt/yurlaps/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=LD_LIBRARY_PATH=/opt/yurlaps/bin:/var/lib/yurlaps/bin
 Environment=PYTHONUNBUFFERED=1

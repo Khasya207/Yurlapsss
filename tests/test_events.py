@@ -583,12 +583,13 @@ class IfmarContractTests(unittest.TestCase):
         self.assertEqual(fmt["phases"][1]["seed"]["mode"], "standings")
         self.assertEqual(fmt["phases"][0]["advance"], {"mode": "rank"})
 
-    def test_qualifying_tiebreak_uses_full_ifmar_order(self):
+    def test_qualifying_tiebreak_filters_unavailable_with_default_drop(self):
         fmt = normalize_format("ifmar")
+        # 3 rounds with 1 drop leave 2 counted results, so criteria that need
+        # a third result are removed automatically.
         self.assertEqual(fmt["phases"][0]["seed"]["tiebreak"], [
-            "points", "second_points", "third_points", "best_round_time",
-            "second_round_time", "best_lap", "second_best_lap",
-            "third_best_lap", "seed"])
+            "points", "second_points", "best_round_time",
+            "second_round_time", "best_lap", "second_best_lap", "seed"])
         self.assertEqual(fmt["phases"][1]["seed"]["tiebreak"], [
             "best_finish", "best_finish_time", "second_finish_time",
             "wins", "seed"])
@@ -1522,18 +1523,19 @@ class ClassificationModeTests(unittest.TestCase):
             "entry_ids": ["a", "b", "c", "d"],
         } for round_no in (1, 2, 3)]
 
-    def test_default_and_time_mode_normalization(self):
+    def test_default_and_best_result_normalization(self):
         fmt = default_format("3q3f")
         self.assertEqual(fmt["phases"][0]["classification"],
                          {"mode": "points_drop"})
         self.assertEqual(fmt["phases"][1]["classification"],
                          {"mode": "points_drop"})
+        self.assertFalse(fmt["phases"][0]["seed"]["include_dropped"])
         raw = default_format("ifmar")
-        raw["phases"][0]["classification"] = {"mode": "best_round"}
-        raw["phases"][1]["classification"] = {"mode": "best_lap"}
+        raw["phases"][0]["classification"] = {"mode": "best_result"}
+        raw["phases"][1]["classification"] = {"mode": "best_result"}
         normalized = normalize_format(raw)
         self.assertEqual(normalized["phases"][0]["classification"],
-                         {"mode": "best_round"})
+                         {"mode": "best_result"})
         self.assertEqual(normalized["phases"][1]["classification"],
                          {"mode": "points_drop"})
         legacy = default_format("ifmar")
@@ -1545,9 +1547,72 @@ class ClassificationModeTests(unittest.TestCase):
         with self.assertRaisesRegex(EventError, "Mode klasifikasi tidak dikenal"):
             normalize_format(raw)
 
-    def test_best_lap_classification_uses_fastest_valid_lap(self):
+    def test_legacy_best_lap_and_best_round_migrate_to_best_result_rank(self):
+        raw = default_format("ifmar")
+        raw["phases"][0]["classification"] = {"mode": "best_lap"}
+        raw["phases"][0]["rank"] = "result"
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["classification"],
+                         {"mode": "best_result"})
+        self.assertEqual(normalized["rank"], "best")
+
+        raw["phases"][0]["classification"] = {"mode": "best_round"}
+        raw["phases"][0]["rank"] = "best"
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["classification"],
+                         {"mode": "best_result"})
+        self.assertEqual(normalized["rank"], "result")
+
+    def test_tiebreak_availability_follows_drop_and_include_dropped(self):
+        full = ["points", "second_points", "third_points",
+                "best_round_time", "second_round_time", "best_lap",
+                "second_best_lap", "third_best_lap", "seed"]
+        raw = default_format("ifmar")
+        q = raw["phases"][0]
+        q["seed"]["tiebreak"] = list(full)
+        q["seed"]["include_dropped"] = False
+        q["drop"] = {"worst": 1}
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["seed"]["tiebreak"], [
+            "points", "second_points", "best_round_time",
+            "second_round_time", "best_lap", "second_best_lap", "seed"])
+        self.assertFalse(normalized["seed"]["include_dropped"])
+
+        raw["phases"][0]["seed"]["include_dropped"] = True
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["seed"]["tiebreak"], full)
+        self.assertTrue(normalized["seed"]["include_dropped"])
+
+        # Without a drop there is nothing to include, so the option resets.
+        raw["phases"][0]["drop"] = {"worst": 0}
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertFalse(normalized["seed"]["include_dropped"])
+        self.assertEqual(normalized["seed"]["tiebreak"], full)
+
+        # A single-round phase only has one result for tie-breaks.
+        raw = default_format("ifmar")
+        q = raw["phases"][0]
+        q["sessions"] = 1
+        q["drop"] = {"worst": 0}
+        q["seed"]["tiebreak"] = [
+            "second_points", "third_best_lap", "third_points"]
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["seed"]["tiebreak"], [
+            "points", "best_round_time", "best_lap", "seed"])
+
+        # best_result uses every round as tie-break material, even with drop.
+        raw = default_format("ifmar")
+        raw["phases"][0]["classification"] = {"mode": "best_result"}
+        raw["phases"][0]["seed"]["tiebreak"] = list(full)
+        raw["phases"][0]["seed"]["include_dropped"] = True
+        normalized = normalize_format(raw)["phases"][0]
+        self.assertEqual(normalized["seed"]["tiebreak"], full)
+        self.assertFalse(normalized["seed"]["include_dropped"])
+
+    def test_best_result_best_rank_uses_best_lap_round(self):
         phase = normalize_format("ifmar")["phases"][0]
-        phase["classification"] = {"mode": "best_lap"}
+        phase["classification"] = {"mode": "best_result"}
+        phase["rank"] = "best"
         results = {
             "q1": [_result("a", 1, best_ms=10000),
                    _result("b", 2, best_ms=9500),
@@ -1567,34 +1632,35 @@ class ClassificationModeTests(unittest.TestCase):
                          ["a", "b", "c", "d"])
         self.assertTrue(all(row["points"] == 0 for row in rows))
         self.assertTrue(all(row["dropped"] == 0 for row in rows))
-        self.assertTrue(all(row["classification_mode"] == "best_lap"
+        self.assertTrue(all(row["classification_mode"] == "best_result"
+                            for row in rows))
+        self.assertTrue(all(row["classification_rank"] == "best"
                             for row in rows))
         a, b, c, d = rows
-        self.assertEqual((a["best_lap"], a["second_best_lap"],
-                          a["best_round_stage_id"]),
-                         (9000, 10000, "q2"))
+        self.assertEqual((a["best_result_stage_id"], a["best_lap"],
+                          a["second_best_lap"]), ("q2", 9000, 10000))
         self.assertEqual(
             [(r["round"], r["status"], r["counted"], r["best_round"])
              for r in a["rounds"]],
             [(1, "FIN", True, False), (2, "FIN", True, True),
              (3, "FIN", True, False)])
-        self.assertEqual((b["best_lap"], b["second_best_lap"],
-                          b["best_round_stage_id"]),
-                         (9500, 10000, "q1"))
-        self.assertEqual((c["best_lap"], c["second_best_lap"],
-                          c["best_round_stage_id"]),
-                         (9500, 11000, "q1"))
+        self.assertEqual((b["best_result_stage_id"], b["best_lap"],
+                          b["second_best_lap"]), ("q1", 9500, 10000))
+        self.assertEqual((c["best_result_stage_id"], c["best_lap"],
+                          c["second_best_lap"]), ("q1", 9500, 11000))
         self.assertEqual([r["counted"] for r in c["rounds"]],
                          [True, True, False])
         self.assertEqual(c["rounds"][2]["status"], "DNS")
         self.assertIsNone(d["best_lap"])
-        self.assertIsNone(d["best_round_stage_id"])
+        self.assertIsNone(d["best_result_stage_id"])
+        self.assertIsNone(d["best_result_key"])
         self.assertEqual([r["counted"] for r in d["rounds"]],
                          [False, False, False])
 
-    def test_best_round_classification_uses_fastest_full_round(self):
+    def test_best_result_result_rank_uses_best_round_order(self):
         phase = normalize_format("ifmar")["phases"][0]
-        phase["classification"] = {"mode": "best_round"}
+        phase["classification"] = {"mode": "best_result"}
+        phase["rank"] = "result"
         results = {
             "q1": [_result("a", 1, best_ms=10000),
                    _result("b", 2, best_ms=12000),
@@ -1621,59 +1687,188 @@ class ClassificationModeTests(unittest.TestCase):
                          ["c", "b", "a", "d"])
         self.assertTrue(all(row["points"] == 0 for row in rows))
         self.assertTrue(all(row["dropped"] == 0 for row in rows))
-        self.assertTrue(all(row["classification_mode"] == "best_round"
+        self.assertTrue(all(row["classification_mode"] == "best_result"
+                            for row in rows))
+        self.assertTrue(all(row["classification_rank"] == "result"
                             for row in rows))
         c, b, a, d = rows
-        self.assertEqual(c["best_round_time"], (-5, 48000, 11000))
-        self.assertEqual(c["best_round_stage_id"], "q1")
-        self.assertEqual(b["best_round_time"], (-5, 48000, 11500))
-        self.assertEqual(b["best_round_stage_id"], "q2")
-        self.assertEqual(a["best_round_time"], (-5, 49000, 11000))
-        self.assertEqual(a["best_round_stage_id"], "q2")
+        self.assertEqual(c["best_result_key"], (0, -5, 48000, 11000))
+        self.assertEqual(c["best_result_stage_id"], "q1")
+        self.assertEqual(b["best_result_key"], (0, -5, 48000, 11500))
+        self.assertEqual(b["best_result_stage_id"], "q2")
+        self.assertEqual(a["best_result_key"], (0, -5, 49000, 11000))
+        self.assertEqual(a["best_result_stage_id"], "q2")
         self.assertEqual([(r["round"], r["status"], r["counted"],
                            r["best_round"]) for r in a["rounds"]],
                          [(1, "FIN", True, False), (2, "FIN", True, True),
                           (3, "DNQ", False, False)])
-        self.assertEqual(c["rounds"][0]["best_round"], True)
         self.assertEqual([r["best_round"] for r in c["rounds"]],
                          [True, False, False])
-        self.assertEqual(b["rounds"][1]["best_round"], True)
-        self.assertIsNone(d["best_round_time"])
-        self.assertIsNone(d["best_round_stage_id"])
+        self.assertEqual([r["best_round"] for r in b["rounds"]],
+                         [False, True, False])
+        self.assertIsNone(d["best_result_key"])
+        self.assertIsNone(d["best_result_stage_id"])
         self.assertEqual([r["counted"] for r in d["rounds"]],
                          [False, False, False])
 
-    def test_regulations_describe_time_modes_without_points(self):
+    def test_best_result_follows_each_rank_metric(self):
+        def phase_for(rank):
+            phase = normalize_format("ifmar")["phases"][0]
+            phase["classification"] = {"mode": "best_result"}
+            phase["rank"] = rank
+            phase["target"] = "laps"
+            phase["value"] = 5
+            return phase
+
+        # Three rounds per driver.  Driver a has the fastest single lap,
+        # driver b the fastest top-3 average, and driver c the fastest
+        # consecutive 3-lap average.  Each rank should pick its own winner.
+        def row(entry_id, position, best, top3, consecutive, total):
+            return {
+                "entry_id": entry_id, "position": position, "status": "FIN",
+                "best_ms": best, "total_ms": total, "laps": 5,
+                "top3_ms": top3, "top5_ms": top3,
+                "consecutive_ms": consecutive, "consecutive5_ms": consecutive,
+            }
+        results = {
+            "q1": [row("a", 1, 9000, 12000, 15000, 60000),
+                   row("b", 2, 9500, 10000, 14000, 62000),
+                   row("c", 3, 9800, 11000, 12000, 63000)],
+            "q2": [row("a", 1, 9200, 12500, 15500, 61000),
+                   row("b", 2, 9600, 10200, 14200, 62500),
+                   row("c", 3, 9900, 11200, 12200, 63500)],
+            "q3": [row("a", 1, 9400, 12800, 15800, 62000),
+                   row("b", 2, 9700, 10400, 14400, 63000),
+                   row("c", 3, 10000, 11400, 12400, 64000)],
+        }
+        # Reset per-rank fixture so each round has a different leader.
+        leaders = {
+            "best": ("a", {"a": (9000, 12500, 16000, 61000),
+                           "b": (9300, 10000, 14000, 60000),
+                           "c": (9600, 11200, 12200, 62000)}),
+            "top3": ("b", {"a": (9000, 13000, 16000, 61000),
+                           "b": (9300, 10000, 14000, 60000),
+                           "c": (9600, 11200, 12200, 62000)}),
+            "consecutive3": ("c", {"a": (9000, 12500, 16000, 61000),
+                                   "b": (9300, 10000, 14000, 60000),
+                                   "c": (9600, 11200, 12200, 62000)}),
+        }
+        for rank, (winner, metrics) in leaders.items():
+            phase = phase_for(rank)
+            phase["seed"]["tiebreak"] = ["seed"]
+            results = {}
+            for round_no in (1, 2, 3):
+                results[f"q{round_no}"] = [
+                    row(entry_id,
+                        2 if entry_id == winner else (1 if entry_id == "a"
+                                                      and winner != "a" else 3),
+                        *values)
+                    for entry_id, values in metrics.items()]
+            # Every driver's best round uses the same per-driver numbers, so
+            # the rank metric alone determines the winner.
+            rows = aggregate_phase(self._time_stages(), results, phase)
+            self.assertEqual(rows[0]["entry_id"], winner, rank)
+            self.assertEqual(rows[0]["best_result_key"][0], 0, rank)
+
+    def test_points_tiebreak_include_dropped_can_change_order(self):
+        phase = normalize_format("3q3f")["phases"][0]
+        phase["sessions"] = 2
+        phase["drop"] = {"worst": 1}
+        phase["seed"]["tiebreak"] = ["second_best_lap", "seed"]
+        phase["seed"]["include_dropped"] = False
+        stages = [{
+            "id": f"q{round_no}", "phase_id": "qualifying",
+            "kind": "qualifying", "round": round_no, "group": "A",
+            "name": f"Q{round_no}A", "class_id": "c1",
+            "sequence": round_no, "entry_ids": ["b", "a"],
+        } for round_no in (1, 2)]
+        results = {
+            "q1": [_result("a", 1, best_ms=10000),
+                   _result("b", 2, best_ms=12000)],
+            "q2": [_result("a", 2, best_ms=11000),
+                   _result("b", 1, best_ms=10000)],
+        }
+        results["q1"][0]["total_ms"] = 50000
+        results["q1"][1]["total_ms"] = 60000
+        results["q2"][0]["total_ms"] = 55000
+        results["q2"][1]["total_ms"] = 50000
+        rows = aggregate_phase(stages, results, phase)
+        by_entry = {row["entry_id"]: row for row in rows}
+        self.assertEqual(by_entry["a"]["points"], 0)
+        self.assertEqual(by_entry["b"]["points"], 0)
+        self.assertEqual(by_entry["a"]["second_best_lap"], None)
+        # second_best_lap is unavailable with only one counted round, so the
+        # seeded driver b wins the tie.
+        self.assertEqual([row["entry_id"] for row in rows], ["b", "a"])
+        self.assertFalse(rows[0]["include_dropped"])
+
+        phase["seed"]["include_dropped"] = True
+        rows = aggregate_phase(stages, results, phase)
+        by_entry = {row["entry_id"]: row for row in rows}
+        self.assertEqual(by_entry["a"]["points"], 0)
+        self.assertEqual(by_entry["b"]["points"], 0)
+        self.assertEqual(by_entry["a"]["second_best_lap"], 11000)
+        self.assertEqual(by_entry["b"]["second_best_lap"], 12000)
+        # The dropped rounds stay out of the official total but now feed the
+        # tie-breaker, putting a ahead.
+        self.assertEqual([row["entry_id"] for row in rows], ["a", "b"])
+        self.assertTrue(rows[0]["include_dropped"])
+
+    def test_regulations_describe_best_result_with_rank(self):
         event = _event("3q3f", entries=2)
-        for mode, classification_line, drop_line, tie_line in (
-            ("best_lap",
-             "Klasifikasi kualifikasi: Best lap — satu lap tercepat sah "
-             "dari semua ronde; drop tidak dipakai.",
-             "Drop worst: diabaikan untuk klasifikasi Best lap.",
-             "Tie-breaker: Lap tercepat → lap tercepat kedua → urutan seeding."),
-            ("best_round",
-             "Klasifikasi kualifikasi: Waktu ronde terbaik — satu ronde "
-             "penuh tercepat dari semua ronde; drop tidak dipakai.",
-             "Drop worst: diabaikan untuk klasifikasi waktu ronde terbaik.",
-             "Tie-breaker: Waktu ronde terbaik → lap tercepat → urutan seeding."),
-        ):
-            event["format"]["phases"][0]["classification"] = {"mode": mode}
+        expectations = (
+            ("result", "Hasil sesi",
+             "Klasifikasi kualifikasi: 1 hasil terbaik — satu ronde terbaik "
+             "per pembalap, diurutkan dengan Peringkat Hasil sesi; drop "
+             "tidak dipakai."),
+            ("best", "Lap tercepat",
+             "Klasifikasi kualifikasi: 1 hasil terbaik — satu ronde terbaik "
+             "per pembalap, diurutkan dengan Peringkat Lap tercepat; drop "
+             "tidak dipakai."),
+        )
+        for rank, rank_label, classification_line in expectations:
+            event["format"]["phases"][0]["classification"] = {
+                "mode": "best_result"}
+            event["format"]["phases"][0]["rank"] = rank
             sheet = event_regulations(event)
             text = "\n".join(line for section in sheet["sections"]
                              for line in section["lines"])
             self.assertIn(classification_line, text)
-            self.assertIn(drop_line, text)
+            self.assertIn("Drop worst: diabaikan untuk klasifikasi "
+                          "1 hasil terbaik.", text)
             self.assertIn("  Poin: tidak dipakai untuk klasifikasi "
                           "1 hasil terbaik.", text)
-            self.assertIn(tie_line, text)
+            self.assertIn("Tie-breaker: Poin ronde terbaik → Poin ronde "
+                          "terbaik kedua → Lap/waktu ronde terbaik → "
+                          "Lap/waktu ronde terbaik kedua → Lap tercepat → "
+                          "Lap tercepat kedua → Urutan kualifikasi.", text)
             self.assertNotIn("0, 2, 3, ... (IFMAR). DNQ/DNS memakai poin "
                              "posisi terakhir.", text.split("Final:")[0])
+        english = event_regulations(event, "en")
+        english_text = "\n".join(line for section in english["sections"]
+                                 for line in section["lines"])
+        self.assertIn("Qualifying classification: Best result", english_text)
+        self.assertIn("ranked by Fastest lap", english_text)
+
         event["format"]["phases"][0]["classification"] = {
             "mode": "points_drop"}
         text = "\n".join(line for section in event_regulations(event)["sections"]
                          for line in section["lines"])
         self.assertIn("Poin: 0, 2, 3, ... (IFMAR). DNQ/DNS memakai poin "
                       "posisi terakhir.", text)
+
+    def test_regulations_mention_include_dropped_tiebreak_pool(self):
+        event = _event("3q3f", entries=2)
+        q = event["format"]["phases"][0]
+        q["seed"]["include_dropped"] = True
+        text = "\n".join(line for section in event_regulations(event)["sections"]
+                         for line in section["lines"])
+        self.assertIn("Bahan tie-breaker: termasuk hasil yang di-drop.", text)
+        english = event_regulations(event, "en")
+        english_text = "\n".join(line for section in english["sections"]
+                                 for line in section["lines"])
+        self.assertIn("Tie-breaker pool: includes dropped results.",
+                      english_text)
 
     def test_points_mode_entry_without_rounds_sorts_last(self):
         phase = normalize_format("ifmar")["phases"][0]
