@@ -1693,6 +1693,7 @@ let decOnline = false;
 let decoderBusy = false;
 let driverBusy = false;
 let driverDevice = null;
+let driverNotice = '';
 let decoderListMarkup = null;
 function renderDriver(device){
   const card = $('driverCard');
@@ -1719,6 +1720,11 @@ function renderDriver(device){
   $('driverTitle').textContent = title;
   if(!canInstall && status !== 'ok' && driverDevice.install_reason){
     message += ' ' + driverDevice.install_reason;
+  }
+  if(status === 'ok'){
+    driverNotice = '';
+  }else if(driverNotice){
+    message = driverNotice;
   }
   $('driverMessage').textContent = message;
   const service = driverDevice.service ? String(driverDevice.service) : '—';
@@ -1819,6 +1825,7 @@ $('decSerialList').onclick = async event => {
 };
 $('btnDriverInstall').onclick = async () => {
   if(driverBusy) return;
+  driverNotice = '';
   const ya = await uiConfirm('Pasang driver decoder untuk YurLaps Decoder?\n\n'
     + 'Windows akan menampilkan dialog izin administrator (UAC). Setujui agar '
     + 'driver dapat dipasang. Decoder akan dijeda sebentar.', {
@@ -1834,7 +1841,10 @@ $('btnDriverInstall').onclick = async () => {
     const r = await api('/api/device/install-driver', {});
     toast(r.message || 'Driver decoder selesai dipasang.');
   }catch(err){
-    gagal(err);
+    const msg = err && err.message ? err.message : String(err);
+    driverNotice = msg;
+    $('driverMessage').textContent = msg;
+    toast(msg, 7000);
   }finally{
     driverBusy = false;
     $('btnDriverInstall').textContent = 'Pasang driver';
@@ -1844,6 +1854,7 @@ $('btnDriverInstall').onclick = async () => {
 };
 $('btnDriverCheck').onclick = async () => {
   if(driverBusy) return;
+  driverNotice = '';
   driverBusy = true;
   $('btnDriverCheck').disabled = true;
   $('driverMessage').textContent = 'Memeriksa sambungan YurLaps Decoder…';

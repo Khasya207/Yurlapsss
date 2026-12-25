@@ -498,8 +498,9 @@ function appHarness(overrides={},options={}){
    const fixture=typeof options.stageLaps==='function'?options.stageLaps(url):options.stageLaps;
    data=clone(fixture||{ok:true,laps:[],board:[],warnings:[],can_correct:false,can_undo:false,reason:''});}
   else if(route==='/api/device/install-driver'){driverInstalls.push(body);
-   currentDevice=clone(options.afterInstall||driverDefault);
-   data={ok:true,message:'Driver WinUSB berhasil dipasang.',device:clone(currentDevice)};}
+   if(options.installError){data={ok:false,error:options.installError,message:options.installError,device:clone(currentDevice)};}
+   else{currentDevice=clone(options.afterInstall||driverDefault);
+    data={ok:true,message:'Driver WinUSB berhasil dipasang.',device:clone(currentDevice)};}}
   else if(route==='/api/device/redetect'){redetects.push(route);
    currentDevice=clone(options.afterRedetect||options.device||driverDefault);
    data={ok:true,device:clone(currentDevice)};}
@@ -985,6 +986,43 @@ test('driver install is disabled while a race is running',async()=>{
  for(let i=0;i<12;i++)await settle();
  assert.equal(h.nodes.get('btnDriverInstall').hidden,false);
  assert.equal(h.nodes.get('btnDriverInstall').disabled,true);
+});
+test('driver install failure shows the backend message on the card and toast',async()=>{
+ const noDriver={present:true,status:'no_driver',driver_ok:false,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB belum terpasang.'};
+ const msg='Katalog driver (usb_device.cat) tidak ditemukan atau tidak valid, sehingga Windows tidak dapat memverifikasi driver. Setujui dialog izin administrator (UAC) saat pemasangan, lalu coba lagi.';
+ const h=appHarness({status:'idle'},{device:noDriver,installError:msg});
+ for(let i=0;i<12;i++)await settle();
+ h.nodes.get('errorBanner').hidden=true;
+ const install=h.nodes.get('btnDriverInstall').onclick();
+ h.nodes.get('confirmOk').onclick();
+ await install;
+ assert.deepEqual(h.driverInstalls,[{}]);
+ assert.equal(h.nodes.get('toast').textContent,msg);
+ assert.equal(h.nodes.get('driverMessage').textContent,msg);
+ assert.equal(h.nodes.get('driverCard').dataset.state,'warn');
+ assert.equal(h.nodes.get('errorBanner').hidden,true);
+ assert.equal(h.nodes.get('btnDriverInstall').disabled,false);
+ assert.equal(h.nodes.get('btnDriverInstall').textContent,'Pasang driver');
+ assert.doesNotMatch(h.nodes.get('driverMessage').textContent.toLowerCase(),/colok/);
+});
+test('driver install notice clears after a successful recheck',async()=>{
+ const noDriver={present:true,status:'no_driver',driver_ok:false,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB belum terpasang.'};
+ const ready={present:true,status:'ok',driver_ok:true,can_install:true,
+  install_reason:'siap',message:'Driver WinUSB siap.',service:'WinUSB'};
+ const msg='Pemasangan driver dibatalkan. Setujui dialog izin administrator (UAC), lalu coba lagi.';
+ const h=appHarness({status:'idle'},{device:noDriver,installError:msg,afterRedetect:ready});
+ for(let i=0;i<12;i++)await settle();
+ const install=h.nodes.get('btnDriverInstall').onclick();
+ h.nodes.get('confirmOk').onclick();
+ await install;
+ assert.equal(h.nodes.get('driverMessage').textContent,msg);
+ await h.nodes.get('btnDriverCheck').onclick();
+ assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
+ assert.equal(h.nodes.get('driverTitle').textContent,'Decoder siap dipakai');
+ assert.equal(h.nodes.get('driverMessage').textContent,'Decoder siap menerima data passing.');
+ assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
 });
 
 test('Event redesign exposes class catalog, five tabs, sensor check-in, and modern timing without legacy heat UI',()=>{

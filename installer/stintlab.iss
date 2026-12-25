@@ -140,9 +140,21 @@ begin
                   'Pasang sekarang? Windows akan meminta izin administrator.',
                   mbConfirmation, MB_YESNO) = IDYES then
         begin
-          if (not RunEngine('--install-driver', Code)) or (Code <> 0) then
-            MsgBox('Pemasangan driver belum berhasil. Buka YurLaps, lalu gunakan ' +
-                   'halaman Decoder > Pasang driver.', mbError, MB_OK);
+          if not RunEngine('--install-driver', Code) then
+            MsgBox('Mesin YurLaps tidak dapat menjalankan pemasang driver. ' +
+                   'Pasang ulang aplikasi, lalu buka YurLaps > Decoder.',
+                   mbError, MB_OK)
+          else if Code = 5 then
+            MsgBox('Pemasangan driver memerlukan izin administrator (UAC), ' +
+                   'dibatalkan, atau waktu habis.' + #13#10 + #13#10 +
+                   'Setujui dialog izin administrator (UAC), lalu coba lagi dari ' +
+                   'YurLaps > Decoder. Detail ada di ' +
+                   '%APPDATA%\YurLaps\driver-install.log.', mbError, MB_OK)
+          else if Code <> 0 then
+            MsgBox('Pemasangan driver belum berhasil. Pastikan YurLaps Decoder ' +
+                   'terhubung ke port USB dan tutup aplikasi SDR lain.' + #13#10 + #13#10 +
+                   'Detail ada di %APPDATA%\YurLaps\driver-install.log. Buka ' +
+                   'YurLaps > Decoder untuk mencoba lagi.', mbError, MB_OK);
         end;
       end;
     3:

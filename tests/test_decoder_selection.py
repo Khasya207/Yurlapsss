@@ -222,6 +222,69 @@ class DecoderSelectionTest(unittest.TestCase):
              patch.object(devices, "_run", return_value=json.dumps(rows)):
             self.assertEqual(devices.list_sdr_devices()[0]["serial"], "")
 
+    def test_pnp_and_detection_cover_both_supported_pids(self):
+        rows = [
+            {"Name": "RTL-SDR", "PNPDeviceID": "USB\\VID_0BDA&PID_2832\\YD2832",
+             "Service": "WinUSB"},
+            {"Name": "RTL-SDR", "PNPDeviceID": "USB\\VID_0BDA&PID_2838\\YD2838",
+             "Service": "WinUSB"},
+            {"Name": "Other", "PNPDeviceID": "USB\\VID_1234&PID_5678\\YD9999",
+             "Service": "WinUSB"},
+        ]
+        with patch.object(devices, "IS_WINDOWS", True), \
+             patch.object(devices.ctypes, "CDLL", side_effect=OSError("missing")), \
+             patch.object(devices.ctypes.util, "find_library", return_value=None), \
+             patch.object(devices, "_run", return_value=json.dumps(rows)):
+            found = devices.list_sdr_devices()
+            self.assertEqual([x["serial"] for x in found], ["YD2832", "YD2838"])
+            self.assertTrue(devices.detect().present)
+
+    def test_detect_auto_selects_each_supported_pid_and_interface(self):
+        for pid in ("2838", "2832"):
+            rows = [
+                {"Name": "RTL2832U",
+                 "PNPDeviceID": f"USB\\VID_0BDA&PID_{pid}\\6&1&0",
+                 "Service": "RTL2832U", "Status": "OK"},
+                {"Name": "Bulk-In, Interface 0",
+                 "PNPDeviceID": f"USB\\VID_0BDA&PID_{pid}&MI_00\\7&2&0",
+                 "Service": "WinUSB", "Status": "OK"},
+                {"Name": "Bulk-In, Interface 1",
+                 "PNPDeviceID": f"USB\\VID_0BDA&PID_{pid}&MI_01\\7&2&1",
+                 "Service": "", "Status": "OK"},
+            ]
+            with self.subTest(pid=pid), \
+                 patch.object(devices, "IS_WINDOWS", True), \
+                 patch.object(devices, "_run", return_value=json.dumps(rows)):
+                info = devices.detect()
+            self.assertTrue(info.present)
+            self.assertEqual((info.vid, info.pid, info.interface_id,
+                              info.service, info.status, info.driver_ok),
+                             ("0x0BDA", f"0x{pid}", 0, "WinUSB", "ok", True))
+
+    def test_legacy_config_pid_values_do_not_restrict_detection(self):
+        rows = [
+            {"Name": "RTL2832U",
+             "PNPDeviceID": "USB\\VID_0BDA&PID_2832\\6&1&0",
+             "Service": "RTL2832U", "Status": "OK"},
+            {"Name": "Bulk-In, Interface 0",
+             "PNPDeviceID": "USB\\VID_0BDA&PID_2832&MI_00\\7&2&0",
+             "Service": "WinUSB", "Status": "OK"},
+        ]
+        expected = [("0x0BDA", "0x2838"), ("0x0BDA", "0x2832")]
+        self.assertEqual(devices.resolve_driver_ids(), expected)
+        for vid, pid in [(None, None), ("", ""), ("0x0bda", "0x2838"),
+                         ("0x0bda", "0x2832")]:
+            with self.subTest(vid=vid, pid=pid):
+                self.assertEqual(devices.resolve_driver_ids(vid, pid), expected)
+                with patch.object(devices, "IS_WINDOWS", True), \
+                     patch.object(devices, "_run", return_value=json.dumps(rows)):
+                    info = devices.detect(vid, pid)
+                self.assertEqual((info.vid, info.pid, info.interface_id,
+                                  info.status),
+                                 ("0x0BDA", "0x2832", 0, "ok"))
+        self.assertEqual(devices.resolve_driver_ids("0x1234", "0x5678"),
+                         [("0x1234", "0x5678")])
+
     def test_saved_serial_and_gain_are_passed_to_decoder(self):
         cfg = Config(decoder_device_serial="YD0001", decoder_gain=28)
         self.assertEqual(cfg.effective_decoder_args()[:4], ["-g", "28", "-d", "YD0001"])

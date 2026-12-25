@@ -3,20 +3,35 @@
 Fokus:
   * pemetaan status perangkat -> exit code installer;
   * pemilihan interface MI_00 pada RTL2832U composite;
-  * perintah wdi-simple (termasuk --iid) dan jalur elevasi UAC;
-  * pembedaan exit code batal UAC/timeout vs gagal biasa;
+  * deteksi otomatis kedua ID didukung (0BDA:2838 dan 0BDA:2832);
+  * perintah wdi-simple (VID/PID/interface nyata, --dest absolut unik, --log 0,
+    tanpa --silent) dan elevasi seluruh proses lewat helper PowerShell;
+  * penangkapan stdout/stderr dan log persisten;
+  * pemetaan kode keluar libwdi, termasuk -19 katalog hilang/tidak valid vs
+    katalog valid ditolak;
+  * pemetaan exit code batal UAC/timeout vs gagal biasa;
   * pesan pengguna saat decoder belum terhubung atau pemasangan dibatalkan.
 """
 from __future__ import annotations
 
 import io
 import json
+import os
+import re
+import shutil
+import tempfile
+import threading
 import unittest
 from contextlib import ExitStack, redirect_stdout
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from app import devices, main
+from app.club import ClubStore
 from app.config import Config
 from app.devices import (
     DRIVER_INSTALL_CANCELLED,
@@ -28,6 +43,34 @@ from app.devices import (
     DeviceInfo,
     InstallResult,
 )
+from app.engine import Engine
+from app.webapp import AppContext, EventBus, make_handler
+
+REAL_MKDTEMP = tempfile.mkdtemp
+
+
+def elevated_workspace(harness: SimpleNamespace) -> Path:
+    workspaces = list(harness.temp.glob("yurlaps-wdi-*"))
+    if len(workspaces) != 1:
+        raise AssertionError(f"workspace tidak tunggal: {workspaces}")
+    return workspaces[0]
+
+
+def helper_command(helper: Path) -> tuple[str, str, Path, Path]:
+    text = helper.read_text(encoding="utf-8-sig")
+    args = re.search(r"-ArgumentList '([^']*)'", text)
+    out = re.search(r"-RedirectStandardOutput '([^']*)'", text)
+    err = re.search(r"-RedirectStandardError '([^']*)'", text)
+    if not (args and out and err):
+        raise AssertionError(f"helper tidak lengkap: {text}")
+    return text, args.group(1), Path(out.group(1)), Path(err.group(1))
+
+
+def dest_from_windows_args(arguments: str) -> Path:
+    match = re.search(r'--dest (?:"([^"]+)"|(\S+))', arguments)
+    if not match:
+        raise AssertionError(f"--dest tidak ada: {arguments}")
+    return Path(match.group(1) or match.group(2))
 
 
 class DriverToolTest(unittest.TestCase):
@@ -58,6 +101,16 @@ class DriverToolTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("Windows", why)
 
+    def test_config_defaults_and_supported_ids(self):
+        cfg = Config()
+        self.assertEqual((cfg.driver_vid, cfg.driver_pid), ("", ""))
+        expected = [("0x0BDA", "0x2838"), ("0x0BDA", "0x2832")]
+        self.assertEqual(devices.resolve_driver_ids(cfg.driver_vid, cfg.driver_pid),
+                         expected)
+        self.assertEqual(devices.resolve_driver_ids(), expected)
+        for vid, pid in (("0x0bda", "0x2838"), ("0x0bda", "0x2832")):
+            self.assertEqual(devices.resolve_driver_ids(vid, pid), expected)
+
 
 class DetectTest(unittest.TestCase):
     def test_composite_device_prefers_interface_with_winusb(self):
@@ -77,7 +130,8 @@ class DetectTest(unittest.TestCase):
              patch.object(devices, "_run", return_value=json.dumps([parent, interface])):
             info = devices.detect("0x0bda", "0x2838")
         self.assertTrue(info.present)
-        self.assertEqual(info.interface_id, 0)
+        self.assertEqual((info.vid, info.pid, info.interface_id),
+                         ("0x0BDA", "0x2838", 0))
         self.assertEqual(info.service, "WinUSB")
         self.assertTrue(info.driver_ok)
         self.assertEqual(info.status, "ok")
@@ -121,93 +175,320 @@ class DevicePayloadTest(unittest.TestCase):
 
 
 class InstallDriverTest(unittest.TestCase):
-    def _install(self, **overrides):
+    def _install(self, **overrides) -> SimpleNamespace:
+        work = Path(REAL_MKDTEMP(prefix="yurlaps-devices-test-"))
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        # Spasi disengaja: path pengguna Windows juga sering mengandung spasi.
+        temp_root = work / "temp files"
+        temp_root.mkdir()
+        data_dir = work / "data"
+        data_dir.mkdir()
         values = {
             "IS_WINDOWS": True,
             "wdi_simple_path": Path("/v/wdi-simple.exe"),
             "zadig_path": None,
             "_is_admin": True,
-            "_run_with_code": (0, "ok"),
+            "run": (0, "ok"),
         }
         values.update(overrides)
         stack = ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.object(devices, "IS_WINDOWS", values["IS_WINDOWS"]))
         stack.enter_context(patch.object(devices, "wdi_simple_path",
-                                        return_value=values["wdi_simple_path"]))
+                                         return_value=values["wdi_simple_path"]))
         stack.enter_context(patch.object(devices, "zadig_path",
-                                        return_value=values["zadig_path"]))
+                                         return_value=values["zadig_path"]))
         stack.enter_context(patch.object(devices, "_is_admin",
-                                        return_value=values["_is_admin"]))
-        return stack.enter_context(patch.object(
-            devices, "_run_with_code", return_value=values["_run_with_code"]))
+                                         return_value=values["_is_admin"]))
+        stack.enter_context(patch.object(devices, "default_data_dir",
+                                         return_value=data_dir))
+        stack.enter_context(patch.object(devices.tempfile, "gettempdir",
+                                         return_value=str(temp_root)))
 
-    def test_builds_wdi_simple_command_with_interface(self):
-        run = self._install()
-        result = devices.install_driver("0bda", "2838", interface_id=0)
+        def fake_mkdtemp(suffix=None, prefix=None, dir=None):
+            return REAL_MKDTEMP(suffix=suffix, prefix=prefix or "yurlaps-wdi-",
+                                dir=dir or str(temp_root))
+
+        stack.enter_context(patch.object(devices.tempfile, "mkdtemp",
+                                         side_effect=fake_mkdtemp))
+        run_value = values["run"]
+
+        def fake_run(cmd, timeout=25):
+            if callable(run_value):
+                return run_value(cmd, timeout)
+            return run_value
+
+        run_mock = stack.enter_context(patch.object(
+            devices, "_run_with_code", side_effect=fake_run))
+        return SimpleNamespace(run=run_mock, work=work, temp=temp_root,
+                               data=data_dir,
+                               log_path=data_dir / "driver-install.log")
+
+    def test_builds_wdi_simple_command_with_detected_ids_and_interface(self):
+        observed = {}
+
+        def fake_run(cmd, timeout=25):
+            observed["cmd"] = list(cmd)
+            observed["timeout"] = timeout
+            dest = Path(cmd[cmd.index("--dest") + 1])
+            observed["dest"] = dest
+            observed["dest_existed_before"] = dest.exists()
+            return 0, "Extracting driver files...\nSuccess"
+
+        h = self._install(run=fake_run)
+        result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
         self.assertTrue(result.ok)
         self.assertIn("berhasil", result.message)
-        cmd = run.call_args.args[0]
+        self.assertEqual(observed["timeout"], 300)
+        cmd = observed["cmd"]
         self.assertEqual(cmd[0], "/v/wdi-simple.exe")
         self.assertEqual(cmd[cmd.index("--type") + 1], "0")
+        self.assertEqual(cmd[cmd.index("--name") + 1], "YurLapsDecoder")
+        self.assertEqual(cmd[cmd.index("--manufacturer") + 1], "Realtek")
         self.assertEqual(cmd[cmd.index("--vid") + 1], "0x0BDA")
-        self.assertEqual(cmd[cmd.index("--pid") + 1], "0x2838")
+        self.assertEqual(cmd[cmd.index("--pid") + 1], "0x2832")
         self.assertEqual(cmd[cmd.index("--iid") + 1], "0")
-        self.assertIn("--silent", cmd)
+        self.assertEqual(cmd[cmd.index("--log") + 1], "0")
+        self.assertNotIn("--silent", cmd)
+        dest = observed["dest"]
+        self.assertTrue(dest.is_absolute())
+        self.assertEqual(dest.parent, h.temp)
+        self.assertRegex(dest.name, r"^YurLapsDriver-\d{8}-\d{6}-\d+-[0-9a-f]{8}$")
+        self.assertFalse(observed["dest_existed_before"])
+        self.assertFalse(dest.exists())
+        self.assertIn("Mode: langsung (sudah administrator)", result.log)
+        self.assertIn("Exit code: 0", result.log)
+        self.assertIn("Katalog: ", result.log)
+        self.assertIn("Extracting driver files...", result.log)
+        self.assertEqual(h.log_path.read_text(encoding="utf-8"), result.log)
 
-    def test_non_admin_uses_powershell_runas(self):
-        run = self._install(_is_admin=False)
-        result = devices.install_driver(interface_id=0)
+    def test_non_composite_installation_omits_iid_and_uses_unique_dest(self):
+        runs = []
+
+        def fake_run(cmd, timeout=25):
+            runs.append(list(cmd))
+            dest = Path(cmd[cmd.index("--dest") + 1])
+            if not dest.exists():
+                dest.mkdir(parents=True)
+            return 0, "ok"
+
+        h = self._install(run=fake_run)
+        first = devices.install_driver("0x0BDA", "0x2832")
+        second = devices.install_driver("0x0BDA", "0x2832")
+        self.assertTrue(first.ok)
+        self.assertTrue(second.ok)
+        self.assertEqual(len(runs), 2)
+        for cmd in runs:
+            self.assertNotIn("--iid", cmd)
+            self.assertEqual(cmd[cmd.index("--vid") + 1], "0x0BDA")
+            self.assertEqual(cmd[cmd.index("--pid") + 1], "0x2832")
+        dests = [cmd[cmd.index("--dest") + 1] for cmd in runs]
+        self.assertEqual(len(set(dests)), 2)
+        self.assertFalse(any(Path(dest).exists() for dest in dests))
+
+    def test_non_admin_elevates_whole_wdi_simple_and_captures_streams(self):
+        captured = {}
+
+        def fake_run(cmd, timeout=25):
+            captured["launcher"] = list(cmd)
+            captured["timeout"] = timeout
+            workspace = elevated_workspace(h)
+            captured["workspace"] = workspace
+            helper = workspace / "run-wdi.ps1"
+            captured["helper"] = helper
+            captured["helper_existed"] = helper.is_file()
+            captured["helper_bytes"] = helper.read_bytes()
+            text, args, out_path, err_path = helper_command(helper)
+            captured.update(helper_text=text, helper_args=args,
+                            out_path=out_path, err_path=err_path)
+            dest = dest_from_windows_args(args)
+            captured["dest"] = dest
+            captured["dest_existed_before"] = dest.exists()
+            dest.mkdir(parents=True)
+            (dest / "usb_device.cat").write_bytes(b"\x30\x82\x01\x00\x00")
+            out_path.write_text("wdi stdout line\n", encoding="utf-8")
+            err_path.write_text("wdi stderr line\n", encoding="utf-8")
+            return 0, ""
+
+        h = None
+        h = self._install(_is_admin=False, run=fake_run)
+        result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
         self.assertTrue(result.ok)
-        cmd = run.call_args.args[0]
-        self.assertEqual(cmd[0], "powershell")
-        script = cmd[-1]
-        self.assertIn("Start-Process", script)
-        self.assertIn("-Verb RunAs", script)
-        self.assertIn("wdi-simple.exe", script)
-        self.assertIn("--iid", script)
-        self.assertIn("catch { exit 1223 }", script)
+        self.assertEqual(captured["timeout"], 300)
+        launcher = captured["launcher"]
+        self.assertEqual(launcher[0], "powershell")
+        self.assertIn("-NoProfile", launcher)
+        outer = launcher[-1]
+        self.assertIn("Start-Process", outer)
+        self.assertIn("-Verb RunAs", outer)
+        self.assertIn("-Wait", outer)
+        self.assertIn("-PassThru", outer)
+        self.assertIn("-WindowStyle Hidden", outer)
+        self.assertIn("exit $p.ExitCode", outer)
+        self.assertIn("catch { exit 1223 }", outer)
+        self.assertIn("run-wdi.ps1", outer)
+        # Elevasi hanya membungkus helper; wdi-simple dijalankan di dalam helper.
+        self.assertNotIn("wdi-simple.exe", outer)
+        self.assertTrue(captured["helper_existed"])
+        self.assertTrue(captured["helper_bytes"].startswith(b"\xef\xbb\xbf"))
+        helper_text = captured["helper_text"]
+        self.assertIn("Start-Process -FilePath '/v/wdi-simple.exe'", helper_text)
+        self.assertIn("-RedirectStandardOutput", helper_text)
+        self.assertIn("-RedirectStandardError", helper_text)
+        self.assertIn("-WindowStyle Hidden -PassThru -Wait", helper_text)
+        self.assertNotIn("-Verb", helper_text)
+        self.assertNotIn("RunAs", helper_text)
+        args = captured["helper_args"]
+        self.assertIn("--vid 0x0BDA", args)
+        self.assertIn("--pid 0x2832", args)
+        self.assertIn("--iid 0", args)
+        self.assertIn("--log 0", args)
+        self.assertNotIn("--silent", args)
+        dest = captured["dest"]
+        self.assertTrue(dest.is_absolute())
+        self.assertEqual(dest.parent, h.temp)
+        # Path bersaksi spasi harus dikutip satu argumen saat lewat Start-Process.
+        self.assertIn(f'--dest "{dest}"', args)
+        self.assertFalse(captured["dest_existed_before"])
+        self.assertIn("Mode: PowerShell RunAs (elevated)", result.log)
+        self.assertIn("Exit code: 0", result.log)
+        self.assertIn("wdi stdout line", result.log)
+        self.assertIn("wdi stderr line", result.log)
+        self.assertIn("ada=True", result.log)
+        self.assertIn("valid=True", result.log)
+        self.assertFalse(captured["workspace"].exists())
+        self.assertFalse(dest.exists())
+        self.assertEqual(h.log_path.read_text(encoding="utf-8"), result.log)
 
-    def test_cancelled_uac_is_reported_as_admin_problem(self):
-        self._install(_run_with_code=(1, "The operation was canceled by the user."))
-        result = devices.install_driver()
+    def test_known_exit_codes_are_classified_accurately(self):
+        missing = {"exists": False, "size": 0, "valid": False}
+        cases = [
+            (1223, True, ("dibatalkan", "UAC")),
+            (-14, True, ("dibatalkan sebelum selesai", "UAC")),
+            (-15, True, ("memerlukan izin administrator", "belum menjalankannya")),
+            (-3, False, ("akses ke folder", "sementara")),
+            (-18, False, ("usb_device.cat", "tidak ditemukan")),
+            (-17, False, ("INF", "tidak valid")),
+            (-6, False, ("proses lain", "Tutup aplikasi SDR lain")),
+            (-4, False, ("tidak ditemukan saat pemasangan", "terhubung")),
+            (-7, True, ("Waktu pemasangan driver habis",)),
+            (-9, False, ("belum selesai",)),
+            (-13, False, ("sudah ada di Windows", "Periksa ulang")),
+            (-16, False, ("32-bit", "64-bit")),
+            (-1, False, ("baca/tulis", "ruang disk")),
+            (-2, False, ("Argumen", "tidak valid")),
+            (-5, False, ("File pendukung", "tidak ditemukan")),
+            (-99, False, ("kode -99", "terhubung")),
+        ]
+        for code, needs_admin, needles in cases:
+            with self.subTest(code=code):
+                result = devices._install_result_for_code(code, missing)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.needs_admin, needs_admin)
+                for needle in needles:
+                    self.assertIn(needle, result.message)
+        success = devices._install_result_for_code(0, missing)
+        self.assertTrue(success.ok)
+        self.assertFalse(success.needs_admin)
+        self.assertIn("Hubungkan kembali YurLaps Decoder", success.message)
+
+    def test_minus_19_splits_missing_or_invalid_catalog_from_rejected_catalog(self):
+        outcomes = {
+            "missing": (None, "tidak ditemukan atau tidak valid"),
+            "invalid": (b"not a catalog", "tidak ditemukan atau tidak valid"),
+            "valid": (b"\x30\x82\x01\x00\x00", "Windows menolak katalog driver"),
+        }
+        for kind, (payload, expected) in outcomes.items():
+            with self.subTest(kind=kind):
+                seen = {}
+
+                def fake_run(cmd, timeout=25):
+                    workspace = elevated_workspace(h)
+                    helper = workspace / "run-wdi.ps1"
+                    _, args, out_path, err_path = helper_command(helper)
+                    dest = dest_from_windows_args(args)
+                    seen["dest"] = dest
+                    dest.mkdir(parents=True)
+                    if payload is not None:
+                        (dest / "usb_device.cat").write_bytes(payload)
+                    out_path.write_text("wdi failure detail\n", encoding="utf-8")
+                    err_path.write_text("", encoding="utf-8")
+                    # DWORD untuk -19 pada proses Windows.
+                    return 4294967277, ""
+
+                h = None
+                h = self._install(_is_admin=False, run=fake_run)
+                result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
+                self.assertFalse(result.ok)
+                self.assertFalse(result.needs_admin)
+                self.assertIn(expected, result.message)
+                self.assertIn("Exit code: -19", result.log)
+                self.assertIn("wdi failure detail", result.log)
+                if kind == "valid":
+                    self.assertNotIn("tidak ditemukan atau tidak valid", result.message)
+                    self.assertIn("kebijakan driver sistem", result.message)
+                    self.assertIn("valid=True", result.log)
+                else:
+                    self.assertNotIn("kebijakan driver sistem", result.message)
+                    self.assertIn("valid=False", result.log)
+                self.assertEqual(h.log_path.read_text(encoding="utf-8"), result.log)
+                self.assertFalse(seen["dest"].exists())
+
+    def test_signed_exit_code_normalizes_windows_dword(self):
+        self.assertEqual(devices._signed_exit_code(4294967277), -19)
+        self.assertEqual(devices._signed_exit_code(4294967295), -1)
+        self.assertEqual(devices._signed_exit_code(1223), 1223)
+        self.assertIsNone(devices._signed_exit_code(None))
+
+    def test_cancelled_uac_timeout_and_launch_failure(self):
+        def fake_cancel(cmd, timeout=25):
+            return 1223, ""
+
+        cancel = self._install(_is_admin=False, run=fake_cancel)
+        result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
         self.assertFalse(result.ok)
         self.assertTrue(result.needs_admin)
         self.assertIn("dibatalkan", result.message)
         self.assertIn("UAC", result.message)
+        self.assertIn("Exit code: 1223", result.log)
+        self.assertTrue(cancel.log_path.is_file())
 
-    def test_error_cancelled_code_is_language_independent(self):
-        self._install(_run_with_code=(1223, ""))
-        result = devices.install_driver()
+        def fake_timeout(cmd, timeout=25):
+            return None, "__timeout__ 300s"
+
+        timed = self._install(_is_admin=False, run=fake_timeout)
+        result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
         self.assertFalse(result.ok)
         self.assertTrue(result.needs_admin)
-        self.assertIn("dibatalkan", result.message)
-        self.assertIn("UAC", result.message)
+        self.assertIn("Waktu pemasangan driver habis", result.message)
+        self.assertIn("Exit code: tidak ada", result.log)
+        self.assertTrue(timed.log_path.is_file())
 
-    def test_timeout_and_generic_failure_are_distinct(self):
-        self._install(_run_with_code=(None, "__timeout__ 300s"))
-        result = devices.install_driver()
-        self.assertFalse(result.ok)
-        self.assertTrue(result.needs_admin)
-        self.assertIn("Waktu", result.message)
+        def raise_launch(cmd, timeout=25):
+            raise OSError("tidak bisa dijalankan")
 
-        self._install(_run_with_code=(1, "driver package rejected"))
-        result = devices.install_driver()
+        launched = self._install(run=raise_launch)
+        result = devices.install_driver("0x0BDA", "0x2832", interface_id=0)
         self.assertFalse(result.ok)
         self.assertFalse(result.needs_admin)
-        self.assertIn("gagal", result.message.lower())
+        self.assertIn("Gagal menjalankan pemasang driver", result.message)
+        self.assertIn("Pastikan folder aplikasi lengkap", result.message)
+        self.assertIn("tidak bisa dijalankan", result.log)
+        self.assertTrue(launched.log_path.is_file())
 
     def test_zadig_is_manual_only_and_missing_tool_fails_cleanly(self):
-        self._install(wdi_simple_path=None, zadig_path=Path("/v/zadig.exe"))
+        h = self._install(wdi_simple_path=None, zadig_path=Path("/v/zadig.exe"))
         result = devices.install_driver()
         self.assertFalse(result.ok)
         self.assertIn("wdi-simple", result.message)
         self.assertIn("Zadig", result.message)
+        h.run.assert_not_called()
 
-        self._install(wdi_simple_path=None, zadig_path=None)
+        h = self._install(wdi_simple_path=None, zadig_path=None)
         result = devices.install_driver()
         self.assertFalse(result.ok)
         self.assertIn("belum tersedia", result.message)
+        h.run.assert_not_called()
 
 
 class DriverExitCodeTest(unittest.TestCase):
@@ -251,9 +532,11 @@ class DriverExitCodeTest(unittest.TestCase):
         self.assertIn("belum terhubung", data["error"])
         self.assertIn("Hubungkan", data["error"])
 
-    def test_install_command_passes_interface_and_returns_success(self):
-        before = {"present": True, "interface_id": 0, "driver_ok": False}
-        after = {"present": True, "interface_id": 0, "driver_ok": True}
+    def test_install_command_passes_detected_ids_and_interface(self):
+        before = {"present": True, "vid": "0x0BDA", "pid": "0x2832",
+                  "interface_id": 0, "driver_ok": False}
+        after = {"present": True, "vid": "0x0BDA", "pid": "0x2832",
+                 "interface_id": 0, "driver_ok": True}
         args = main.build_parser().parse_args(["--install-driver"])
         out = io.StringIO()
         result = InstallResult(True, "Driver WinUSB berhasil dipasang.")
@@ -263,14 +546,15 @@ class DriverExitCodeTest(unittest.TestCase):
              redirect_stdout(out):
             code = main.run_driver_install(args)
         self.assertEqual(code, 0)
-        install.assert_called_once_with("0x0bda", "0x2838", interface_id=0)
+        install.assert_called_once_with("0x0BDA", "0x2832", interface_id=0)
         data = json.loads(out.getvalue())
         self.assertTrue(data["ok"])
         self.assertEqual(data["device"], after)
 
     def _install_exit_code(self, result):
-        before = {"present": True, "interface_id": 0, "driver_ok": False}
-        after = {"present": True, "interface_id": 0, "driver_ok": False}
+        before = {"present": True, "vid": "0x0BDA", "pid": "0x2838",
+                  "interface_id": 0, "driver_ok": False}
+        after = dict(before)
         args = main.build_parser().parse_args(["--install-driver"])
         with patch.object(main, "_driver_config", return_value=Config()), \
              patch.object(devices, "device_payload", side_effect=[before, after]), \
@@ -286,6 +570,86 @@ class DriverExitCodeTest(unittest.TestCase):
                          DRIVER_INSTALL_CANCELLED)
         self.assertEqual(self._install_exit_code(failed),
                          DRIVER_INSTALL_FAILED)
+
+
+class DriverApiTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        env = patch.dict(os.environ, {"YURLAPS_DATA": self.temp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = ClubStore(Path(self.temp.name) / "club.sqlite3")
+        self.addCleanup(self.store.close)
+        self.engine = Engine(Config())
+        self.ctx = AppContext(self.engine.cfg, self.engine, None, EventBus())
+        self.ctx._club = self.store
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                          make_handler(self.ctx))
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def _post(self, path, body=None):
+        data = json.dumps(body or {}).encode()
+        request = Request(
+            f"http://127.0.0.1:{self.server.server_port}{path}",
+            data=data, method="POST",
+            headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+    def test_install_endpoint_uses_detected_ids_and_returns_failure_fields(self):
+        before = {"present": True, "vid": "0x0BDA", "pid": "0x2832",
+                  "interface_id": 0, "driver_ok": False,
+                  "can_install": True, "status": "no_driver"}
+        after = dict(before)
+        failure = InstallResult(
+            False,
+            "Katalog driver (usb_device.cat) tidak ditemukan atau tidak valid, "
+            "sehingga Windows tidak dapat memverifikasi driver. Setujui dialog "
+            "izin administrator (UAC) saat pemasangan, lalu coba lagi.",
+            log="Exit code: -19", needs_admin=False)
+        with patch.object(devices, "device_payload",
+                          side_effect=[before, after]) as payload, \
+             patch.object(devices, "install_driver",
+                          return_value=failure) as install:
+            status, body = self._post("/api/device/install-driver", {})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"], failure.message)
+        self.assertEqual(body["message"], failure.message)
+        self.assertEqual(body["device"], after)
+        self.assertFalse(body["needs_admin"])
+        self.assertIn("usb_device.cat", body["error"])
+        install.assert_called_once_with("0x0BDA", "0x2832", interface_id=0)
+        self.assertEqual(payload.call_args_list[0].args, ("", ""))
+
+    def test_install_endpoint_success_omits_error(self):
+        before = {"present": True, "vid": "0x0BDA", "pid": "0x2838",
+                  "interface_id": 0, "driver_ok": False,
+                  "can_install": True, "status": "no_driver"}
+        after = dict(before, driver_ok=True, status="ok")
+        success = InstallResult(
+            True,
+            "Driver WinUSB berhasil dipasang. Hubungkan kembali YurLaps "
+            "Decoder, lalu tekan Periksa ulang.",
+            log="Exit code: 0", needs_admin=False)
+        with patch.object(devices, "device_payload",
+                          side_effect=[before, after]), \
+             patch.object(devices, "install_driver",
+                          return_value=success) as install:
+            status, body = self._post("/api/device/install-driver", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["message"], success.message)
+        self.assertNotIn("error", body)
+        install.assert_called_once_with("0x0BDA", "0x2838", interface_id=0)
 
 
 if __name__ == "__main__":

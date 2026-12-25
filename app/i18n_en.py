@@ -722,6 +722,8 @@ PATTERNS: list[tuple[str, str]] = [
     ('^Decoder belum berjalan\\. Periksa perangkat dan sambungan USB\\.$',
      'Decoder is not running yet. Check the device and USB connection.'),
     ('^Kokoro gagal dimuat: (.+)$', 'Kokoro failed to load: {1}'),
+    ('^Pemasangan driver gagal \\(kode (-?[0-9]+)\\)\\. Tutup aplikasi SDR lain, pastikan decoder terhubung, lalu coba lagi\\.$',
+     'Driver installation failed (code {1}). Close other SDR apps, make sure the decoder is connected, then try again.'),
     ('^Kokoro gagal membuat suara: (.+)$', 'Kokoro failed to generate speech: {1}'),
     ('^Gagal menyiapkan aset Kokoro bawaan: (.+)$', 'Failed to prepare bundled Kokoro assets: {1}'),
     # Generic dot-joined composition: translate each segment recursively

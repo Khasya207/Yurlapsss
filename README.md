@@ -120,16 +120,27 @@ melintasi restart decoder; lihat checklist untuk skenario pengujian perangkat.
 
 ### Driver WinUSB
 
-Pemasangan satu klik memakai `wdi-simple.exe` dari libwdi (LGPL-3.0) yang
-dibangun CI dan dibundel di paket. Installer utama menawarkan pemasangan
-driver saat proses instalasi: pembeli tidak perlu membuka aplikasi lebih dulu,
-dan dapat menghubungkan decoder saat installer masih terbuka lalu memilih
-**Coba Lagi**. Jika pemasangan otomatis tidak tersedia, Zadig dapat dipakai
-manual. Untuk build lokal, unduh Zadig ke `vendor\win` dengan
-`python tools/fetch_vendor.py`; buka Zadig, pilih **YurLaps Decoder**, target
-**WinUSB**, lalu **Install Driver**. Untuk melepas driver, gunakan Device
-Manager Windows (**Delete the driver software**) atau `pnputil`; YurLaps belum
-menyediakan tombol hapus driver.
+Pemasangan satu klik tersedia untuk dua ID decoder yang didukung, `0BDA:2838`
+dan `0BDA:2832`. Keduanya dideteksi otomatis tanpa mengubah `config.json`
+(nilai lama `driver_pid` tetap diluaskan ke semua ID), dan pemasangan memakai
+VID/PID serta interface yang benar-benar terdeteksi. YurLaps menjalankan
+`wdi-simple.exe` dari libwdi (LGPL-3.0) yang dibangun CI lewat
+`tools/build_wdi_simple.ps1` dan dibundel di paket; seluruh proses `wdi-simple`
+dijalankan elevated lewat UAC walaupun aplikasi dibuka dari akun biasa. Folder
+kerja memakai `--dest` sementara yang unik dan absolut, log (`--log 0`)
+menampilkan detail kegagalan, dan stdout/stderr disimpan di
+`%APPDATA%\YurLaps\driver-install.log`. Pesan kesalahan membedakan UAC
+batal/timeout, akses folder, katalog `usb_device.cat` hilang/tidak valid atau
+ditolak, INF tidak valid, perangkat sibuk, dan kode lain.
+
+Installer utama menawarkan pemasangan driver saat proses instalasi: pembeli
+tidak perlu membuka aplikasi lebih dulu, dan dapat menghubungkan decoder saat
+installer masih terbuka lalu memilih **Coba Lagi**. Jika pemasangan otomatis
+tidak tersedia, Zadig dapat dipakai manual. Untuk build lokal, unduh Zadig ke
+`vendor\win` dengan `python tools/fetch_vendor.py`; buka Zadig, pilih
+**YurLaps Decoder**, target **WinUSB**, lalu **Install Driver**. Untuk melepas
+driver, gunakan Device Manager Windows (**Delete the driver software**) atau
+`pnputil`; YurLaps belum menyediakan tombol hapus driver.
 
 ## Akun, data, dan sinkronisasi
 

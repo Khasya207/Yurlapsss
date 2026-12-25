@@ -42,8 +42,15 @@ Yang berubah di 1.0.0
 * Banner kesalahan persisten, tanggal Event memakai tanggal lokal, dan toast
   penting tampil lebih lama.
 * Halaman Decoder menampilkan status driver WinUSB dan tombol Pasang driver.
-  Pemasangan memakai wdi-simple.exe (libwdi v1.5.1, LGPL-3.0) yang dibangun
-  CI lewat tools/build_wdi_simple.ps1, lalu dibundel ke vendor/win.
+  Deteksi dan pemasangan satu klik mencakup ID 0BDA:2838 dan 0BDA:2832,
+  memakai VID/PID/interface hasil deteksi, folder `--dest` sementara unik yang
+  absolut, `--log 0` tanpa `--silent`, dan menjalankan seluruh proses
+  wdi-simple.exe elevated lewat UAC. stdout/stderr dan hasilnya disimpan di
+  %APPDATA%\YurLaps\driver-install.log; kode keluar dipetakan ke pesan yang
+  membedakan UAC, akses folder, katalog hilang/tidak valid/ditolak (-19), INF,
+  perangkat sibuk, dan kegagalan lain. Pemasangan memakai wdi-simple.exe
+  (libwdi v1.5.1, LGPL-3.0) yang dibangun CI lewat tools/build_wdi_simple.ps1,
+  lalu dibundel ke vendor/win.
 * Installer utama (NSIS/electron-builder) memakai desktop/build/driver.nsh.
   Saat install, decoder yang belum terhubung dapat dihubungkan lalu pengguna
   memilih Coba Lagi; decoder yang terdeteksi ditawari pemasangan driver WinUSB

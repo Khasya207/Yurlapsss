@@ -378,7 +378,7 @@ def run_driver_install(args) -> int:
                           "device": before}, ensure_ascii=False), flush=True)
         return DRIVER_STATUS_NOT_CONNECTED
 
-    result = install_driver(cfg.driver_vid, cfg.driver_pid,
+    result = install_driver(before.get("vid"), before.get("pid"),
                             interface_id=before.get("interface_id"))
     after = device_payload(cfg.driver_vid, cfg.driver_pid)
     output = {

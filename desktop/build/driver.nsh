@@ -10,7 +10,7 @@
 ;     --install-driver
 ;       0 = berhasil
 ;       3 = decoder tidak terhubung
-;       5 = izin administrator (UAC) dibatalkan / waktu habis
+;       5 = izin administrator (UAC) diperlukan / dibatalkan / waktu habis
 ;       1 = pemasangan gagal
 ;
 ;  Pengguna dapat menghubungkan decoder saat installer masih terbuka lalu
@@ -47,9 +47,9 @@
             ${ElseIf} $R1 == "3"
               MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "YurLaps Decoder tidak terdeteksi saat pemasangan.$\r$\n$\r$\nHubungkan YurLaps Decoder ke port USB, lalu klik Coba Lagi. Klik Batal untuk melewati langkah ini." IDRETRY yl_driver_check IDCANCEL yl_driver_done
             ${ElseIf} $R1 == "5"
-              MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Pemasangan driver dibatalkan atau waktu habis.$\r$\n$\r$\nSetujui dialog izin administrator (UAC) agar driver dapat dipasang. Klik Coba Lagi untuk mengulang atau Batal untuk melewati langkah ini." IDRETRY yl_driver_install IDCANCEL yl_driver_done
+              MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Pemasangan driver memerlukan izin administrator (UAC), dibatalkan, atau waktu habis.$\r$\n$\r$\nSetujui dialog izin administrator (UAC) agar Windows menjalankan pemasang driver dengan hak administrator. Klik Coba Lagi untuk mengulang atau Batal untuk melewati langkah ini." IDRETRY yl_driver_install IDCANCEL yl_driver_done
             ${Else}
-              MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Pemasangan driver belum berhasil.$\r$\n$\r$\nPastikan YurLaps Decoder terhubung dan tutup aplikasi SDR lain, lalu klik Coba Lagi. Klik Batal untuk melewati langkah ini." IDRETRY yl_driver_install IDCANCEL yl_driver_done
+              MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Pemasangan driver belum berhasil.$\r$\n$\r$\nPastikan YurLaps Decoder terhubung ke port USB dan tutup aplikasi SDR lain, lalu klik Coba Lagi. Detail ada di %APPDATA%\YurLaps\driver-install.log. Klik Batal untuk melewati langkah ini." IDRETRY yl_driver_install IDCANCEL yl_driver_done
             ${EndIf}
         ${ElseIf} $R1 == "3"
           MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "YurLaps Decoder belum terdeteksi.$\r$\n$\r$\nHubungkan YurLaps Decoder ke port USB, lalu klik Coba Lagi. Klik Batal untuk melewati langkah driver ini." IDRETRY yl_driver_check IDCANCEL yl_driver_done

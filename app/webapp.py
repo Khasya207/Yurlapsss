@@ -3419,7 +3419,7 @@ def make_handler(ctx: AppContext):
                 if manager is not None:
                     manager.pause_for_driver_install()
                 try:
-                    res = install_driver(cfg.driver_vid, cfg.driver_pid,
+                    res = install_driver(before.get("vid"), before.get("pid"),
                                          interface_id=before.get("interface_id"))
                 finally:
                     if manager is not None:

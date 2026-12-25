@@ -105,8 +105,12 @@ class Config:
     decoder_idle_restart: int = 15     # detik tanpa data ZMQ -> restart decoder
 
     # --- driver SDR (opsional) --------------------------------------------
-    driver_vid: str = "0x0bda"         # RTL-SDR (Realtek)
-    driver_pid: str = "0x2838"
+    # Kosong = deteksi otomatis semua ID decoder yang didukung (0BDA:2838 dan
+    # 0BDA:2832). Nilai lama 0x2838/0x2832 tetap diperluas ke semua ID supaya
+    # config.json lama tidak membatasi deteksi ke satu PID. Field dipertahankan
+    # untuk kompatibilitas config.
+    driver_vid: str = ""
+    driver_pid: str = ""
     driver_check_on_start: bool = True
 
     # --- pembaruan --------------------------------------------------------

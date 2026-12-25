@@ -6,8 +6,12 @@
 # Sumber dipin ke libwdi v1.5.1 (LGPL-3.0). File pendukung diunduh dari rilis
 # resmi yang dipakai proyek libwdi sendiri. Hasil build tidak diubah.
 #
-# Catatan: wdi-simple.exe memakai manifest RequireAdministrator. Jangan
-# menjalankannya untuk sekadar memeriksa hasil build; cukup periksa ukurannya.
+# Catatan: wdi-simple.exe x64 hasil build libwdi v1.5.1 tidak membawa manifest
+# RequireAdministrator (UACExecutionLevel hanya diatur untuk konfigurasi Win32).
+# Karena itu seluruh proses wdi-simple wajib dijalankan elevated oleh pemanggil
+# (mis. YurLaps lewat PowerShell Start-Process -Verb RunAs); tanpa itu
+# wdi_prepare_driver gagal membuat usb_device.cat (-19). Jangan menjalankannya
+# untuk sekadar memeriksa hasil build; cukup periksa ukurannya.
 
 $ErrorActionPreference = "Stop"
 
@@ -123,7 +127,8 @@ try {
         "Commit: $commit",
         "Lisensi: LGPL-3.0 (lihat LICENSE-libwdi.txt)",
         "Dibangun oleh tools/build_wdi_simple.ps1; tidak dimodifikasi.",
-        "wdi-simple memakai manifest RequireAdministrator; pemanggil harus elevated.",
+        "wdi-simple x64 (libwdi v1.5.1) tidak membawa manifest RequireAdministrator;",
+        "pemanggil wajib menjalankan seluruh proses wdi-simple elevated (UAC).",
         ""
     ) -join "`r`n"
     Set-Content -Path $Provenance -Value $provenanceText -Encoding UTF8
