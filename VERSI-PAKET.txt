@@ -1,9 +1,9 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.1 (Electron)
-DIBUAT      : 2026-12-13
-PATCH       : driver-wdi-simple
+PAKET       : 1.0.2 (Electron)
+DIBUAT      : 2026-12-25
+PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
 --------------------
@@ -13,6 +13,19 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.2
+---------------------
+* Decoder diambil dari release "decoder-v0.2.1" (DECODER_RELEASE_TAG).
+  Decoder membaca string USB lewat handle yang sudah dibuka
+  (rtlsdr_get_usb_strings), sehingga RTL-SDR Blog V4 Lite ("Blog V4L",
+  tuner R820T) dikenali dan tidak dipaksa direct sampling. Log RX memuat
+  tuner=, direct=, dan product= untuk verifikasi.
+* RTL-SDR Blog V4 tetap dikenali dari tuner R828D; dongle lain tetap memakai
+  direct sampling mode 2, dan -D tetap menjadi override manual.
+* Sumber rujukan decoder/native/src/rtl.cpp dan decoder/native/README.md
+  disinkronkan dengan decoder-v0.2.1; tools/verifikasi_file.py memeriksa
+  penanda deteksi V4/V4L.
 
 Yang berubah di 1.0.1
 ---------------------
@@ -65,6 +78,8 @@ Yang tetap dari paket sebelumnya
 --------------------------------
 * Decoder diunduh dari release repo decoder yang dipin (job "decoder" di
   .github/workflows/build-windows.yml), tidak dibangun di repo ini.
+* Patch driver-wdi-simple dari 1.0.1 (penanda paket driver-wdi-simple) tetap
+  berlaku.
 * vendor/decoder + vendor/win ikut dibundel ke dalam paket aplikasi
   (_internal/vendor/...), jadi decoder dan alat driver terpasang bersama app.
 * app/decoder_manager.py mencari vendor/ juga di _internal/ (PyInstaller
@@ -74,13 +89,19 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.1-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.2-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.1-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.2-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.1-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.2-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.2-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.2-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

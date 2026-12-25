@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 10
     env:
       DECODER_REPO: Khasya207/Yurlaps-Decoder
-      DECODER_RELEASE_TAG: decoder-v0.2.0
+      DECODER_RELEASE_TAG: decoder-v0.2.1
       DECODER_ASSET: YurLapsDecoder-windows-x64.zip
     steps:
       - name: Download pinned YurLapsDecoder release

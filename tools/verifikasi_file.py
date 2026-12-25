@@ -48,6 +48,7 @@ CHECKS = [
     ("decoder/native/src/main.cpp", "YURLAPS_YLP1=1", "decoder YLP-1"),
     ("decoder/native/src/main.cpp", "YURLAPS_RC3=1", "decoder AMB/RC3"),
     ("decoder/native/src/rc3.cpp", "decode_rc3", "dekoder RC3"),
+    ("decoder/native/src/rtl.cpp", "rtlsdr_get_usb_strings(device", "deteksi V4/V4L via handle terbuka"),
     ("decoder/docs/RC3-AMB-NOTES.md", "AmbBlacklist", "catatan protokol RC3"),
     ("decoder/native/CMakeLists.txt", "YurLapsDecoder", "build native decoder"),
     ("app/static/assets/yurlaps-logo.png", None, "logo aplikasi"),

@@ -41,15 +41,29 @@ void receive(unsigned char* bytes, std::uint32_t length, void* opaque) {
         callback_us > buffer_us ? callback_us - buffer_us : 0);
 }
 
-bool is_blog_v4(rtlsdr_dev_t* device, std::uint32_t index) {
-    if (rtlsdr_get_tuner_type(device) == RTLSDR_TUNER_R828D) return true;
+struct DeviceIdentity {
+    bool blog_v4{};
+    std::string product;
+};
+
+DeviceIdentity identify_device(rtlsdr_dev_t* device) {
+    DeviceIdentity identity;
+    // A Blog V4 uses the R828D tuner, so its tuner type is enough.
+    identity.blog_v4 = rtlsdr_get_tuner_type(device) == RTLSDR_TUNER_R828D;
+
     char manufacturer[256]{};
     char product[256]{};
     char serial[256]{};
-    if (rtlsdr_get_device_usb_strings(index, manufacturer, product, serial) != 0) return false;
-    const std::string_view name(product);
-    return name.find("V4") != std::string_view::npos
-        || name.find("Blog") != std::string_view::npos;
+    // Read the USB strings from the handle rtlsdr_open() already owns.
+    // rtlsdr_get_device_usb_strings(index, ...) opens the device a second
+    // time, which fails on Windows while WinUSB is claimed, making the V4
+    // Lite (R820T + "Blog V4L" product string) look like a generic R820T.
+    if (rtlsdr_get_usb_strings(device, manufacturer, product, serial) == 0) {
+        identity.product = product;
+        const std::string_view name(product);
+        if (name.rfind("Blog V4", 0) == 0) identity.blog_v4 = true;
+    }
+    return identity;
 }
 
 }  // namespace
@@ -85,11 +99,11 @@ int run_rtl_sdr(const RtlOptions& options, IqDecoder& decoder, std::string& erro
     }
     auto close = [&] { rtlsdr_close(device); };
 
-    const bool blog_v4 = is_blog_v4(device, index);
-    if (!blog_v4 || options.force_direct_sampling) {
-        // Standard RTL2832U dongles need direct sampling to receive the 5 MHz
-        // carrier. Blog V4 has its own upconverter, so bypassing the tuner
-        // on it would produce no passings.
+    const DeviceIdentity identity = identify_device(device);
+    // Standard RTL2832U dongles need direct sampling to receive the 5 MHz
+    // carrier. Blog V4/V4L have their own upconverter, so bypassing the tuner
+    // on them would produce no passings.
+    if (!identity.blog_v4 || options.force_direct_sampling) {
         if ((result = rtlsdr_set_direct_sampling(device, 2)) != 0) {
             error = "rtlsdr_set_direct_sampling failed: " + std::to_string(result);
             close();
@@ -126,10 +140,15 @@ int run_rtl_sdr(const RtlOptions& options, IqDecoder& decoder, std::string& erro
         }
     }
     rtlsdr_reset_buffer(device);
+    const int direct_sampling = rtlsdr_get_direct_sampling(device);
     // The host app reads this line to show frequency and gain.
     std::cerr << "YurLaps Decoder RX: freq=" << options.center_frequency_hz
               << " rate=" << options.sample_rate << " gain=" << options.gain_db
-              << (blog_v4 ? " tuner=V4" : " tuner=direct") << std::endl;
+              << " tuner=" << (direct_sampling > 0 ? "direct"
+                                                   : (identity.blog_v4 ? "V4" : "tuner"))
+              << " direct=" << direct_sampling;
+    if (!identity.product.empty()) std::cerr << " product=\"" << identity.product << '"';
+    std::cerr << std::endl;
     Context context{&decoder, steady_us(), static_cast<double>(options.sample_rate),
                     record.is_open() ? &record : nullptr};
     result = rtlsdr_read_async(device, receive, &context, 0, 16'384);

@@ -40,6 +40,15 @@ sampling paksa), `--quiet`, `--debug`, `--record file.iq`,
 mencetak `YURLAPS_RC3=1`. Pemeriksaan di `app/decoder_manager.py` hanya
 mewajibkan token pertama, jadi decoder lama tetap diterima.
 
+## Deteksi dongle RTL-SDR
+
+RTL-SDR Blog V4 (tuner R828D) dan Blog V4 Lite (tuner R820T, product string
+`Blog V4L`) dikenali lewat handle yang sudah dibuka `rtlsdr_open()`
+(`rtlsdr_get_usb_strings`) dan dipakai tanpa direct sampling. Dongle RTL2832U
+lain memakai direct sampling mode 2; `-D` tetap memaksa mode itu. Baris log
+`YurLaps Decoder RX:` mencantumkan `tuner=`, `direct=`, dan `product="..."`
+agar hasil deteksi mudah diverifikasi.
+
 ## Rekam IQ untuk analisis
 
 `YurLapsDecoder.exe -g 28 --debug --record capture.iq` lalu putar ulang dengan

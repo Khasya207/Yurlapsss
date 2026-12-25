@@ -33,8 +33,10 @@ YurLapsDecoder --iq capture.iq [--debug]          # replay a file
 YurLapsDecoder --rtl [serial] [gain_db] [--debug] [--record file.iq]
 ```
 
-- Default gain is 28 dB. The V4 is detected by tuner type or name and used
-  without direct sampling. Other dongles use direct sampling mode 2.
+- Default gain is 28 dB. Blog V4 (R828D) and V4 Lite (R820T, USB product
+  `Blog V4L`) are detected by tuner type or by USB strings read from the open
+  handle, and used without direct sampling. Other dongles use direct sampling
+  mode 2.
 - `--record` also writes the raw IQ stream (about 5 MB/s). Keep captures short.
 - With ZeroMQ enabled, `--rtl` also publishes each line on `tcp://127.0.0.1:5556`.
 - `--debug` adds one `H` line per valid frame.
