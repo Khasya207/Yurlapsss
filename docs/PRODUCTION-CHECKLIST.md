@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.0
+# Checklist produksi YurLaps 1.0.3
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -11,6 +11,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 |---|---|---|
 | Startup | Logo, UI lengkap, Practice paling atas, tanpa data atau login demo | app/static/quickrace.html, app/main.py |
 | Akun | Login email/password nyata, nama akun, pilihan club, logout | app/cloud.py, app/webapp.py |
+| Login lokal | Validasi Host/DNS-rebinding dan Origin untuk GET/POST/OPTIONS, penolakan `Sec-Fetch-Site: cross-site`, token bootstrap lewat fragmen `#t=` yang dihapus dari URL, cookie sesi HttpOnly + SameSite=Lax, perbandingan token `secrets.compare_digest`; kompatibilitas server untuk tautan lama `?t=` dan header `X-YurLaps-Token`; Electron membatasi navigasi ke origin mesin | app/webapp.py, app/static/auth.js, desktop/src/main/index.js |
 | Practice | Otomatis ketika tidak ada race; sesi per driver; log dikelompokkan per member; detail lap dan statistik lengkap | app/practice.py, app/static/quickrace.js |
 | Practice cloud | Sesi selesai masuk antrean, dikirim ke dashboard pribadi; privasi di website | app/race_upload.py, website |
 | Preset | CRUD/duplikat; countdown 5–15 dengan jeda tetap 1,5 detik; GO acak; target jumlah lap/batas waktu; aturan finis lap berjalan atau semua lap; Panggilan driver manual/otomatis dan jeda panggilan; peringkat Total waktu/Lap tercepat/Rata-rata 3 lap tercepat/Rata-rata 5 lap tercepat/3 lap berurutan terbaik/5 lap berurutan terbaik dengan minimum lap nyata; bantuan singkat di balik tombol ? untuk setiap opsi | app/race_config.py, app/static/quickrace.js |
@@ -28,31 +29,36 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Passing simultan | Tidak ada kunci driver. Beberapa driver boleh berada di lintasan dan clock staggered berjalan sendiri-sendiri; setiap crossing dihitung untuk transponder yang melintas. Crossing yang terlalu cepat atau di bawah minimum lap tetap dicatat di log tanpa menggeser acuan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py, app/race_import.py |
 | Event | Satu Event per club berisi Setup, Peserta, Sesi, Timing, dan Klasemen. Setup memilih track/kelas, template format, dan peserta; jadwal dibuat per kelas setelah check-in dan validasi transponder. Menambah peserta sebelum race mengosongkan jadwal lama dan menutup pendaftaran online; perubahan setelah sesi pertama dimulai ditolak `409`. Publikasi disembunyikan sampai kontrak website siap | app/events.py, app/webapp.py, app/static/quickrace.js |
+| Detail lap Event | Hasil per driver di desktop (chip driver tab Sesi, baris timing tower tersimpan, baris klasemen ronde tersimpan) dan baris hasil website dapat dibuka untuk modal/tabel detail lap dan statistik lengkap (klasifikasi, status, poin, best round, Best/Total/Rata-rata/Top 3/Top 5/3-5 lap berurutan/Konsistensi, selisih terhadap best, sumber lap). Payload publik tetap menyimpan jumlah lap integer `laps` dan menambah `lap_details` hanya lap terukur valid serta `top3_ms`/`top5_ms`/`consecutive_ms`/`consecutive5_ms`; lap estimasi/sintetis dan metadata privat tidak ikut | app/events.py, app/event_laps.py, app/static/quickrace.js, app/static/quickrace.html, website `src/components/EventPublic.jsx`, `src/lib/eventLaps.js` |
+| Backfill Event final | Event final yang dipublikasikan sebelum v1.0.3 dapat dilengkapi `lap_details` dan statistiknya lewat migrasi website `20261226090000_event_lap_details_backfill.sql`: RPC hanya untuk `service_role`, audit table, guard dokumen tetap immutable di luar lima field hasil, validasi patch ketat, idempoten. Patch diekspor dari SQLite lokal hanya-baca oleh `tools/export_event_lap_backfill.py`; penerapan manual dengan service-role key sesuai runbook website `DEPLOY-EVENT-LAP-BACKFILL.md`. Backfill tidak berjalan otomatis | app/event_lap_backfill.py, tools/export_event_lap_backfill.py, website `supabase/migrations/20261226090000_event_lap_details_backfill.sql`, `scripts/apply-event-lap-backfill.mjs` |
 | Format Event | Template 3Q+3F, IFMAR, 2 heat+final (arsip), dan bump-up; pratinjau lapangan per kelas dihitung dari peserta aktif. Kualifikasi `ronde → drop → preset → seeding → scoring → tie-break`; final `leg → drop → preset → pembagian grup → scoring → tie-break`. Final selalu dihasilkan dari kualifikasi, tanpa override manual. Template terkunci setelah jadwal dibuat; pengaturan fase terkunci setelah fase itu aktif atau memiliki hasil | app/events.py, app/static/quickrace.js |
 | Bump-up | Format final bertingkat yang terlihat: default 2 driver FIN/DNF teratas naik ke final di atasnya dan start di belakang. Final dijalankan C→B→A; hanya final terbawah yang langsung siap, final atas menunggu feeder. Klasemen A → non-bumper B → non-bumper C, setiap driver sekali. Reset final bawah menghapus bumper dan mengembalikan final atas yang belum dimulai ke `planned`. DNS/DNQ/DSQ tidak naik | app/events.py, tests/test_events.py |
 | Regulasi | Tombol header dan Setup membuka lembar regulasi dari format tersimpan: ringkasan, format/penilaian, kapasitas per kelas, aturan bump-up, dan catatan race day. Cetak/PDF hanya menampilkan lembar regulasi | app/events.py, app/webapp.py, app/static/quickrace.js, app/static/yurlaps-ui.css |
 | Publish Event | Backend menolak publish bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. UI publish tetap tersembunyi | app/events.py, app/webapp.py |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
-| Decoder | Biner dibundel, mulai otomatis, cek/retry 5 detik, kualitas sinyal persen (MER, SNR cadangan), status noise/gain, log ID/nama/sinyal/hit/passing time | app/decoder_manager.py, app/main.py |
+| Decoder | Biner dibundel, mulai otomatis, backoff 5–60 detik saat decoder gagal/tidak tersedia (bukan restart tiap 5 detik), status aktif/hijau hanya setelah decoder benar-benar mengirim data, sinyal dalam satuan fisik: MER/SNR dB dan RSSI/noise dBFS (tanpa persen), status noise/gain, log ID/nama/sinyal/hit/passing time | app/decoder_manager.py, app/signal_quality.py, app/main.py, app/static/quickrace.js |
 | Driver WinUSB | Kartu status di halaman Decoder mendeteksi otomatis dua ID decoder yang didukung (`0BDA:2838` dan `0BDA:2832`), memakai VID/PID dan interface yang benar-benar terdeteksi, lalu menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** menjalankan seluruh proses `wdi-simple.exe` elevated lewat UAC (dari aplikasi per-user biasa) dengan `--dest` folder sementara unik yang absolut dan `--log 0`, menjeda decoder lalu memeriksa ulang; stdout/stderr dan hasilnya disimpan di `%APPDATA%\YurLaps\driver-install.log`. Pesan dibedakan per kode (UAC batal/timeout/perlu admin, akses folder, katalog hilang/tidak valid `-19` vs katalog valid ditolak, INF, perangkat sibuk, dll). Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
-| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global | app/static/sounds.js |
+| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Build Windows menyertakan runtime Kokoro dan aset model/voice terpin SHA-256; non-Windows memakai fallback suara browser berbahasa Inggris | app/static/sounds.js, app/static/quickrace.html, app/tts.py, tools/fetch_tts_assets.py, .github/workflows/build-windows.yml |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
 | Announce | Posisi live hanya untuk Grid dan dapat dimatikan; pada Bergiliran posisi live tidak diumumkan dan klasemen akhir tetap diumumkan. Lap/last/finish dan best lap global mengikuti setelan | app/static/sounds.js |
 | Waktu suara | Suara waktu habis dan sisa waktu 5 menit, 1 menit, 30 detik, 10 detik. Cakupan sisa waktu: tidak ada, driver pertama, atau semua driver; pada Bergiliran "driver pertama" berarti driver yang paling awal start | app/race.py, app/static/sounds.js, app/static/quickrace.html |
 | Hasil | Otomatis sync, offline queue, status tersinkron hanya setelah server; hapus app dan web. Payload hasil memakai total waktu race bila tersedia | app/cloud.py, app/race_upload.py |
 | Identitas | Nama/akun snapshot tidak mengikuti pemilik transponder baru | app/club.py, app/race_upload.py |
 | PDF | Download PDF asli, leaderboard/data yang sama, header/tabel tidak terpotong, total memakai total waktu race | app/race_report.py |
-| Website | Community publik tanpa login, card dapat dibuka, foto club, personal dashboard, top 10 race-only per track | repository website |
+| Website | Community publik tanpa login, card dapat dibuka, foto club, personal dashboard, top 10 race-only per track, baris hasil Event dapat diperluas untuk detail lap/statistik | repository website |
 | Update | Download via website, unduh di aplikasi, larang install saat race aktif/belum disimpan, data dipertahankan; `publish.url` harus `https://www.yurlaps.com/releases/`, bukan URL deployment Vercel | desktop/src/main/updates.js, desktop/package.json |
 
 ## Gerbang tes otomatis
 
-Jalankan `python3 tools/verifikasi_file.py`, `node --check app/static/quickrace.js`,
+Jalankan `python3 tools/verifikasi_file.py`, `node --check app/static/auth.js`,
+`node --check app/static/i18n.js`, `node --check app/static/quickrace.js`,
 `node --check app/static/sounds.js`, `node --check app/static/updates.js`,
-`node tests/test_ui.js`, kemudian seluruh unittest di `tests/`.
+`node --check desktop/src/main/index.js`, `node --check desktop/src/preload/index.js`,
+`node tests/test_ui.js`, kemudian seluruh unittest di `tests/`. Di repository
+website jalankan juga `npm test`, `npm run test:events`, dan `npm run build`.
 `verifikasi_file.py` menolak `publish.url` yang bukan `https://www.yurlaps.com/releases/`
 atau yang masih memakai domain deployment Vercel, agar rilis tidak kehilangan jalur update.
 Script legacy `test_smoke.py`, `test_integration.py`, dan `test_manager.py` juga
@@ -109,13 +115,31 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Uji paket tanpa wdi-simple: tombol **Pasang driver** tidak aktif dan instruksi
   Zadig manual tampil. Penghapusan driver lewat Device Manager/pnputil tetap
   berfungsi; aplikasi belum menyediakan tombol hapus driver.
-- Cabut/pasang saat idle, Practice, dan race; periksa retry 5 detik dan penanda
+- Cabut/pasang saat idle, Practice, dan race; periksa backoff supervisor
+  5–60 detik, status decoder jujur (tidak aktif tanpa data), dan penanda
   gangguan. Tidak boleh muncul lap melintasi reset timestamp.
 - Uji dua transponder lewat hampir bersamaan, passing terlalu cepat, driver
   bukan peserta, dan driver yang sudah finish: masing-masing bunyi beep; TTS
-  tidak saling menimpa. Uji TTS Kokoro berbahasa Inggris (bila runtime dan aset
-  tersedia) serta fallback suara browser berbahasa Inggris saat runtime gagal;
-  tidak boleh ada pengumuman berbahasa Indonesia.
+  tidak saling menimpa. Pada installer Windows, uji lima tombol tes suara
+  terpisah dan pastikan Kokoro TTS bawaan benar-benar menghasilkan suara tanpa
+  fallback browser; uji juga fallback suara browser berbahasa Inggris saat
+  runtime dimatikan. Tidak boleh ada pengumuman berbahasa Indonesia.
+- Pasang installer pada Windows 10/11 x64 bersih (tanpa Python/Node/VC++
+  runtime terpasang sebelumnya, dan dalam kondisi offline untuk TTS): mesin
+  YurLapsEngine.exe harus start, UI memuat `auth.js`/`i18n.js`, dan Kokoro
+  bersintesis lokal. Ini belum diverifikasi hanya dari tes macOS/Linux.
+- Uji login lokal: buka UI dengan token di fragmen `#t=` (token hilang dari
+  address bar setelah sesi dibuat), periksa cookie `yurlaps_token` HttpOnly +
+  SameSite=Lax, tolak Host/Origin asing dan `Sec-Fetch-Site: cross-site`,
+  pastikan tautan lama `?t=` dan header `X-YurLaps-Token` tetap bekerja, dan
+  Electron tidak dapat dinavigasi ke origin lain.
+- Uji detail lap Event di desktop dan website: hasil per driver dapat dibuka
+  dari tab Sesi/timing tower/klasemen ronde dan baris website; modal hanya-baca
+  menampilkan klasifikasi, status, poin, best round, statistik, dan daftar lap
+  dengan selisih best. Event lama tanpa `lap_details` harus tetap terbuka tanpa
+  error; setelah backfill terkendali, detail lap muncul dan jumlah lap integer
+  tidak berubah. Periksa audit row dan pastikan klien biasa tidak dapat
+  memanggil RPC backfill atau membaca tabel audit.
 - Uji GO acak aktif/nonaktif, Grid/Bergiliran, Panggilan driver manual/otomatis,
   target jumlah lap/batas waktu, aturan finis lap berjalan/semua lap, Stop manual,
   enam peringkat, Batal Finish, Simpan, Buang, Reset, dan buka ulang aplikasi.
@@ -158,8 +182,8 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.0 memakai
-skema 16. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.3 memakai
+skema 21. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
 data untuk melakukan update.
 
 v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
@@ -168,6 +192,16 @@ alur Event, format bump-up, dan lembar regulasi sepenuhnya di aplikasi; belum
 ada migration Supabase baru yang diwajibkan oleh rilis desktop ini. Migration website yang
 sudah ada hanya diterapkan jika release website terkait memang memerlukannya;
 file source bukan bukti SQL sudah diterapkan. Jangan mereset database lama.
+
+Website v1.0.3 memerlukan migrasi `20261226090000_event_lap_details_backfill.sql`
+(atau bundle `supabase/APPLY-EVENT-LAP-BACKFILL.sql`) untuk RPC backfill dan
+tabel audit. Backfill Event final lama — termasuk GS Autowork — tidak berjalan
+otomatis: ekspor patch dari database lokal yang berisi Event tersebut memakai
+`tools/export_event_lap_backfill.py` (SQLite dibuka hanya-baca), lalu terapkan
+dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
+`DEPLOY-EVENT-LAP-BACKFILL.md` di repository website. Service-role key tidak
+boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
+diklaim dari tes lokal.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar,
 bucket release, dan deploy website. ZIP source bukan installer dan belum menjadi

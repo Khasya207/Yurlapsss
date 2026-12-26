@@ -53,6 +53,52 @@ CHECKS = [
     ("decoder/native/CMakeLists.txt", "YurLapsDecoder", "build native decoder"),
     ("app/static/assets/yurlaps-logo.png", None, "logo aplikasi"),
     ("assets/yurlaps.ico", None, "ikon installer"),
+    # v1.0.3: Kokoro TTS bundel Windows, login hardening, detail lap Event.
+    (".github/workflows/build-windows.yml", "tools/fetch_tts_assets.py",
+     "aset Kokoro diunduh sebelum PyInstaller"),
+    (".github/workflows/build-windows.yml", "tools/smoke_kokoro.py",
+     "smoke test TTS Kokoro di mesin Windows"),
+    (".github/workflows/build-windows.yml", "node --check app/static/auth.js",
+     "cek sintaks auth.js di CI"),
+    ("tools/fetch_tts_assets.py", "kokoro-v1.0.int8.onnx",
+     "pin model Kokoro"),
+    ("tools/fetch_tts_assets.py", "voices-v1.0.bin",
+     "pin voices Kokoro"),
+    ("tools/fetch_tts_assets.py",
+     "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
+     "SHA-256 model Kokoro"),
+    ("tools/engine.spec", "KOKORO_ASSET_FILES",
+     "aset Kokoro ikut PyInstaller"),
+    ("app/static/auth.js", "window.YurLapsAuth",
+     "bootstrap token sesi browser"),
+    ("app/webapp.py", "_hostname_allowed", "validasi Host/Origin"),
+    ("app/webapp.py", "SameSite=Lax", "cookie sesi SameSite"),
+    ("app/webapp.py", "/api/session", "endpoint sesi HttpOnly"),
+    ("app/static/quickrace.js", "whenAuth",
+     "UI menunggu sesi aman sebelum API"),
+    ("app/static/quickrace.html", "/static/auth.js",
+     "auth.js dimuat di UI"),
+    ("app/static/quickrace.js", "function renderEventSesiLapsModal",
+     "modal detail lap Event di desktop"),
+    ("app/static/quickrace.js", "eventLapPaceStats",
+     "statistik pace detail lap Event"),
+    ("app/static/quickrace.html", "sesiLapsStats",
+     "statistik detail lap Event"),
+    ("app/events.py", "def _published_lap_stats",
+     "statistik pace Event publik"),
+    ("app/events.py", '"lap_details": driver_laps',
+     "lap_details Event publik"),
+    ("app/event_lap_backfill.py", "def build_backfill_patch",
+     "patch backfill lap Event"),
+    ("tools/export_event_lap_backfill.py", "mode=ro",
+     "ekspor backfill hanya-baca"),
+    ("app/static/sounds.js", "soundTestIgnore",
+     "tes beep diabaikan terpisah"),
+    ("app/static/sounds.js", "soundTestTts",
+     "tes TTS terpisah"),
+    ("app/decoder_manager.py", "_retry_delay",
+     "backoff decoder 5-60 detik"),
+    ("app/signal_quality.py", "def snr_db", "sinyal decoder dalam dB"),
 ]
 
 
@@ -103,16 +149,22 @@ REQUIRED = [
     "app/main.py", "app/net.py", "app/online.py", "app/storage.py",
     "app/updater.py", "app/webapp.py",
     "app/static/quickrace.html", "app/static/quickrace.js", "app/static/sounds.js",
+    "app/static/auth.js", "app/static/i18n.js",
     "app/practice.py", "app/race.py", "app/race_results.py", "app/race_config.py",
     "app/cloud.py", "app/club.py", "app/member_sync.py", "app/race_upload.py",
-    "app/tts.py",
+    "app/tts.py", "app/signal_quality.py", "app/events.py", "app/event_laps.py",
+    "app/event_lap_backfill.py",
     "app/tts_voices/README.md",
+    "tools/fetch_tts_assets.py", "tools/smoke_kokoro.py",
+    "tools/export_event_lap_backfill.py",
     "docs/PRODUCTION-CHECKLIST.md",
     "app/static/assets/yurlaps-logo.png", "app/static/assets/yurlaps.ico",
     "app/static/assets/favicon.png",
     "assets/yurlaps.ico",
     "run_stintlab.py", "stintlab.spec", "requirements.txt",
     "tests/test_smoke.py", "tests/test_integration.py", "tests/test_manager.py",
+    "tests/test_auth_security.py", "tests/test_tts_assets.py",
+    "tests/test_event_lap_backfill.py", "tests/test_i18n.py",
 ]
 
 
@@ -717,6 +769,102 @@ def check_update_url() -> bool:
         print(f"  ok       URL pembaruan memakai domain publik {expected}")
     return ok
 
+def check_v103_features() -> bool:
+    """Guard v1.0.3 behavior that a single file marker cannot prove."""
+    ok = True
+
+    def fail(message: str):
+        nonlocal ok
+        print(f"  GAGAL    {message}")
+        ok = False
+
+    # Signal readings stay in physical dB units, never a percentage score.
+    signal = (ROOT / "app" / "signal_quality.py").read_text(
+        encoding="utf-8", errors="replace")
+    for banned in ("signal_percent", "quality_percent", "signal_score"):
+        if banned in signal:
+            fail(f"app/signal_quality.py masih memuat skor persen ({banned})")
+    quickrace_js = (ROOT / "app" / "static" / "quickrace.js").read_text(
+        encoding="utf-8", errors="replace")
+    for needle in ("mer_db", "snr_db", "dBFS"):
+        if needle not in quickrace_js:
+            fail(f"quickrace.js tidak menampilkan sinyal dalam dB ({needle})")
+
+    # Five separate sound test buttons; no combined "Tes suara" button.
+    html = (ROOT / "app" / "static" / "quickrace.html").read_text(
+        encoding="utf-8", errors="replace")
+    for ident in ("soundTestPassing", "soundTestIgnore", "soundTestCountdown",
+                  "soundTestHorn", "soundTestTts"):
+        if f'id="{ident}"' not in html:
+            fail(f"quickrace.html tidak memuat tombol tes suara terpisah {ident}")
+    if 'id="soundTestAll"' in html or ">Tes suara<" in html:
+        fail("quickrace.html masih memuat tombol Tes suara gabungan")
+
+    # Kokoro runtime + pinned assets actually ship in the Windows build.
+    workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
+        encoding="utf-8", errors="replace")
+    if "DECODER_RELEASE_TAG: decoder-v0.2.1" not in workflow:
+        fail("workflow tidak memin decoder-v0.2.1")
+    positions = [workflow.find(marker) for marker in (
+        "tools/fetch_tts_assets.py", "pyinstaller --noconfirm --clean tools/engine.spec",
+        "tools/smoke_kokoro.py --engine")]
+    if not all(position >= 0 for position in positions) or positions != sorted(positions):
+        fail("urutan workflow harus unduh aset Kokoro -> PyInstaller -> smoke TTS")
+    requirements = (ROOT / "requirements.txt").read_text(
+        encoding="utf-8", errors="replace")
+    for package in ("kokoro-onnx", "onnxruntime", "espeakng-loader"):
+        if not re.search(
+                rf'^{re.escape(package)}==\S+ ; sys_platform == "win32"',
+                requirements, re.MULTILINE):
+            fail(f"requirements.txt tidak memin {package} untuk Windows saja")
+
+    # Local login hardening.
+    webapp = (ROOT / "app" / "webapp.py").read_text(
+        encoding="utf-8", errors="replace")
+    for marker in ("_parse_host_header", "_hostname_allowed",
+                   "_origin_matches_host", "_tokens_equal",
+                   "secrets.compare_digest", "HttpOnly; SameSite=Lax"):
+        if marker not in webapp:
+            fail(f"app/webapp.py belum memuat pengerasan login ({marker})")
+    for script in ("/static/auth.js", "/static/i18n.js", "/static/quickrace.js"):
+        if script not in html:
+            fail(f"quickrace.html tidak memuat {script}")
+    if not (0 <= html.find("/static/auth.js") < html.find("/static/i18n.js")
+            < html.find("/static/quickrace.js")):
+        fail("auth.js harus dimuat sebelum i18n.js dan quickrace.js")
+    desktop_main = (ROOT / "desktop" / "src" / "main" / "index.js").read_text(
+        encoding="utf-8", errors="replace")
+    for marker in ("will-navigate", "will-redirect", "will-attach-webview",
+                   "X-YurLaps-Token", "#t="):
+        if marker not in desktop_main:
+            fail(f"desktop main belum membatasi/mentransfer sesi ({marker})")
+
+    # Event lap detail in desktop + translation + backfill exporter.
+    events_py = (ROOT / "app" / "events.py").read_text(
+        encoding="utf-8", errors="replace")
+    for marker in ('"lap_details": driver_laps', "def _published_lap_stats",
+                   "published_best_laps"):
+        if marker not in events_py:
+            fail(f"app/events.py belum memuat proyeksi detail lap ({marker})")
+    for marker in ("function renderEventSesiLapsModal", "data-ev-sesi-stage",
+                   "eventLapPaceStats"):
+        if marker not in quickrace_js:
+            fail(f"quickrace.js belum memuat detail lap Event ({marker})")
+    for marker in ("sesiLapsStats", "sesiLapsRows"):
+        if marker not in html:
+            fail(f"quickrace.html belum memuat modal detail lap ({marker})")
+    messages = (ROOT / "app" / "i18n_en_messages.py").read_text(
+        encoding="utf-8", errors="replace")
+    for marker in ("Lihat lap dan statistik", "View laps and statistics",
+                   "3 lap berurutan", "5 lap berurutan"):
+        if marker not in messages:
+            fail(f"terjemahan Inggris detail lap belum lengkap ({marker})")
+
+    if ok:
+        print("  ok       fitur rilis: sinyal dB, tes suara terpisah, Kokoro, login aman, detail lap Event")
+    return ok
+
+
 def main() -> int:
     print("Verifikasi versi & kelengkapan file\n" + "-" * 56)
     ok = check_required()
@@ -731,6 +879,7 @@ def main() -> int:
     ok = check_single_workflow() and ok
     ok = check_data_update_rules() and ok
     ok = check_app_offline() and ok
+    ok = check_v103_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

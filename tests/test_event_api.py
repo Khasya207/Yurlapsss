@@ -152,7 +152,7 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(detail["results"], [])
         self.assertEqual(detail["standings"], [])
 
-    def test_state_exposes_decoder_signal_as_percent_score(self):
+    def test_state_exposes_decoder_signal_in_db_not_percent(self):
         self.engine.decoder_status_message(["S", "1000", "-65", "0", "10", "10"])
         self.engine.log_pass(
             Passing(transponder_id=11, rssi=-40, mer=24,
@@ -161,11 +161,17 @@ class EventApiTests(unittest.TestCase):
         status, state = self.get("/api/state")
         self.assertEqual(status, 200)
         signal = state["decoder"]["signal"]
-        for key in ("percent", "label", "noise", "gain", "level_percent"):
+        for key in ("rssi_dbfs", "mer_db", "snr_db", "noise_dbfs",
+                    "label", "source", "noise", "gain"):
             self.assertIn(key, signal)
-        self.assertEqual(signal["percent"], 80)
+        self.assertEqual(signal["mer_db"], 24.0)
+        self.assertEqual(signal["rssi_dbfs"], -40.0)
+        self.assertEqual(signal["noise_dbfs"], -65.0)
+        self.assertEqual(signal["snr_db"], 25.0)
         self.assertEqual(signal["label"], "Sangat baik")
         self.assertEqual(signal["noise"]["label"], "Bersih")
+        self.assertNotIn("percent", signal)
+        self.assertNotIn("level_percent", signal)
         self.assertNotIn("rssi_percent", signal)
 
     def test_flyer_endpoint_accepts_a_body_above_the_small_json_limit(self):
@@ -394,6 +400,10 @@ class EventApiTests(unittest.TestCase):
                  "source": "decoder", "valid": True},
                 {"entry_id": "entry-a", "lap_no": 2, "lap_ms": 9000,
                  "source": "synthetic", "valid": False},
+                {"entry_id": "entry-a", "lap_no": 3, "lap_ms": 10000,
+                 "source": "decoder", "valid": True},
+                {"entry_id": "entry-a", "lap_no": 4, "lap_ms": 10000,
+                 "source": "decoder", "valid": True},
                 {"entry_id": "entry-b", "lap_no": 1, "lap_ms": 11000,
                  "source": "decoder", "valid": True},
             ],
@@ -409,8 +419,32 @@ class EventApiTests(unittest.TestCase):
         self.assertTrue(document["published_stages"][0]["results"])
         self.assertEqual(document["published_stages"][0]["class_name"],
                          "1/10 Buggy")
-        self.assertEqual(document["published_stages"][0]["results"][0]["name"],
-                         "Alpha")
+        public_rows = document["published_stages"][0]["results"]
+        self.assertEqual(public_rows[0]["name"], "Alpha")
+        # Integer lap counts stay compatible; per-lap detail excludes synthetic
+        # laps and never leaks private lap/session metadata.
+        self.assertEqual(public_rows[0]["laps"], 5)
+        self.assertEqual(public_rows[1]["laps"], 3)
+        self.assertEqual(public_rows[0]["lap_details"], [
+            {"lap_no": 1, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 3, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 4, "lap_ms": 10000, "source": "decoder"},
+        ])
+        self.assertEqual(public_rows[0]["top3_ms"], 10000)
+        self.assertIsNone(public_rows[0]["top5_ms"])
+        self.assertIsNone(public_rows[0]["consecutive_ms"])
+        self.assertEqual(public_rows[1]["lap_details"], [
+            {"lap_no": 1, "lap_ms": 11000, "source": "decoder"},
+        ])
+        self.assertIsNone(public_rows[1]["top3_ms"])
+        for row in public_rows:
+            for key in ("top3_ms", "top5_ms", "consecutive_ms",
+                        "consecutive5_ms", "lap_details"):
+                self.assertIn(key, row)
+        self.assertNotIn("result-", json.dumps(public_rows))
+        self.assertNotIn("account_id", json.dumps(public_rows))
+        self.assertNotIn("track_id", json.dumps(public_rows))
+        self.assertNotIn("synthetic", json.dumps(public_rows))
         self.assertEqual(len(published["standings"]), 2)
         self.assertEqual(published["standings"][0]["name"], "Alpha")
         self.assertEqual([row["entry_id"] for row in published["standings"]],

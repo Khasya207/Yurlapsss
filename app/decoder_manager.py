@@ -35,6 +35,7 @@ IS_WINDOWS = os.name == "nt"
 # YurLapsDecoder = biner hasil build dari decoder/native (protokol YLP-1).
 EXE_NAMES = ("YurLapsDecoder.exe", "YurLapsDecoder")
 RETRY_SECONDS = 5.0
+MAX_RETRY_SECONDS = 60.0
 
 
 def public_decoder_log(line: str) -> str:
@@ -131,6 +132,12 @@ class DecoderManager(threading.Thread):
         self._restart_lock = threading.Lock()
         self._wanted_stop = False       # True kalau restart memang diminta UI
         self._device_present: Optional[bool] = None
+        self._failures = 0              # backoff beruntun saat decoder gagal/tak ada
+
+    def _retry_delay(self) -> float:
+        """Jeda bertambah saat decoder gagal beruntun, dibatasi 60 detik."""
+        exponent = max(0, min(4, int(self._failures or 0)))
+        return min(MAX_RETRY_SECONDS, RETRY_SECONDS * (2 ** exponent))
 
     # ------------------------------------------------------------------
     def stop(self) -> None:
@@ -184,6 +191,7 @@ class DecoderManager(threading.Thread):
         if not present or previous is present or previous is None:
             return
         if self.cfg.manage_decoder and not self._stop_event.is_set():
+            self._failures = 0
             self._wake.set()
             if self._proc is None or self._proc.poll() is not None:
                 self._publish(state="starting", message="YurLaps Decoder terdeteksi …")
@@ -466,11 +474,13 @@ class DecoderManager(threading.Thread):
 
             if not self._proc or self._proc.poll() is not None:
                 if not self._start_process(exe):
-                    self._wait(RETRY_SECONDS)
+                    self._failures += 1
+                    self._wait(self._retry_delay())
                     continue
 
-            # pantau proses + aliran data
-            started = time.time()
+            # pantau proses + aliran data.  Status "running" hanya untuk
+            # decoder yang benar-benar mengirim data; proses yang hidup tanpa
+            # perangkat bukan "decoder aktif".
             while not self._stop_event.is_set():
                 if self._pause.is_set():
                     break
@@ -486,6 +496,8 @@ class DecoderManager(threading.Thread):
                         # restart yang memang kita minta (ubah gain) bukan crash
                         break
                     self.status.restarts += 1
+                    delay = self._retry_delay()
+                    self._failures += 1
                     no_dongle = self._waiting_for_dongle()
                     self._publish(
                         running=False, pid=None,
@@ -495,38 +507,41 @@ class DecoderManager(threading.Thread):
                         message=("Menunggu YurLaps Decoder terhubung …"
                                  if no_dongle else
                                  f"Decoder berhenti (kode {code}). "
-                                 f"Mencoba lagi dalam {int(RETRY_SECONDS)} s."))
+                                 f"Mencoba lagi dalam {int(delay)} s."))
                     self.engine.log("warn", f"Decoder berhenti (kode {code}); "
-                                            f"restart dalam {int(RETRY_SECONDS)} s")
+                                            f"restart dalam {int(delay)} s")
                     if tail:
                         self.engine.log("warn", f"Log decoder: {tail}")
-                    self._wait(RETRY_SECONDS)
+                    self._wait(delay)
                     break
 
-                # A decoder may be silent while no car crosses the loop. A
-                # missing USB device is handled by the debounced device scan;
-                # do not repeatedly restart a healthy process on silence.
-                idle_limit = float(self.cfg.decoder_idle_restart or 15)
-                if self._waiting_for_dongle():
-                    # Perangkat belum tersambung / belum terbaca: retry 5 detik
-                    # sekali agar dongle yang baru terhubung segera diambil alih.
-                    dongle_wait = RETRY_SECONDS
-                    if time.time() - started > dongle_wait:
-                        if self.status.state != "waiting":
-                            self._publish(state="waiting", running=False, pid=None,
-                                          message="Menunggu YurLaps Decoder terhubung …")
-                            self.engine.log("info", "Decoder: menunggu YurLaps Decoder "
-                                                    "terhubung")
-                        self._kill_process()
-                        self.status.restarts += 1     # percobaan sambung ulang
-                        break
-                    self._wait(0.5)
+                if self.engine.decoder_online:
+                    self._failures = 0
+                    if self.status.state != "running":
+                        self._publish(state="running", running=True,
+                                      message="Decoder menerima data.")
+                    self._wait(1.0)
                     continue
-                if time.time() - started > idle_limit and self.status.state == "starting":
-                    self._publish(state="running", message="Proses decoder aktif; menunggu passing.")
-                if self.engine.decoder_online and self.status.state != "running":
-                    self._publish(state="running",
-                                  message="Decoder aktif dan mengirim data.")
+                if self.status.state == "running":
+                    self._publish(state="starting",
+                                  message="Proses decoder berjalan; menunggu data passing.")
+
+                # The decoder log explicitly says the device cannot be opened:
+                # stop this process and back off exponentially.  Do not kill a
+                # quiet-but-healthy decoder just because no car crossed yet.
+                if self._waiting_for_dongle():
+                    self._kill_process()
+                    delay = self._retry_delay()
+                    self._failures += 1
+                    if self.status.state != "waiting":
+                        self._publish(state="waiting", running=False, pid=None,
+                                      last_error=self._tail_log(),
+                                      message="Menunggu YurLaps Decoder terhubung …")
+                        self.engine.log("info", "Decoder: menunggu YurLaps Decoder "
+                                                f"terhubung (coba lagi {int(delay)} s)")
+                    self._wait(delay)
+                    break
+
                 self._wait(1.0)
 
         self._kill_process()

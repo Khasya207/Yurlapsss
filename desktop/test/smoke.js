@@ -56,6 +56,8 @@ function waitReady(child) {
 
 app.whenReady().then(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yurlaps-el-'));
+  const smokeToken = 'smoke-token-123';
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ access_token: smokeToken }));
   const py = process.env.YURLAPS_PYTHON || 'python3';
   const engine = process.env.YURLAPS_ENGINE;
   const child = spawn(engine || py, engine ? ['--electron'] : ['-m', 'app', '--electron'], {
@@ -76,6 +78,7 @@ app.whenReady().then(async () => {
 
   check('server hanya di 127.0.0.1', msg.host === '127.0.0.1', msg.host);
   check('port dipilih otomatis (bukan 8080)', Number(msg.port) !== 8080, String(msg.port));
+  check('ready menyertakan token akses', msg.token === smokeToken, msg.token ? 'ada' : 'tidak ada');
 
   const win = new BrowserWindow({
     show: false,
@@ -89,7 +92,8 @@ app.whenReady().then(async () => {
     },
   });
 
-  const url = `http://${msg.host}:${msg.port}/`;
+  const url = `http://${msg.host}:${msg.port}/` +
+    (msg.token ? '#t=' + encodeURIComponent(msg.token) : '');
 
   const loaded = new Promise((resolve) => {
     win.webContents.once('did-finish-load', () => resolve(true));
@@ -103,16 +107,27 @@ app.whenReady().then(async () => {
 
   let info = {};
   try {
-    info = await win.webContents.executeJavaScript(`(() => ({
-      title: document.title,
-      quickrace: !!document.querySelector('[data-view="quickrace"]'),
-      history: !!document.querySelector('[data-view="history"]'),
-      member: !!document.querySelector('[data-view="member"]'),
-      track: !!document.querySelector('[data-view="track"]'),
-      decoder: !!document.querySelector('[data-view="decoder"]'),
-      shell: !!(window.yurlapsShell && window.yurlapsShell.isAppWindow),
-      bodyText: (document.body.innerText || '').slice(0, 120).replace(/\\s+/g, ' '),
-    }))()`);
+    info = await win.webContents.executeJavaScript(`(async () => {
+      if (window.YurLapsAuth && window.YurLapsAuth.ready) {
+        try { await window.YurLapsAuth.ready; } catch (_) {}
+      }
+      let apiOk = false;
+      try { const response = await fetch('/api/state'); apiOk = response.ok; } catch (_) {}
+      return {
+        title: document.title,
+        hash: window.location.hash || '',
+        search: window.location.search || '',
+        authExchanged: !!(window.YurLapsAuth && window.YurLapsAuth.exchanged),
+        apiOk,
+        quickrace: !!document.querySelector('[data-view="quickrace"]'),
+        history: !!document.querySelector('[data-view="history"]'),
+        member: !!document.querySelector('[data-view="member"]'),
+        track: !!document.querySelector('[data-view="track"]'),
+        decoder: !!document.querySelector('[data-view="decoder"]'),
+        shell: !!(window.yurlapsShell && window.yurlapsShell.isAppWindow),
+        bodyText: (document.body.innerText || '').slice(0, 120).replace(/\\s+/g, ' '),
+      };
+    })()`);
   } catch (err) {
     check('membaca isi UI', false, String(err.message));
   }
@@ -124,6 +139,9 @@ app.whenReady().then(async () => {
   check('menu Track ada', !!info.track);
   check('menu Decoder ada', !!info.decoder);
   check('preload aktif (mode aplikasi)', !!info.shell);
+  check('token dihapus dari URL', info.hash === '' && info.search === '', `${info.hash}${info.search}`);
+  check('token ditukar menjadi cookie sesi', !!info.authExchanged);
+  check('API lokal dapat diakses setelah login', !!info.apiOk);
   check('UI ada isinya', (info.bodyText || '').length > 10, info.bodyText);
 
   // ---- tutup: mesin harus ikut berhenti ----

@@ -66,6 +66,7 @@ class CloudService:
         self.login_server = None
         self.login_state = None
         self.login_deadline = 0
+        self.login_lock = threading.Lock()
 
     def cache_path(self, user_id, club_id):
         return self.root / "clubs" / str(uuid.UUID(user_id)) / (str(uuid.UUID(club_id)) + ".sqlite3")
@@ -79,14 +80,25 @@ class CloudService:
     def _save(self):
         self.credentials.save(self.state)
 
+    def _state_snapshot(self):
+        with self.state_lock:
+            return dict(self.state)
+
     def _client(self):
-        if not self.state.get("refresh_token"):
+        state = self._state_snapshot()
+        refresh_token = state.get("refresh_token")
+        access_token = state.get("access_token")
+        user_id = state.get("user_id")
+        expires_at = float(state.get("expires_at") or 0)
+        if not refresh_token:
             raise UploadError("Login melalui website untuk mengaktifkan sinkronisasi", 401)
-        client = self.client_factory(self.url, self.key, self.state["access_token"])
-        if self.state.get("expires_at", 0) < time.time() + 90:
+        if not access_token:
+            raise UploadError("Sesi berakhir. Login lagi; data offline tetap tersimpan", 401)
+        client = self.client_factory(self.url, self.key, access_token)
+        if expires_at < time.time() + 90:
             try:
                 session = client._request("/auth/v1/token?grant_type=refresh_token", "POST",
-                                          {"refresh_token": self.state["refresh_token"]})
+                                          {"refresh_token": refresh_token})
             except UploadError as exc:
                 detail = str(exc).lower()
                 invalid_session = exc.status in (400, 401, 403) and any(marker in detail for marker in (
@@ -94,20 +106,34 @@ class CloudService:
                     "refresh_token_not_found", "refresh token has been revoked"))
                 if invalid_session:
                     with self.state_lock:
-                        self.state.pop("access_token", None)
-                        self.state.pop("refresh_token", None)
-                        self._save()
+                        # Only clear the credential we actually tried. If a
+                        # newer login replaced it meanwhile, leave it alone.
+                        if (self.state.get("user_id") == user_id
+                                and self.state.get("refresh_token") == refresh_token):
+                            self.state.pop("access_token", None)
+                            self.state.pop("refresh_token", None)
+                            self._save()
                     raise UploadError("Sesi berakhir. Login lagi; data offline tetap tersimpan", 401) from exc
                 # A transient HTTP 400/401 from a proxy or service must not
                 # destroy the persisted session. Retry on the next sync tick.
                 raise
-            if session.get("user", {}).get("id") != self.state["user_id"]:
+            if not isinstance(session, dict) or session.get("user", {}).get("id") != user_id:
                 raise UploadError("Akun sesi tidak cocok", 401)
+            rotated_access = session.get("access_token")
+            rotated_refresh = session.get("refresh_token")
+            if not rotated_access or not rotated_refresh:
+                raise UploadError("Respons penyegaran sesi tidak lengkap", 401)
+            token_to_use = rotated_access
             with self.state_lock:
-                self.state.update(access_token=session["access_token"], refresh_token=session["refresh_token"],
-                                  expires_at=time.time() + session.get("expires_in", 3600))
-                self._save()  # persist rotated refresh token before making any other request
-            client = self.client_factory(self.url, self.key, self.state["access_token"])
+                if self.state.get("user_id") != user_id or not self.state.get("refresh_token"):
+                    raise UploadError("Sesi berakhir. Login lagi; data offline tetap tersimpan", 401)
+                if self.state.get("refresh_token") == refresh_token:
+                    self.state.update(access_token=rotated_access, refresh_token=rotated_refresh,
+                                      expires_at=time.time() + session.get("expires_in", 3600))
+                    self._save()  # persist rotated refresh token before making any other request
+                else:
+                    token_to_use = self.state.get("access_token") or rotated_access
+            client = self.client_factory(self.url, self.key, token_to_use)
         return client
 
     @staticmethod
@@ -146,7 +172,8 @@ class CloudService:
             clubs = self.leader_clubs(client, uid)
             if not clubs:
                 raise ValueError("Akun ini belum menjadi leader aktif pada club mana pun")
-            previous = self.state.get("selected_club") if self.state.get("user_id") == uid else None
+            with self.state_lock:
+                previous = self.state.get("selected_club") if self.state.get("user_id") == uid else None
             selected = next((c for c in clubs if c["id"] == previous), clubs[0])
             path = self.cache_path(uid, selected["id"])
             fresh = not path.exists()
@@ -225,10 +252,11 @@ class CloudService:
 
     def select_club(self, club_id):
         with self.operation:
-            club = next((c for c in self.state.get("clubs", []) if c["id"] == club_id), None)
+            state = self._state_snapshot()
+            club = next((c for c in state.get("clubs", []) if c["id"] == club_id), None)
             if not club:
                 raise ValueError("Club tidak tersedia untuk akun ini")
-            path = self.cache_path(self.state["user_id"], club_id)
+            path = self.cache_path(state["user_id"], club_id)
             fresh = not path.exists()
             store = ClubStore(path)
             try:
@@ -251,7 +279,8 @@ class CloudService:
 
     def logout(self):
         with self.operation:
-            old = dict(self.state)
+            with self.state_lock:
+                old = dict(self.state)
             self.on_switch(self.root / "yurlaps_club.sqlite3")
             with self.state_lock:
                 self.state = {}
@@ -298,7 +327,8 @@ class CloudService:
         with self.state_lock:
             uid = self.state.get("user_id")
             club_id = self.state.get("selected_club")
-        if not uid or not club_id or not self.state.get("refresh_token"):
+            refresh_token = self.state.get("refresh_token")
+        if not uid or not club_id or not refresh_token:
             raise UploadError("Login melalui website untuk mengunggah flyer", 401)
         extension = {"image/jpeg": "jpg", "image/png": "png",
                      "image/webp": "webp"}.get(content_type, "jpg")
@@ -318,7 +348,8 @@ class CloudService:
         with self.state_lock:
             uid = self.state.get("user_id")
             club_id = self.state.get("selected_club")
-        if not uid or not club_id or not self.state.get("refresh_token"):
+            refresh_token = self.state.get("refresh_token")
+        if not uid or not club_id or not refresh_token:
             raise UploadError("Login melalui website untuk mengunggah flyer", 401)
         extension = {"image/jpeg": "jpg", "image/png": "png",
                      "image/webp": "webp"}.get(content_type, "jpg")
@@ -335,32 +366,41 @@ class CloudService:
     def sync_once(self):
         with self.operation:
             self.last_attempt = time.time()
-            if not self.state.get("refresh_token"):
+            state = self._state_snapshot()
+            if not state.get("refresh_token"):
                 return
+            user_id = state.get("user_id")
+            selected_club = state.get("selected_club")
             self.syncing = True
             errors = []
             network_ok = False
             try:
                 client = self._client()
-                clubs = self.leader_clubs(client, self.state["user_id"])
+                clubs = self.leader_clubs(client, user_id)
                 # Authentication and club discovery succeeded even if an
                 # optional history/metadata endpoint is unavailable.
                 network_ok = True
                 with self.state_lock:
-                    self.state["clubs"] = clubs
-                    self._save()
-                if self.state.get("selected_club") not in {c["id"] for c in clubs}:
+                    if self.state.get("user_id") == user_id and self.state.get("refresh_token"):
+                        self.state["clubs"] = clubs
+                        self._save()
+                        selected_club = self.state.get("selected_club")
+                    else:
+                        # Logout/login replaced the session while the network
+                        # call was in flight; never resurrect stale clubs.
+                        return
+                if selected_club not in {c["id"] for c in clubs}:
                     errors.append("Akses leader club aktif dicabut. Data lokal disimpan; unggah dihentikan")
                 for club in clubs:
-                    path = self.cache_path(self.state["user_id"], club["id"])
+                    path = self.cache_path(user_id, club["id"])
                     if not path.exists():
                         continue
                     store = ClubStore(path)
                     try:
                         # Upload independently: a metadata conflict never blocks race results.
                         for action in (lambda: upload_pending_deletions(store, club["id"], client),
-                                       lambda: upload_pending(store, club["id"], self.state["user_id"], client),
-                                       lambda: upload_pending_practice(store, club["id"], self.state["user_id"], client)):
+                                       lambda: upload_pending(store, club["id"], user_id, client),
+                                       lambda: upload_pending_practice(store, club["id"], user_id, client)):
                             try:
                                 action()
                             except Exception as exc:
@@ -435,9 +475,10 @@ class CloudService:
         while not self.stopped.is_set():
             retry_seconds = 2
             try:
-                if self.state.get("refresh_token") and self.state.get("selected_club"):
+                live_state = self._state_snapshot()
+                if live_state.get("refresh_token") and live_state.get("selected_club"):
                     with self.operation:
-                        club_id = self.state.get("selected_club")
+                        club_id = live_state.get("selected_club")
                         client = self._client()
                         mode, payload = self.live_snapshot()
                         receipt = client._request("/rest/v1/rpc/desktop_publish_club_live", "POST", {
@@ -457,12 +498,34 @@ class CloudService:
             # Practice checkpoints are uploaded promptly while online.
             self.wake.wait(10)
 
+    def _close_login_server(self, server=None):
+        with self.login_lock:
+            current = self.login_server
+            if server is not None and current is not server:
+                return
+            self.login_server = None
+            self.login_state = None
+        if current is None:
+            return
+        try:
+            current.shutdown()
+        except Exception:
+            pass
+        try:
+            current.server_close()
+        except Exception:
+            pass
+
+    def _schedule_login_cleanup(self, server, delay):
+        def worker():
+            self.stopped.wait(delay)
+            self._close_login_server(server)
+        threading.Thread(target=worker, name="login-cleanup", daemon=True).start()
+
     def stop(self):
         self.stopped.set()
         self.wake.set()
-        if self.login_server:
-            self.login_server.shutdown()
-            self.login_server.server_close()
+        self._close_login_server()
 
     def begin_login(self):
         """One-use, five-minute login receiver bound only to loopback.
@@ -470,13 +533,14 @@ class CloudService:
         The website POSTs an independent desktop session, never a token in a
         URL. The receiver validates Origin + Host + cryptographic state.
         """
-        if self.login_server:
-            self.login_server.shutdown()
-            self.login_server.server_close()
-        self.login_state = secrets.token_urlsafe(32)
-        self.login_deadline = time.time() + 300
+        self._close_login_server()
+        self.stopped.clear()
+        expected_state = secrets.token_urlsafe(32)
+        deadline = time.time() + 300
+        with self.login_lock:
+            self.login_state = expected_state
+            self.login_deadline = deadline
         service = self
-        expected_state = self.login_state
 
         class Callback(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -484,11 +548,13 @@ class CloudService:
 
             def do_POST(self):
                 code, message = 400, "Permintaan login tidak valid. Ulangi dari aplikasi YurLaps."
+                consumed = False
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     if not (0 < length < 65536) or self.path != "/callback":
                         raise ValueError(message)
-                    if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                    host = self.headers.get("Host")
+                    if host != f"127.0.0.1:{self.server.server_port}":
                         raise ValueError(message)
                     if not ipaddress.ip_address(self.client_address[0]).is_loopback:
                         raise ValueError(message)
@@ -504,28 +570,46 @@ class CloudService:
                     data = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
                     supplied = data.get("state", [""])[0]
                     with service.operation:
-                        if time.time() > service.login_deadline or service.login_state != expected_state \
-                                or not secrets.compare_digest(supplied, expected_state):
+                        with service.login_lock:
+                            valid = (time.time() <= deadline
+                                     and service.login_state == expected_state
+                                     and secrets.compare_digest(supplied, expected_state))
+                            if valid:
+                                service.login_state = None
+                        if not valid:
                             raise ValueError("Permintaan kedaluwarsa. Ulangi login dari aplikasi.")
-                        service.login_state = None
-                        service.accept_session(json.loads(data.get("session", ["{}"]) [0]))
+                        session = json.loads(data.get("session", ["{}"])[0])
+                        service.accept_session(session)
+                        consumed = True
                     code, message = 200, "Login berhasil. Kembali ke aplikasi YurLaps; tab ini dapat ditutup."
                 except Exception as exc:
-                    service.last_error = str(exc)
+                    with service.login_lock:
+                        service.last_error = str(exc)
                     message = str(exc)
                 body = ("<!doctype html><meta charset=utf-8><title>YurLaps</title>"
                         "<meta name=referrer content=no-referrer><h1>YurLaps</h1><p>" + html.escape(message) + "</p>").encode()
-                self.send_response(code)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                if consumed:
+                    # The state is already one-use; keep the receiver alive for a
+                    # short grace period so replay attempts get an HTTP error,
+                    # then release the loopback socket.
+                    service._schedule_login_cleanup(self.server, 5.0)
 
-        self.login_server = ThreadingHTTPServer(("127.0.0.1", 0), Callback)
-        threading.Thread(target=self.login_server.serve_forever, daemon=True).start()
-        callback = f"http://127.0.0.1:{self.login_server.server_port}/callback"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Callback)
+        with self.login_lock:
+            self.login_server = server
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self._schedule_login_cleanup(server, max(1.0, deadline - time.time()))
+        callback = f"http://127.0.0.1:{server.server_port}/callback"
         return self.website + "/desktop-login?" + urllib.parse.urlencode({"callback": callback, "state": expected_state})
 
     def password_login(self, email: str, password: str) -> None:

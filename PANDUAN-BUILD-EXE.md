@@ -1,4 +1,4 @@
-# Build YurLaps Windows 1.0.2
+# Build YurLaps Windows 1.0.3
 
 Paket ini adalah source repository. Installer Windows belum terbentuk hanya
 karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
@@ -14,7 +14,7 @@ karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
 4. Workflow menjalankan tes, membangun YurLaps Decoder dan DLL, membundel mesin
    Python beserta UI, kemudian membangun installer Electron.
 5. Setelah semua job hijau, unduh artifact `YurLaps-Windows`.
-6. Jalankan **YurLaps-Setup-1.0.2.exe**. Jangan memilih file `*-full.exe` sebagai
+6. Jalankan **YurLaps-Setup-1.0.3.exe**. Jangan memilih file `*-full.exe` sebagai
    installer utama. ZIP portable, bila dibutuhkan, harus diekstrak seluruhnya.
 
 Jika build merah, installer belum siap. Baca langkah yang gagal; jangan mengambil
@@ -28,8 +28,13 @@ workflow yang sama. Salin isi `decoder-out` ke `vendor/decoder` dan sertakan
 `NOTICES.txt` serta arsip sumber librtlsdr sesuai kewajiban lisensi.
 
 Jalankan `build_exe.bat`. Script memasang `requirements.txt`, memverifikasi file,
-membangun `YurLapsEngine.exe`, kemudian menjalankan `npm ci` dan `npm run dist`
-di `desktop`. Hasil ada di `dist-electron`.
+mengunduh dan memeriksa SHA-256 aset Kokoro TTS lewat
+`python tools\fetch_tts_assets.py`, membangun `YurLapsEngine.exe`, kemudian
+menjalankan `npm ci` dan `npm run dist` di `desktop`. Hasil ada di
+`dist-electron`. Aset Kokoro (`app/tts_voices/*.onnx`, `*.bin`) tidak disimpan
+di repo; workflow CI atau build lokal yang mengunduhnya. Setelah build lokal,
+`python tools\smoke_kokoro.py --engine desktop\engine\YurLapsEngine.exe`
+memeriksa sintesis Kokoro pada mesin hasil build.
 
 Build lokal juga memerlukan `vendor\win\wdi-simple.exe`. Jalankan
 `powershell -ExecutionPolicy Bypass -File tools\build_wdi_simple.ps1` sekali
@@ -44,14 +49,19 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
 
 1. Deploy website terbaru dan migration Supabase yang belum diterapkan. Patch
    kontrak terbaru adalah
-   `repo Yurlaps website: supabase/migrations/20261107180000_production_timing_contract.sql`.
-   Ini perubahan tambahan pada schema lama; bukan perintah menghapus database.
+   `repo Yurlaps website: supabase/migrations/20261107180000_production_timing_contract.sql`;
+   untuk detail lap Event, terapkan juga
+   `supabase/migrations/20261226090000_event_lap_details_backfill.sql` (atau
+   bundle `supabase/APPLY-EVENT-LAP-BACKFILL.sql`). Ini perubahan tambahan pada
+   schema lama; bukan perintah menghapus database. Backfill Event final lama
+   dilakukan terpisah dan tidak otomatis; lihat `DEPLOY-EVENT-LAP-BACKFILL.md`
+   di repository website.
 2. Pastikan bucket release dan proxy `/releases/` website sudah dikonfigurasi
    sesuai `DEPLOY-UPDATE-WEBSITE.md`.
 3. Tambahkan secrets repository `YURLAPS_SUPABASE_URL` dan
    `YURLAPS_SUPABASE_SERVICE_ROLE_KEY`. Service-role key hanya ada di CI.
 4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
-   yang sama. Buat tag `v1.0.2` pada commit tersebut, lalu push tag.
+   yang sama. Buat tag `v1.0.3` pada commit tersebut, lalu push tag.
 5. Workflow membangun installer dan mengunggahnya beserta `latest.yml`, blockmap,
    dan `manifest.json` ke storage website.
 6. Verifikasi halaman download website dan menu Pembaruan di aplikasi Windows

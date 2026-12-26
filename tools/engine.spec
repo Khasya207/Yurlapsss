@@ -6,15 +6,57 @@ Beda dengan stintlab.spec (yang membangun aplikasi Tk lengkap):
   * console=True   -> stdout dipakai untuk memberi tahu port ke Electron
   * nama YurLapsEngine.exe, ditaruh di desktop/engine/ lalu dibundel
     electron-builder ke resources/engine/
+  * Kokoro TTS lokal (kokoro_onnx + onnxruntime + espeak-ng) dan aset model/
+    voice ikut dibundel pada build Windows. Aset diunduh lebih dulu lewat
+    tools/fetch_tts_assets.py.
 
 Build:  python -m PyInstaller tools/engine.spec
 """
+import importlib.util
+import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve()          # .../tools
 PROJECT = ROOT.parent                    # .../stintlab
 ASSETS = PROJECT / "assets"
 OUT = PROJECT / "desktop" / "engine"
+
+KOKORO_MODULES = ("kokoro_onnx", "onnxruntime", "espeakng_loader", "phonemizer")
+KOKORO_DISTRIBUTIONS = ("kokoro-onnx", "onnxruntime", "espeakng-loader",
+                        "phonemizer")
+KOKORO_ASSET_FILES = ("kokoro-v1.0.int8.onnx", "voices-v1.0.bin")
+
+
+def _collect_kokoro():
+    """Kumpulkan modul, DLL, data espeak-ng, dan metadata Kokoro.
+
+    Build Windows wajib memiliki paket Kokoro (requirements.txt) dan aset
+    model/voice; kalau tidak, build dihentikan dengan pesan jelas daripada
+    menghasilkan installer yang diam-diam hanya memakai fallback browser.
+    """
+    datas, binaries, hidden = [], [], []
+    if sys.platform == "win32":
+        try:
+            from PyInstaller.utils.hooks import collect_all, copy_metadata
+        except Exception as exc:          # pragma: no cover - hanya build
+            raise SystemExit(f"[engine] PyInstaller hooks tidak tersedia: {exc}")
+        for module in KOKORO_MODULES:
+            if importlib.util.find_spec(module) is None:
+                raise SystemExit(
+                    f"[engine] paket Kokoro '{module}' belum terpasang. "
+                    "Jalankan: pip install -r requirements.txt")
+            module_datas, module_binaries, module_hidden = collect_all(module)
+            datas += module_datas
+            binaries += module_binaries
+            hidden += module_hidden
+        for dist in KOKORO_DISTRIBUTIONS:
+            try:
+                datas += copy_metadata(dist)
+            except Exception as exc:
+                raise SystemExit(
+                    f"[engine] metadata '{dist}' gagal dikumpulkan: {exc}")
+    return datas, binaries, hidden
+
 
 # --- berkas data yang ikut dibundel -----------------------------------------
 def _datas():
@@ -36,13 +78,23 @@ def _datas():
     return items
 
 
+if sys.platform == "win32":
+    for filename in KOKORO_ASSET_FILES:
+        asset = PROJECT / "app" / "tts_voices" / filename
+        if not asset.is_file():
+            raise SystemExit(
+                f"[engine] aset Kokoro {filename} belum ada. "
+                "Jalankan: python tools/fetch_tts_assets.py")
+
+kokoro_datas, kokoro_binaries, kokoro_hidden = _collect_kokoro()
+
 a = Analysis(
     [str(ROOT / "engine_entry.py")],
     pathex=[str(PROJECT)],
-    binaries=[],
+    binaries=kokoro_binaries,
     # UI web (index.html + aset) HARUS ikut: jendela Electron memuatnya dari
     # server lokal. Tanpa ini aplikasi hasil build menampilkan 404.
-    datas=_datas(),
+    datas=_datas() + kokoro_datas,
     hiddenimports=[
         "app.webapp", "app.cloud", "app.cloud_credentials", "app.cloud_entities",
         "app.member_sync", "app.race_upload", "app.club", "app.race_report", "app.race_results",
@@ -51,15 +103,16 @@ a = Analysis(
         "app.updater",
         "app.tts",
         "zmq",
-    ],
+    ] + kokoro_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     # Jendela aplikasi ditangani Electron: Tk, webview, pythonnet dibuang.
+    # numpy TIDAK dibuang karena dipakai Kokoro/onnxruntime.
     excludes=[
         "tkinter", "_tkinter",
         "webview", "clr", "pythonnet", "clr_loader", "System",
-        "matplotlib", "numpy", "pandas", "scipy",
+        "matplotlib", "pandas", "scipy",
         "test", "unittest",
     ],
     noarchive=False,

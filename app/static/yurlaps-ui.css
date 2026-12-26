@@ -2199,6 +2199,8 @@ button.ev-stage-driver:hover, button.ev-stage-driver:focus-visible {
 }
 .ev-std-table tbody tr:last-child td { border-bottom: 0; }
 .ev-std-table tbody tr:hover td { background: #f8fcff; }
+.ev-std-table tr.ev-lap-row { cursor: pointer; }
+.ev-std-table tr.ev-lap-row:focus-visible { outline: 2px solid #087aa9; outline-offset: -2px; }
 .ev-std-table tr.leader td { background: linear-gradient(90deg, rgba(240, 165, 43, .10), transparent 58%); }
 .ev-std-table tr.leader:hover td { background: linear-gradient(90deg, rgba(240, 165, 43, .15), #f8fcff 70%); }
 .ev-std-table .r, .ev-std-matrix .r { text-align: right; }

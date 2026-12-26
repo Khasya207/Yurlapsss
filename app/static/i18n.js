@@ -126,15 +126,14 @@ function startObserver(){
     attributes: true, attributeFilter: ATTRS
   });
 }
-function token(){
-  try{ return new URLSearchParams(window.location.search).get('t') || ''; }
-  catch(_){ return ''; }
+function whenAuth(){
+  const auth = typeof window !== 'undefined' && window.YurLapsAuth;
+  if(auth && auth.ready && typeof auth.ready.then === 'function'){
+    return Promise.resolve(auth.ready).catch(() => {});
+  }
+  return null;
 }
-function apiUrl(path){
-  const value = token();
-  if(!value) return path;
-  return path + (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(value);
-}
+function apiUrl(path){ return path; }
 function bindSelector(){
   if(typeof document === 'undefined') return;
   const selects = document.querySelectorAll
@@ -149,6 +148,8 @@ function bindSelector(){
   }
 }
 async function saveLanguage(language){
+  const pending = whenAuth();
+  if(pending) await pending;
   const response = await fetch(apiUrl('/api/settings'), {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -198,6 +199,8 @@ function setTables(language, exact, patterns){
   }
 }
 async function boot(){
+  const pending = whenAuth();
+  if(pending) await pending;
   try{
     const response = await fetch(apiUrl('/api/i18n'));
     const data = await response.json();

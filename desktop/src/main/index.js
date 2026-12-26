@@ -29,6 +29,24 @@ let engine = null;
 /** @type {BrowserWindow | null} */
 let win = null;
 let engineUrl = '';
+let engineToken = '';
+
+function isSafeExternalUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !!url.hostname;
+  } catch {
+    return false;
+  }
+}
+
+function isEngineUrl(value) {
+  try {
+    return new URL(value).origin === new URL(engineUrl).origin;
+  } catch {
+    return false;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 1. Cari mesin Python
@@ -86,6 +104,7 @@ function startEngine() {
             if (msg.event === 'ready' && !settled) {
               settled = true;
               clearTimeout(timer);
+              engineToken = typeof msg.token === 'string' ? msg.token : '';
               engineUrl = `http://${msg.host}:${msg.port}/`;
               resolve(engineUrl);
             }
@@ -153,7 +172,8 @@ function createWindow() {
   });
 
   win.setMenuBarVisibility(false);
-  win.loadURL(engineUrl);
+  const initialUrl = engineUrl + (engineToken ? '#t=' + encodeURIComponent(engineToken) : '');
+  win.loadURL(initialUrl);
 
   win.once('ready-to-show', () => {
     if (!win || win.isDestroyed()) return;
@@ -170,11 +190,19 @@ function createWindow() {
   win.on('enter-full-screen', pushFullscreen);
   win.on('leave-full-screen', pushFullscreen);
 
-  // Tautan luar dibuka di browser, bukan di dalam jendela aplikasi
+  // Tautan luar dibuka di browser, bukan di dalam jendela aplikasi.
+  // Navigasi jendela utama dibatasi ke origin mesin lokal sehingga halaman
+  // eksternal tidak pernah mendapat akses ke preload/IPC jendela aplikasi.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (isSafeExternalUrl(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  const guardNavigation = (event, url) => {
+    if (!isEngineUrl(url)) event.preventDefault();
+  };
+  win.webContents.on('will-navigate', guardNavigation);
+  win.webContents.on('will-redirect', guardNavigation);
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
 
   // F5/Ctrl+R sengaja dinonaktifkan: tidak ada "refresh" di aplikasi timing.
   // Ctrl+Shift+R tetap tersedia sebagai pemulihan tampilan yang aman; sesi
@@ -216,7 +244,7 @@ ipcMain.on('yurlaps:refocus', () => {
 });
 ipcMain.handle('yurlaps:is-fullscreen', () => (win ? win.isFullScreen() : false));
 ipcMain.handle('yurlaps:open-external', (_event, url) => {
-  if (!/^https?:\/\//i.test(url)) throw new Error('URL login tidak valid');
+  if (!isSafeExternalUrl(url)) throw new Error('URL login tidak valid');
   return shell.openExternal(url);
 });
 
@@ -241,8 +269,10 @@ if (!app.requestSingleInstanceLock()) {
       const { autoUpdater } = require('electron-updater');
       const { configureUpdates } = require('./updates');
       const backend = async action => {
+        const headers = { 'Content-Type': 'application/json' };
+        if (engineToken) headers['X-YurLaps-Token'] = engineToken;
         const response = await fetch(engineUrl + 'api/update/' + action, { method: 'POST',
-          headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          headers, body: '{}' });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Pembaruan belum dapat dipasang');
       };

@@ -7,6 +7,8 @@ from pathlib import Path
 
 
 def _dpapi(data, decrypt=False):
+    if os.name != "nt":
+        raise OSError("Penyimpanan sesi Windows tidak tersedia")
     from ctypes import wintypes
 
     class Blob(ctypes.Structure):

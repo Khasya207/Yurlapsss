@@ -589,6 +589,7 @@ EXACT = {
     "Nonaktifkan sesi Event sebelum mengubah setup":
         "Deactivate the Event session before changing the setup",
     "Origin tidak diizinkan": "Origin not allowed",
+    "Host tidak diizinkan": "Host not allowed",
     "Pembaruan hanya dari komputer ini":
         "Updates are only available from this computer",
     "Pembaruan sedang dipasang": "An update is being installed",
@@ -1374,4 +1375,70 @@ EXACT = {
     'Batalkan perubahan': 'Discard changes',
     'Perubahan dibatalkan': 'Changes discarded',
     'Event dilanjutkan': 'Event resumed',
+
+    # Signal readings stay in physical units (dB / dBFS), never percent.
+    'RSSI': 'RSSI',
+    'MER': 'MER',
+    'SNR': 'SNR',
+    'Noise': 'Noise',
+    'Nilai dB decoder': 'Decoder dB reading',
+    'Kualitas sinyal': 'Signal quality',
+    'Sinyal': 'Signal',
+    'Decoder terhubung': 'Decoder connected',
+    'Decoder offline': 'Decoder offline',
+    'Decoder menerima data': 'Decoder receiving data',
+    'Decoder terdeteksi, menunggu data': 'Decoder detected, waiting for data',
+    'Data diterima': 'Data received',
+    'Menunggu data': 'Waiting for data',
+    'Tidak terhubung': 'Not connected',
+    'Decoder terdeteksi, belum ada data passing.':
+        'Decoder detected, no passing data yet.',
+    'Decoder belum terhubung. Periksa sambungan USB.':
+        'Decoder is not connected. Check the USB connection.',
+    'Proses decoder berjalan; menunggu data passing.':
+        'Decoder process is running; waiting for passing data.',
+    'Kokoro siap': 'Kokoro ready',
+
+    # Separate sound tests.
+    'Beep passing': 'Passing beep',
+    'Beep diabaikan': 'Ignored beep',
+    'Countdown': 'Countdown',
+    'Horn GO': 'Horn GO',
+    'Pengumuman TTS': 'TTS announcement',
+    'Tes beep passing': 'Test passing beep',
+    'Tes beep diabaikan': 'Test ignored beep',
+    'Tes countdown': 'Test countdown',
+    'Tes horn': 'Test horn',
+    'Tes pengumuman TTS': 'Test TTS announcement',
+    'Buzzer 1450 Hz untuk passing sah.':
+        '1450 Hz buzzer for a valid passing.',
+    'Bunyi 520 Hz lebih pelan untuk passing yang diabaikan.':
+        'Softer 520 Hz tone for an ignored passing.',
+    'Nada dan angka hitungan mundur.': 'Countdown tones and numbers.',
+    'Horn bawaan atau MP3 kustom saat GO.':
+        'Built-in horn or custom MP3 at GO.',
+    'Kalimat uji bahasa Inggris lewat Kokoro atau cadangan browser.':
+        'English test sentence through Kokoro or the browser fallback.',
+    'Suara memakai output perangkat yang aktif, termasuk speaker Bluetooth. '
+    'Jika membuka melalui browser, tekan salah satu tombol tes suara sekali '
+    'untuk mengaktifkan audio.':
+        'Sound uses the active device output, including Bluetooth speakers. '
+        'If you open it in a browser, press one of the sound test buttons '
+        'once to enable audio.',
+    'Katalog voice bawaan: Heart, Bella, Michael, Adam, Emma, dan George. '
+    'Pengujian TTS ada di kartu Bahasa & Audio di atas.':
+        'Built-in voice catalog: Heart, Bella, Michael, Adam, Emma, and '
+        'George. TTS tests are in the Language & Audio card above.',
+
+    # Event per-driver lap and statistics detail.
+    'Lihat lap dan statistik': 'View laps and statistics',
+    'Posisi resmi': 'Official position',
+    '3 lap berurutan': '3 consecutive laps',
+    '5 lap berurutan': '5 consecutive laps',
+    'Klik baris driver untuk melihat lap dan statistik.':
+        'Click a driver row to view laps and statistics.',
+    'Klasifikasi ronde digabung dari semua grup. Klik baris driver untuk '
+    'melihat lap dan statistik. Klik judul kolom untuk mengurutkan tampilan.':
+        'Round classification combines all groups. Click a driver row to view '
+        'laps and statistics. Click column headers to sort the view.',
 }

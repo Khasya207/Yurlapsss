@@ -396,6 +396,20 @@ class TranslationTests(unittest.TestCase):
             "Sumber": "Source",
             "Waktu": "Time",
             "Diabaikan": "Ignored",
+            "Lihat lap dan statistik": "View laps and statistics",
+            "Lihat lap dan statistik Budi":
+                "View laps and statistics for Budi",
+            "Posisi resmi": "Official position",
+            "3 lap berurutan": "3 consecutive laps",
+            "5 lap berurutan": "5 consecutive laps",
+            "Klik baris driver untuk melihat lap dan statistik.":
+                "Click a driver row to view laps and statistics.",
+            "Klasifikasi ronde digabung dari semua grup. Klik baris driver "
+            "untuk melihat lap dan statistik. Klik judul kolom untuk "
+            "mengurutkan tampilan.":
+                "Round classification combines all groups. Click a driver row "
+                "to view laps and statistics. Click column headers to sort "
+                "the view.",
         }
         for source, expected in cases.items():
             self.assertEqual(translate(source, "en"), expected, source)

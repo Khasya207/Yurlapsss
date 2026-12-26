@@ -10,11 +10,13 @@ import copy
 import datetime
 import math
 import random
+import statistics
 import time
 import uuid
 from typing import Any, Optional
 
 from .race_config import RANK_ALIASES, RANK_MIN_LAPS
+from .race_results import SYNTHETIC_SOURCES
 
 PHASE_KINDS = ("qualifying", "heat", "final")  # heat kept for legacy documents
 ACTIVE_PHASE_KINDS = ("qualifying", "final")
@@ -2859,11 +2861,80 @@ def _as_ms(value):
         return None
 
 
-def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
+def _published_event_laps(laps: Optional[list]) -> dict:
+    """Group valid real laps by ``(stage_id, entry_id)`` for public results.
+
+    Only measured laps with a positive lap number and time leave the app.
+    Estimated/synthetic and invalid laps are excluded; the public payload has
+    no account, transponder, track or raw timestamp fields.
+    """
+    grouped: dict = {}
+    for lap in laps or []:
+        if not isinstance(lap, dict):
+            continue
+        if lap.get("valid") is not None and not lap.get("valid"):
+            continue
+        source = str(lap.get("source") or "decoder").strip().lower()
+        if source in SYNTHETIC_SOURCES:
+            continue
+        stage_id = str(lap.get("stage_id") or "")
+        entry_id = str(lap.get("entry_id") or "")
+        lap_ms = _as_ms(lap.get("lap_ms"))
+        try:
+            lap_no = int(lap.get("lap_no"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (not stage_id or not entry_id or lap_ms is None or lap_ms <= 0
+                or lap_no <= 0):
+            continue
+        grouped.setdefault((stage_id, entry_id), []).append({
+            "lap_no": lap_no, "lap_ms": lap_ms, "source": source,
+        })
+    for key in grouped:
+        grouped[key].sort(key=lambda item: (item["lap_no"], item["lap_ms"]))
+    return grouped
+
+
+def _published_lap_stats(laps: list) -> dict:
+    """Derive pace statistics from sanitized laps for public results."""
+    values = [lap["lap_ms"] for lap in laps]
+    ordered = sorted(values)
+
+    def mean_ms(items):
+        return int(round(statistics.fmean(items))) if items else None
+
+    def consecutive(size):
+        best = None
+        window = []
+        previous_no = None
+        for lap in laps:
+            if previous_no is not None and lap["lap_no"] != previous_no + 1:
+                window = []
+            window.append(lap["lap_ms"])
+            if len(window) > size:
+                window.pop(0)
+            if len(window) == size:
+                average = sum(window) / size
+                if best is None or average < best:
+                    best = average
+            previous_no = lap["lap_no"]
+        return int(round(best)) if best is not None else None
+
+    return {
+        "top3_ms": mean_ms(ordered[:3]) if len(values) >= 3 else None,
+        "top5_ms": mean_ms(ordered[:5]) if len(values) >= 5 else None,
+        "consecutive_ms": consecutive(3),
+        "consecutive5_ms": consecutive(5),
+    }
+
+
+def _published_stage_projection(event: dict, results_by_stage: dict,
+                                laps: Optional[list] = None) -> list:
     """Stage schedule + scored results, safe to show to anonymous visitors."""
     class_names = {str(item.get("id")): str(item.get("name") or "")
                    for item in (event.get("classes") or [])}
     entries = {str(item.get("id")): item for item in (event.get("entries") or [])}
+    laps_by_driver = _published_event_laps(laps)
     stages = []
     for stage in event.get("stages") or []:
         stage_id = str(stage.get("id") or "")
@@ -2880,9 +2951,18 @@ def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
                              or "FIN").upper()
                 if status in ("NC", "DSQ"):
                     status = "DNQ"
-                entry = entries.get(str(row.get("entry_id") or "")) or {}
+                entry_id = str(row.get("entry_id") or "")
+                entry = entries.get(entry_id) or {}
+                driver_laps = [dict(lap) for lap in
+                               laps_by_driver.get((stage_id, entry_id), [])]
+                computed = _published_lap_stats(driver_laps)
+                stats = {}
+                for key in ("top3_ms", "top5_ms", "consecutive_ms",
+                            "consecutive5_ms"):
+                    stored = _as_ms(row.get(key))
+                    stats[key] = stored if stored and stored > 0 else computed[key]
                 rows.append({
-                    "entry_id": str(row.get("entry_id") or ""),
+                    "entry_id": entry_id,
                     "name": str(entry.get("name") or ""),
                     "nick": str(entry.get("nick") or ""),
                     "position": int(row.get("position") or row.get("pos") or 0),
@@ -2890,6 +2970,11 @@ def _published_stage_projection(event: dict, results_by_stage: dict) -> list:
                     "best_ms": _as_ms(row.get("best_ms")),
                     "total_ms": _as_ms(row.get("total_ms")),
                     "laps": int(row.get("laps") or row.get("n_lap") or 0),
+                    "top3_ms": stats["top3_ms"],
+                    "top5_ms": stats["top5_ms"],
+                    "consecutive_ms": stats["consecutive_ms"],
+                    "consecutive5_ms": stats["consecutive5_ms"],
+                    "lap_details": driver_laps,
                     "points": row.get("points") or 0,
                     "scored_position": row.get("scored_position"),
                     "dropped": bool(row.get("dropped")),
@@ -2927,7 +3012,10 @@ def published_best_laps(event: dict, laps: list) -> list:
                    for item in (event.get("classes") or [])}
     best = {}
     for lap in laps or []:
-        if not lap.get("valid", True):
+        if not isinstance(lap, dict) or not lap.get("valid", True):
+            continue
+        source = str(lap.get("source") or "decoder").strip().lower()
+        if source in SYNTHETIC_SOURCES:
             continue
         entry_id = str(lap.get("entry_id") or "")
         lap_ms = _as_ms(lap.get("lap_ms"))
@@ -3011,7 +3099,7 @@ def project_public_results(event: dict, results_by_stage: Optional[dict] = None,
     event["published_standings"] = public_rows(
         event_standings(event, results_by_stage) if has_results else [])
     event["published_stages"] = _published_stage_projection(
-        event, results_by_stage)
+        event, results_by_stage, laps)
     event["published_best_laps"] = [
         row for row in published_best_laps(event, laps or [])
         if not row.get("entry_id") or str(row.get("entry_id")) in active_ids

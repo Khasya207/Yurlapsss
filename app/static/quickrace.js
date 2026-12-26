@@ -5,7 +5,6 @@
 'use strict';
 
 const BASE = (window.__YURLAPS_CFG__ && window.__YURLAPS_CFG__.base) || '';
-const ACCESS_QUERY = new URLSearchParams(window.location.search).get('t');
 const $ = id => document.getElementById(id);
 const SVG_PLAY = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l12 7-12 7z"/></svg>';
 const pad = n => String(n).padStart(2,'0');
@@ -76,12 +75,18 @@ const RUTE_POST = ['/api/practice/close','/api/practice/delete','/api/race/track
   '/api/event/pause','/api/event/resume','/api/event/archive',
   '/api/championship/save','/api/championship/delete','/api/championship/publish',
   '/api/championship/flyer'];
+function whenAuth(){
+  const auth = typeof window !== 'undefined' && window.YurLapsAuth;
+  if(auth && auth.ready && typeof auth.ready.then === 'function'){
+    return Promise.resolve(auth.ready).catch(() => {});
+  }
+  return null;
+}
 async function api(path, body){
   const opt = { headers: {} };
   const route=path.split('?')[0];
-  // LAN/browser launches may protect the local API with ?t=TOKEN. Preserve
-  // that token for every fetch so the UI does not silently look empty.
-  if (ACCESS_QUERY && !/[?&]t=/.test(path)) path += (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(ACCESS_QUERY);
+  const pending = whenAuth();
+  if(pending) await pending;
   if(body !== undefined || RUTE_POST.includes(route)){
     opt.method = 'POST';
     opt.headers['Content-Type'] = 'application/json';
@@ -859,17 +864,37 @@ function practiceRows(session){
   });
 }
 function numeric(v, decimals=0){return v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(decimals);}
+function finiteDb(value){
+  if(value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
 function signalInfo(value){
   const signal = value && typeof value.signal === 'object' && value.signal ? value.signal : {};
-  const raw = signal.percent ?? value?.signal_percent;
-  const percent = raw == null || !Number.isFinite(Number(raw))
-    ? null : Math.max(0, Math.min(100, Math.round(Number(raw))));
-  return {signal, percent};
+  const rssi = finiteDb(signal.rssi_dbfs ?? value?.rssi);
+  const mer = finiteDb(signal.mer_db ?? value?.mer);
+  const snr = finiteDb(signal.snr_db);
+  const noise = finiteDb(signal.noise_dbfs ?? signal.noise?.dbfs);
+  return {signal, rssi, mer, snr, noise,
+    level: signal.level || 'unknown', label: signal.label || '',
+    source: signal.source || (mer != null ? 'mer' : snr != null ? 'snr' : null)};
 }
+function signalDb(value){
+  const s = signalInfo(value);
+  if(s.mer != null) return {source:'MER', value:s.mer, unit:'dB'};
+  if(s.snr != null) return {source:'SNR', value:s.snr, unit:'dB'};
+  if(s.rssi != null) return {source:'RSSI', value:s.rssi, unit:'dBFS'};
+  return null;
+}
+function dbText(text, digits=1){return text == null ? '—' : Number(text).toFixed(digits);}
 function signalCell(value){
-  const {signal, percent} = signalInfo(value);
-  if(percent == null) return '—';
-  return `<span class="signal-score ${esc(signal.level || 'unknown')}" title="${esc(signal.label || '')}">${percent}%</span>`;
+  const s = signalInfo(value), db = signalDb(value);
+  if(!db) return '—';
+  const title = [s.label, s.mer != null ? 'MER ' + dbText(s.mer) + ' dB' : '',
+    s.snr != null ? 'SNR ' + dbText(s.snr) + ' dB' : '',
+    s.rssi != null ? 'RSSI ' + dbText(s.rssi) + ' dBFS' : '',
+    s.noise != null ? 'Noise ' + dbText(s.noise) + ' dBFS' : ''].filter(Boolean).join(' · ');
+  return `<span class="signal-score ${esc(s.level)}" title="${esc(title)}">${db.source} ${dbText(db.value)} ${db.unit}</span>`;
 }
 function noiseStability(values){
   const clean = (values || []).filter(v => Number.isFinite(Number(v))).slice(-12).map(Number);
@@ -1757,35 +1782,38 @@ async function segarkanDecoder(){
       </div>`;
     }).join('') : '<div class="note">Belum ada YurLaps Decoder terdeteksi.</div>';
     if(listMarkup !== decoderListMarkup){$('decSerialList').innerHTML = listMarkup;decoderListMarkup = listMarkup;}
-    $('topDecoder').className='pill '+(decOnline||manager.running?'online':'offline');
-    $('topDecoderText').textContent=decOnline?'Decoder menerima data':manager.running?'Decoder aktif':'Decoder tidak terhubung';
-    $('decLed').textContent = decOnline ? '● Data diterima' : manager.running ? '● Proses aktif · belum ada data' : '○ Tidak terhubung';
-    $('decLed').style.color = decOnline ? '#168657' : '#9b6a19';
+    const deviceSeen = manager.device_present === true;
+    $('topDecoder').className='pill '+(decOnline?'online':'offline');
+    $('topDecoderText').textContent=decOnline?'Decoder menerima data':deviceSeen?'Decoder terdeteksi, menunggu data':'Decoder tidak terhubung';
+    $('decLed').textContent = decOnline ? '● Data diterima' : deviceSeen ? '● Menunggu data' : '○ Tidak terhubung';
+    $('decLed').style.color = decOnline ? '#168657' : deviceSeen ? '#9b6a19' : '#64748b';
     $('decRate').textContent = (d.counters || {}).P || 0;
     const allPasses = d.passes || [];
     const signal = d.signal || (allPasses.length ? allPasses[allPasses.length - 1].signal : null) || {};
-    const signalPercent = Number.isFinite(Number(signal.percent))
-      ? Math.max(0, Math.min(100, Math.round(Number(signal.percent)))) : null;
-    $('decSignal').textContent = signalPercent == null ? '—' : signalPercent + '%';
-    $('decSignalLabel').textContent = signal.label || (signalPercent == null ? 'Menunggu passing' : '');
-    $('decSignalSource').textContent = signal.source === 'snr' ? 'SNR' : 'MER';
-    $('decSignalBar').style.width = (signalPercent == null ? 0 : signalPercent) + '%';
-    $('decSignalBar').className = signal.level || 'unknown';
+    const sig = signalInfo({signal}), primary = signalDb({signal});
+    const qualityLabel = sig.label && sig.label !== '—' ? sig.label : '';
+    $('decSignal').textContent = primary ? `${primary.source} ${dbText(primary.value)} ${primary.unit}` : '—';
+    $('decSignalLabel').textContent = primary ? (qualityLabel || 'Nilai dB decoder') : 'Menunggu passing';
+    $('decSignalSource').textContent = sig.source === 'snr' ? 'SNR' : sig.source === 'mer' ? 'MER' : '—';
+    if($('decRssi')) $('decRssi').textContent = sig.rssi == null ? '—' : dbText(sig.rssi) + ' dBFS';
+    if($('decMer')) $('decMer').textContent = sig.mer == null ? '—' : dbText(sig.mer) + ' dB';
+    if($('decSnr')) $('decSnr').textContent = sig.snr == null ? '—' : dbText(sig.snr) + ' dB';
     const noiseLabel = signal.noise?.label || '—';
     const noiseStable = signal.noise?.stable || noiseStability((d.noise_history || []).map(x => x.noise));
-    $('decNoise').textContent = noiseLabel;
+    $('decNoise').textContent = sig.noise == null ? '—'
+      : dbText(sig.noise) + ' dBFS' + (noiseLabel && noiseLabel !== '—' ? ' · ' + noiseLabel : '');
     $('decNoiseStable').textContent = noiseStable;
     const gainLabel = signal.gain?.label || '—';
     $('decGainState').textContent = gainLabel;
-    const levelPercent = Number.isFinite(Number(signal.level_percent))
-      ? Math.round(Number(signal.level_percent)) : null;
     $('gainHealth').textContent = signal.gain
-      ? gainLabel + (levelPercent == null ? '' : ' · Level ' + levelPercent + '%')
+      ? gainLabel + (sig.rssi == null ? '' : ' · RSSI ' + dbText(sig.rssi) + ' dBFS')
       : 'Menunggu passing untuk menilai gain.';
     $('decDiagnostic').textContent = decOnline
       ? `Menerima data passing (${d.counters.P || 0} terbaca)`
-      : manager.running ? 'Decoder aktif, menunggu passing.'
-      : manager.last_error || manager.message || 'Decoder belum berjalan. Periksa perangkat dan sambungan USB.';
+      : manager.state === 'error' && (manager.last_error || manager.message)
+        ? (manager.last_error || manager.message)
+        : deviceSeen ? 'Decoder terdeteksi, belum ada data passing.'
+        : 'Decoder belum terhubung. Periksa sambungan USB.';
     const g = Number(d.gain ?? 20);
     $('decGain').textContent = g.toFixed(1) + ' dB';
     gainTersimpan = g;
@@ -2220,46 +2248,153 @@ function eventSesiStageDriverRows(event, stage){
     label:eventEntryName(event, id)
   }));
 }
+function eventLapNumber(value, fallback){
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : fallback;
+}
+function eventLapPositiveMs(value){
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : null;
+}
+function eventLapFlag(value, fallback){
+  if(value === undefined || value === null) return !!fallback;
+  if(typeof value === 'string')
+    return !['0', 'false', 'no', ''].includes(value.trim().toLowerCase());
+  return !!value;
+}
+function eventLapPaceStats(laps, row){
+  const real = [];
+  (laps || []).forEach((lap, index) => {
+    if(!lap || !lap.valid || lap.synthetic) return;
+    const ms = eventLapPositiveMs(lap.lap_ms);
+    if(ms == null) return;
+    real.push({no:eventLapNumber(lap.lap_no, index + 1), ms});
+  });
+  real.sort((a, b) => a.no - b.no || a.ms - b.ms);
+  const ordered = real.map(item => item.ms).sort((a, b) => a - b);
+  const mean = items => items.length
+    ? Math.round(items.reduce((sum, value) => sum + value, 0) / items.length) : null;
+  const consecutive = size => {
+    let best = null, window = [], previous = null;
+    real.forEach(item => {
+      if(previous != null && item.no !== previous + 1) window = [];
+      window.push(item.ms);
+      if(window.length > size) window.shift();
+      if(window.length === size){
+        const average = window.reduce((sum, value) => sum + value, 0) / size;
+        if(best == null || average < best) best = average;
+      }
+      previous = item.no;
+    });
+    return best == null ? null : Math.round(best);
+  };
+  const stored = key => eventLapPositiveMs(row?.[key]);
+  return {
+    best_ms: stored('best_ms') ?? (ordered.length ? ordered[0] : null),
+    total_ms: stored('total_ms') ?? (ordered.length
+      ? ordered.reduce((sum, value) => sum + value, 0) : null),
+    top3_ms: stored('top3_ms') ?? (ordered.length >= 3 ? mean(ordered.slice(0, 3)) : null),
+    top5_ms: stored('top5_ms') ?? (ordered.length >= 5 ? mean(ordered.slice(0, 5)) : null),
+    consecutive_ms: stored('consecutive_ms') ?? consecutive(3),
+    consecutive5_ms: stored('consecutive5_ms') ?? consecutive(5)
+  };
+}
 function renderEventSesiLapsModal(stage, entryId){
   const event = DATA.eventCurrent;
   const board = DATA.eventLapBoard[stage.id] || [];
-  const row = board.find(item => String(item.uid) === String(entryId));
+  const boardRow = board.find(item => String(item.uid) === String(entryId));
+  const resultRow = ((eventTimingResult(stage) || {}).rows || []).find(item =>
+    item && String(item.entry_id) === String(entryId)) || {};
+  const row = boardRow ? {...resultRow, ...boardRow} : resultRow;
+  const hasRow = !!(boardRow || resultRow.entry_id != null);
   const entry = eventEntry(event, entryId) || {};
   const name = row?.nick || row?.name || entry.nick || entry.name || String(entryId);
   const stored = (DATA.eventStageLaps[stage.id] || []).filter(lap =>
     String(lap.entry_id) === String(entryId));
   const meta = row?.lap_meta || [];
-  const laps = stored.length ? stored : (row?.laps || []).map((lap_ms, index) => ({
+  const rawLaps = stored.length ? stored : (row?.laps || []).map((lap_ms, index) => ({
     entry_id: entryId, lap_no: index + 1, lap_ms,
     source: meta[index]?.source || 'decoder',
     valid: meta[index]?.valid !== false,
     reviewed: !!meta[index]?.reviewed
   }));
+  const laps = rawLaps.map((lap, index) => {
+    const m = meta[index] || {};
+    const source = String(lap.source || m.source || 'decoder');
+    const valid = eventLapFlag(lap.valid, m.valid !== false);
+    const reviewed = eventLapFlag(lap.reviewed, !!m.reviewed);
+    const lapMs = eventLapPositiveMs(lap.lap_ms) ?? 0;
+    return {
+      ...lap,
+      lap_no: eventLapNumber(lap.lap_no, index + 1),
+      lap_ms: lapMs,
+      source,
+      valid,
+      reviewed,
+      synthetic: !valid || source === 'estimated' || source === 'synthetic'
+    };
+  });
+  const stats = eventLapPaceStats(laps, row);
+  const count = eventLapNumber(row?.n_lap, null)
+    ?? eventLapNumber(Array.isArray(row?.laps) ? row.laps.length : row?.laps, null)
+    ?? laps.length;
   $('sesiLapsTitle').textContent = 'Lap tersimpan · ' + name;
   $('sesiLapsSub').textContent = [event?.name, stage.name].filter(Boolean).join(' · ');
   const bits = [`${laps.length} lap`];
-  if(row){
+  if(hasRow){
     if(row.n_lap != null) bits.push(`${row.n_lap} lap dihitung`);
     if(row.real_laps != null) bits.push(`${row.real_laps} lap nyata`);
     if(row.synthetic_laps) bits.push(`${row.synthetic_laps} estimasi`);
-    if(row.best_ms != null) bits.push(`Best ${fmtLap(row.best_ms)}`);
+    if(stats.best_ms != null) bits.push(`Best ${fmtLap(stats.best_ms)}`);
   }
   $('sesiLapsSummary').innerHTML = `<b>${esc(name)}</b>`
     + (entry.transponder ? ` · TP ${esc(entry.transponder)}` : '')
     + `<small>${esc(bits.join(' · '))}</small>`;
-  $('sesiLapsRows').innerHTML = laps.map((lap, index) => {
-    const m = meta[index] || {};
-    const source = String(lap.source || m.source || 'decoder');
-    const valid = lap.valid === undefined ? m.valid !== false : !!lap.valid;
-    const reviewed = lap.reviewed === undefined ? !!m.reviewed : !!lap.reviewed;
-    return `<tr${!valid ? ' class="est-row"' : ''}>
-      <td>L${esc(lap.lap_no ?? index + 1)}</td>
-      <td class="num">${fmtLap(lap.lap_ms)}</td>
-      <td class="mono">${esc(source)}</td>
-      <td>${valid ? 'Ya' : 'Tidak'}</td>
-      <td>${reviewed ? 'Sudah' : 'Belum'}</td>
+  const status = String(row?.result_status || row?.status || 'FIN').toUpperCase();
+  const classification = String(row?.classification || status).toUpperCase();
+  const metaBits = [];
+  if(hasRow){
+    metaBits.push(`<span class="lap-pill st-${esc(status.toLowerCase())}">Status <b>${esc(status)}</b></span>`);
+    metaBits.push(`<span class="lap-pill">Klasifikasi <b>${esc(classification)}</b></span>`);
+    if(row.points !== undefined && row.points !== null && row.points !== '')
+      metaBits.push(`<span class="lap-pill">Poin <b>${esc(row.points)}</b></span>`);
+    if(row.scored_position != null)
+      metaBits.push(`<span class="lap-pill">Posisi resmi <b>${esc(row.scored_position)}</b></span>`);
+    if(row.dropped) metaBits.push('<span class="lap-pill">Drop <b>Ya</b></span>');
+    if(row.best_round) metaBits.push('<span class="lap-pill">Best round <b>Ya</b></span>');
+  }
+  if($('sesiLapsMeta')) $('sesiLapsMeta').innerHTML = metaBits.join('');
+  const averageMs = stats.total_ms && count > 0 ? Math.round(stats.total_ms / count) : null;
+  const consistency = row?.consistency == null || !Number.isFinite(Number(row.consistency))
+    ? null : Number(row.consistency).toFixed(1) + '%';
+  const statItems = [
+    ['Best', stats.best_ms == null ? '—' : fmtLap(stats.best_ms), 'best'],
+    ['Total', stats.total_ms == null ? '—' : fmtLap(stats.total_ms), 'total'],
+    ['Rata-rata', averageMs == null ? '—' : fmtLap(averageMs), 'average'],
+    ['Top 3', stats.top3_ms == null ? '—' : fmtLap(stats.top3_ms), 'top3'],
+    ['Top 5', stats.top5_ms == null ? '—' : fmtLap(stats.top5_ms), 'top5'],
+    ['3 lap berurutan', stats.consecutive_ms == null ? '—' : fmtLap(stats.consecutive_ms), 'consecutive'],
+    ['5 lap berurutan', stats.consecutive5_ms == null ? '—' : fmtLap(stats.consecutive5_ms), 'consecutive5'],
+    ['Konsistensi', consistency == null ? '—' : consistency, 'consistency']
+  ];
+  if($('sesiLapsStats')) $('sesiLapsStats').innerHTML = statItems.map(item =>
+    `<div class="lap-stat" data-lap-stat="${item[2]}"><span>${esc(item[0])}</span><b>${esc(item[1])}</b></div>`).join('');
+  $('sesiLapsRows').innerHTML = laps.map(lap => {
+    const ms = lap.lap_ms;
+    const isBest = !lap.synthetic && stats.best_ms != null
+      && ms > 0 && Math.round(ms) === Math.round(stats.best_ms);
+    const delta = !lap.synthetic && stats.best_ms != null && ms > 0
+      ? (isBest ? 'Best' : `+${((ms - stats.best_ms) / 1000).toFixed(3)}`)
+      : '—';
+    return `<tr${lap.synthetic ? ' class="est-row"' : ''}>
+      <td>L${esc(lap.lap_no)}</td>
+      <td class="num${isBest ? ' best' : ''}">${fmtLap(ms)}</td>
+      <td class="num delta">${esc(delta)}</td>
+      <td class="mono">${esc(lap.source)}</td>
+      <td>${lap.valid ? 'Ya' : 'Tidak'}</td>
+      <td>${lap.reviewed ? 'Sudah' : 'Belum'}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="5" class="empty">Belum ada lap tersimpan untuk driver ini.</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="empty">Belum ada lap tersimpan untuk driver ini.</td></tr>';
   $('sesiLapsNote').textContent = 'Hanya baca. Gunakan Koreksi lap di tab Timing untuk mengubah hasil tersimpan.';
 }
 async function openEventSesiDriverLaps(stageId, entryId){
@@ -2839,7 +2974,7 @@ function reportCharts(drivers,cfg){
 let reportRaceId=null;
 $('sesiPdf').onclick=async()=>{
  if(!reportRaceId)return;
- try{const r=await fetch(BASE+'/api/races/'+encodeURIComponent(reportRaceId)+'/pdf'+(ACCESS_QUERY?'?t='+encodeURIComponent(ACCESS_QUERY):''));if(!r.ok)throw Error('Ekspor PDF gagal');
+ try{const pending=whenAuth();if(pending)await pending;const r=await fetch(BASE+'/api/races/'+encodeURIComponent(reportRaceId)+'/pdf');if(!r.ok)throw Error('Ekspor PDF gagal');
  const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='YurLaps-race.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
  }catch(e){gagal(e);}
 };
@@ -5460,14 +5595,24 @@ function eventTimingRows(stage){
         const gapLeader = total != null && leader != null ? total - leader : null;
         const gapPrevious = total != null && previous != null ? total - previous : null;
         previous = total;
+        const ms = value => value == null ? null : Number(value);
         return {
           uid:String(row.entry_id), pos:Number(row.position) || index + 1,
           no:index + 1, nick:entry.nick || entry.name || String(row.entry_id),
           name:entry.name || '', transponder:entry.transponder || '',
           n_lap:Number(row.laps) || 0, total_ms:total,
-          best_ms:row.best_ms == null ? null : Number(row.best_ms),
-          terakhir_ms:null, result_status:row.status || 'FIN',
-          points:row.points, dropped:!!row.dropped,
+          best_ms:ms(row.best_ms),
+          top3_ms:ms(row.top3_ms),
+          top5_ms:ms(row.top5_ms),
+          consecutive_ms:ms(row.consecutive_ms),
+          consecutive5_ms:ms(row.consecutive5_ms),
+          consistency:ms(row.consistency),
+          real_laps:row.real_laps == null ? null : Number(row.real_laps),
+          synthetic_laps:Number(row.synthetic_laps) || 0,
+          terakhir_ms:null,
+          result_status:row.status || row.result_status || 'FIN',
+          classification:row.classification || row.status || row.result_status || 'FIN',
+          points:row.points, dropped:!!row.dropped, best_round:!!row.best_round,
           gap_leader:gapLeader, gap_previous:gapPrevious, _stored:true
         };
       });
@@ -5486,6 +5631,7 @@ function eventTimingTower(stage){
   if(!rows.length)
     return '<div class="event-empty-soft">Sesi ini belum memiliki peserta.</div>';
   const prestart = !!rows[0]?._prestart;
+  const savedStage = ['saved','locked','published'].includes(String(stage?.status || ''));
   return `<div id="evBoard" class="tower">${rows.map((p, i) => {
     if(prestart){
       return `<article class="tower-row prestart row${p.race_checkin_at ? ' checked' : ''}">
@@ -5498,7 +5644,10 @@ function eventTimingTower(stage){
         </div>
       </article>`;
     }
-    return `<article class="tower-row row">${towerRowHtml(p, i, 0)}</article>`;
+    const lapAttrs = savedStage && p._stored
+      ? ` role="button" tabindex="0" data-ev-sesi-stage="${esc(stage.id)}" data-ev-sesi-entry="${esc(p.uid)}" aria-label="Lihat lap dan statistik ${esc(p.nick || p.name || '')}" title="Lihat lap dan statistik"`
+      : '';
+    return `<article class="tower-row row"${lapAttrs}>${towerRowHtml(p, i, 0)}</article>`;
   }).join('')}</div>`;
 }
 function eventTimingLog(stage){
@@ -6644,11 +6793,24 @@ function eventStandingsRoundCard(event, model, group, block){
     </section>`;
   }
 
+  const storedStages = eventStageResultMap();
+  const lapDetailStage = stageId => {
+    const id = String(stageId || '');
+    if(!id || !storedStages[id]) return '';
+    const stage = (event?.stages || []).find(item => String(item.id) === id);
+    return stage && ['saved','locked','published'].includes(String(stage.status || ''))
+      ? id : '';
+  };
   const body = rows.map(row => {
     const behind = eventStandingsBehind(row, winner, rules?.rank);
     const position = eventSafePosition(row.display_position);
     const stageName = row.stage_name || '';
-    return `<tr class="${position === 1 ? 'leader ' : ''}${row.best_round ? 'bestround' : ''}">
+    const lapStageId = lapDetailStage(row.stage_id);
+    const lapEntryId = String(row.entry_id || '');
+    const lapAttrs = lapStageId && lapEntryId
+      ? ` data-ev-sesi-stage="${esc(lapStageId)}" data-ev-sesi-entry="${esc(lapEntryId)}" tabindex="0" aria-label="Lihat lap dan statistik ${esc(eventStandingsName(event, row))}" title="Lihat lap dan statistik"`
+      : '';
+    return `<tr class="${position === 1 ? 'leader ' : ''}${row.best_round ? 'bestround' : ''}${lapAttrs ? ' ev-lap-row' : ''}"${lapAttrs}>
       <td class="ev-std-sticky-pos">${eventStandingsPosBadge(position)}</td>
       <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
         <small>${esc(stageName)}${row.best_round
@@ -6698,7 +6860,7 @@ function eventStandingsRoundCard(event, model, group, block){
         <div class="ev-std-title-row"><h4>${esc(group.label)}</h4>
           <span class="ev-std-count">${rows.length} driver</span>
           ${group.status === 'live' ? '<span class="ev-std-state live">LIVE</span>' : ''}</div>
-        <p>Klasifikasi ronde digabung dari semua grup. Klik judul kolom untuk mengurutkan tampilan.</p>
+        <p>Klasifikasi ronde digabung dari semua grup. Klik baris driver untuk melihat lap dan statistik. Klik judul kolom untuk mengurutkan tampilan.</p>
       </div>
       <span class="ev-std-chip-soft">${esc(timeMode ? model.modeLabel : 'Poin ronde')}</span>
     </div>
@@ -7656,7 +7818,7 @@ function handleEventEdit(e){
 }
 function handleEventClick(e){
   const event = DATA.eventCurrent;
-  const button = e.target.closest('button, [data-event-open]');
+  const button = e.target.closest('button, [data-event-open], [data-ev-sesi-entry]');
   if(!button) return;
   if(button.dataset.evSave != null){ saveEventDraft(false); return; }
   if(button.dataset.evFlyerRemove != null){
@@ -7945,11 +8107,22 @@ function handleEventClick(e){
   }
 }
 function handleEventKeydown(e){
-  if(e.key !== 'Enter') return;
-  if(e.target.id === 'eventNameInput'){
+  if(e.target && e.target.id === 'eventNameInput'){
+    if(e.key !== 'Enter') return;
     e.preventDefault();
     saveEventDraft(false);
+    return;
   }
+  if(e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+  if(e.repeat) return;
+  const target = e.target;
+  if(!target || !target.closest) return;
+  if(target.closest('button, input, select, textarea, a')) return;
+  const row = target.closest('[data-ev-sesi-entry]');
+  if(!row){ return; }
+  e.preventDefault();
+  openEventSesiDriverLaps(row.dataset.evSesiStage || '',
+                           row.dataset.evSesiEntry);
 }
 $('eventDetailPane').addEventListener('input', handleEventEdit);
 $('eventDetailPane').addEventListener('change', handleEventEdit);
@@ -9024,6 +9197,8 @@ $('championshipSetup').addEventListener('click', handleChampionshipClick);
 
 (async function init(){
   try{
+    const pending = whenAuth();
+    if(pending) await pending;
     await muatAwal();
     await renderHistory();
     show(DATA.activeEvent ? 'quickrace' : 'practice');

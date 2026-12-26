@@ -1,4 +1,4 @@
-# YurLaps 1.0.2
+# YurLaps 1.0.3
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -16,7 +16,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.2.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.3.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -39,16 +39,19 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 - **Track**: tambah/edit/hapus, track aktif, lebar loop dalam meter, minimum lap
   time dalam detik. Hasil lama memakai snapshot track dan peserta.
 - **Decoder**: status driver WinUSB dengan tombol **Pasang driver** dan
-  **Periksa ulang**, kualitas sinyal 0–100% dari MER (SNR sebagai cadangan),
-  status noise relatif terhadap sinyal, status gain, diagnostik perangkat, dan
-  passing log.
-- **Suara**: dikelompokkan per kategori; beep normal/ignore, countdown/GO, TTS
-  Kokoro lokal offline berbahasa Inggris (`en-US`) dengan enam voice bawaan
-  (Heart, Bella, Michael, Adam, Emma, George), posisi Grid, lap, last lap,
-  finish, best lap global, waktu habis, dan sisa waktu 5 menit/1 menit/30
-  detik/10 detik. Bila runtime Kokoro lokal belum terpasang atau gagal, aplikasi
-  memakai suara browser berbahasa Inggris sebagai cadangan terakhir. Bahasa
-  antarmuka dan pengaturan TTS tetap terpisah.
+  **Periksa ulang**, nilai sinyal dalam satuan fisik: MER/SNR dalam dB dan
+  RSSI/noise dalam dBFS (tanpa persen), status noise relatif terhadap sinyal,
+  status gain, diagnostik perangkat, status koneksi yang jujur (aktif hanya
+  setelah decoder benar-benar mengirim data), dan passing log.
+- **Suara**: lima tombol tes terpisah (beep passing, beep diabaikan, countdown,
+  horn, pengumuman TTS); Kokoro TTS lokal offline berbahasa Inggris (`en-US`)
+  dengan enam voice bawaan (Heart, Bella, Michael, Adam, Emma, George), posisi
+  Grid, lap, last lap, finish, best lap global, waktu habis, dan sisa waktu
+  5 menit/1 menit/30 detik/10 detik. Build Windows menyertakan runtime Kokoro
+  dan aset model/voice bawaan; bila runtime gagal atau tidak tersedia (mis.
+  source non-Windows tanpa Kokoro), aplikasi memakai suara browser berbahasa
+  Inggris sebagai cadangan terakhir. Bahasa antarmuka dan pengaturan TTS tetap
+  terpisah.
 
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
@@ -77,6 +80,29 @@ akan mengosongkan jadwal lama supaya tidak ada sesi yang basi; setelah sesi
 pertama dimulai, peserta baru tidak dapat ditambahkan. Publikasi ke website
 masih disembunyikan sampai kontrak website siap.
 
+Hasil per driver dapat dibuka untuk detail lap dan statistik lengkap: klik/chip
+driver di tab Sesi, baris timing tower tersimpan, atau baris klasemen ronde di
+desktop (tombol Enter/Space juga bekerja), serta baris hasil di halaman Event
+website. Payload publik tetap menyimpan jumlah lap integer `laps` dan menambah
+`lap_details` (hanya lap terukur valid, tanpa lap estimasi/sintetis) serta
+`top3_ms`, `top5_ms`, `consecutive_ms`, dan `consecutive5_ms`.
+
+Event final yang dipublikasikan sebelum v1.0.3 belum memiliki `lap_details`.
+Untuk melengkapinya tanpa menulis ulang snapshot final, ekspor patch dari
+database lokal yang berisi Event tersebut:
+
+```bash
+python3 tools/export_event_lap_backfill.py --event "GS Autowork" \
+  --output gs-autowork-lap-backfill.json
+```
+
+Skrip membuka SQLite hanya-baca, menolak Event non-final/archived, dan menulis
+JSON yang tervalidasi. Penerapan dilakukan terpisah oleh operator dengan
+service-role key melalui RPC `backfill_event_lap_details` setelah migrasi
+website `20261226090000_event_lap_details_backfill.sql` diterapkan; langkah
+lengkap dan verifikasi audit ada di `DEPLOY-EVENT-LAP-BACKFILL.md` repository
+website. Backfill tidak berjalan otomatis.
+
 ### Final bertingkat (bump-up)
 
 Template **Bump-Up** menjalankan 3 ronde kualifikasi lalu final dari tingkat
@@ -96,8 +122,9 @@ Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
 
 1. Pasang installer Windows dan buka YurLaps.
 2. Hubungkan YurLaps Decoder ke port USB. Decoder yang dibundel dijalankan
-   otomatis dan supervisor mencoba lagi setiap 5 detik saat perangkat
-   terputus/belum tersedia.
+   otomatis dan supervisor mencoba lagi dengan jeda bertambah (mulai 5 detik
+   hingga maksimal 60 detik) saat perangkat terputus/belum tersedia. Status
+   decoder aktif hanya setelah decoder benar-benar mengirim data.
 3. Windows memerlukan driver WinUSB yang benar. Installer utama memeriksa
    driver setelah file disalin: bila decoder belum terhubung, hubungkan
    YurLaps Decoder lalu klik **Coba Lagi** di installer; bila decoder
@@ -145,7 +172,12 @@ driver, gunakan Device Manager Windows (**Delete the driver software**) atau
 ## Akun, data, dan sinkronisasi
 
 Login memakai Supabase asli. Setelah login leader dan memilih club, hasil yang
-tersimpan masuk antrean SQLite. Saat offline data tetap lokal; worker mengirim
+tersimpan masuk antrean SQLite. Untuk keamanan lokal, server memeriksa Host
+(DNS-rebinding) dan Origin pada GET/POST/OPTIONS, menolak `Sec-Fetch-Site:
+cross-site`, dan UI menukar token dari fragmen `#t=` menjadi cookie sesi
+HttpOnly + SameSite=Lax lalu menghapus token dari URL. Electron membatasi
+navigasi ke origin mesin; tautan lama `?t=` dan header `X-YurLaps-Token` tetap
+didukung untuk kompatibilitas. Saat offline data tetap lokal; worker mengirim
 ulang otomatis ketika koneksi pulih. Status tersinkron baru muncul setelah server
 mengonfirmasi. Tidak perlu menekan upload manual.
 
@@ -168,9 +200,12 @@ dibuka; SQL server dikelola terpisah.
 
 Website dan Supabase harus diperbarui bersama agar kontrak sinkronisasi cocok.
 Migration tambahan:
-`repo Yurlaps website: supabase/migrations/20261107180000_production_timing_contract.sql`.
-File tersebut harus diterapkan pada proyek Supabase yang digunakan; keberadaan
-file dalam paket tidak berarti migration sudah dijalankan di server.
+`repo Yurlaps website: supabase/migrations/20261107180000_production_timing_contract.sql`
+untuk kontrak sinkronisasi, dan
+`supabase/migrations/20261226090000_event_lap_details_backfill.sql` (bundle
+`supabase/APPLY-EVENT-LAP-BACKFILL.sql`) untuk RPC backfill detail lap Event
+final. File tersebut harus diterapkan pada proyek Supabase yang digunakan;
+keberadaan file dalam paket tidak berarti migration sudah dijalankan di server.
 
 Installer Electron membaca rilis dari `https://www.yurlaps.com/releases/`.
 Pembaruan diunduh dari domain website, lalu dipasang dengan restart tanpa
@@ -189,11 +224,15 @@ python3 -m venv .venv
 .venv/bin/python -m app --web --host 0.0.0.0 --port 8080 --no-browser
 ```
 
-TTS Kokoro lokal membutuhkan Python 3.10–3.13, paket `kokoro-onnx` di
-virtualenv, serta berkas `kokoro-v1.0.int8.onnx` dan `voices-v1.0.bin` yang
-tidak disimpan di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
-Tanpa runtime/aset tersebut, pengumuman memakai fallback suara browser
-berbahasa Inggris; tidak ada teks atau suara yang dikirim ke internet.
+Build Windows menyertakan runtime `kokoro-onnx` (dipin di `requirements.txt`
+dengan marker `sys_platform == "win32"`) dan aset `kokoro-v1.0.int8.onnx` serta
+`voices-v1.0.bin` yang diunduh dan diverifikasi SHA-256 oleh
+`tools/fetch_tts_assets.py` sebelum PyInstaller. Kedua berkas aset tidak
+disimpan di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
+Untuk source non-Windows (mis. appliance Orange Pi), pasang runtime dan aset
+Kokoro secara manual; tanpa runtime/aset tersebut pengumuman memakai fallback
+suara browser berbahasa Inggris dan tidak ada teks atau suara yang dikirim ke
+internet.
 
 Buka `http://IP-KOMPUTER:8080` dari LAN. Untuk desktop source di Windows,
 `python run_stintlab.py` membuka UI melalui Edge/Chrome mode aplikasi. Argumen
@@ -207,11 +246,18 @@ python -m unittest discover -s tests -p 'test_*.py'
 python tests/test_smoke.py
 python tests/test_integration.py
 python tests/test_manager.py
+node --check app/static/auth.js
+node --check app/static/i18n.js
 node --check app/static/quickrace.js
 node --check app/static/sounds.js
 node --check app/static/updates.js
+node --check desktop/src/main/index.js
+node --check desktop/src/preload/index.js
 node tests/test_ui.js
 ```
+
+Di repository website, verifikasi UI dan database dijalankan dengan
+`npm test`, `npm run test:events`, dan `npm run build`.
 
 Tes memakai data terisolasi dan simulator khusus test. Hasil tes software tidak
 menggantikan pengujian RTL-SDR, audio, installer, dan update pada Windows nyata.

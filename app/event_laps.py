@@ -127,6 +127,7 @@ def _board_row(event: dict, entry_id: str, no: int, rows_by_entry: dict,
         "classification": row.get("classification") or status,
         "points": row.get("points"),
         "dropped": bool(row.get("dropped")),
+        "best_round": bool(row.get("best_round")),
         "can_correct": bool(can_correct),
     }
 

@@ -577,22 +577,33 @@ class YurLapsWindow:
 
         signal = (self.engine.pass_log[-1].get("signal")
                   if self.engine.pass_log else None) or {}
-        percent = signal.get("percent")
+        mer = signal.get("mer_db")
+        snr = signal.get("snr_db")
+        rssi = signal.get("rssi_dbfs")
+        if mer is not None:
+            primary = f"MER {float(mer):.1f} dB"
+        elif snr is not None:
+            primary = f"SNR {float(snr):.1f} dB"
+        elif rssi is not None:
+            primary = f"RSSI {float(rssi):.1f} dBFS"
+        else:
+            primary = "—"
         noise = signal.get("noise") or {}
         gain = signal.get("gain") or {}
-        self.lbl_signal.configure(
-            text=f"{percent}%" if percent is not None else "—")
-        if percent is None:
+        self.lbl_signal.configure(text=primary)
+        if mer is None and snr is None and rssi is None:
             self.lbl_signal_sub.configure(text=self._t("Menunggu passing"))
         else:
+            noise_db = signal.get("noise_dbfs")
+            noise_text = (f"{float(noise_db):.1f} dBFS" if noise_db is not None else "—")
             self.lbl_signal_sub.configure(
                 text=f"{self._t(signal.get('label') or '—')} · "
-                     f"{self._t('Noise')} {self._t(noise.get('label') or '—')} · "
+                     f"{self._t('Noise')} {noise_text} {self._t(noise.get('label') or '—')} · "
                      f"{self._t(noise.get('stable') or '—')}")
         self.lbl_gain_state.configure(
             text=self._t("Gain") + ": " + self._t(gain.get("label") or "—") +
-                 (f" · {self._t('Level')} {signal.get('level_percent')}%"
-                  if signal.get("level_percent") is not None else ""))
+                 (f" · RSSI {float(rssi):.1f} dBFS"
+                  if rssi is not None else ""))
         self.lbl_conn.configure(text=self._t("Decoder terhubung") if online
                                 else self._t("Decoder offline"))
 
@@ -603,10 +614,20 @@ class YurLapsWindow:
             who = f"{p['transponder_id']} · {named}" if named else str(p["transponder_id"])
             ts = p.get("decoder_timecode")
             dur = p.get("pass_duration_us")
-            value = (p.get("signal") or {}).get("percent")
+            sig = p.get("signal") or {}
+            if sig.get("mer_db") is not None:
+                value = f"MER {float(sig['mer_db']):.1f} dB"
+            elif sig.get("snr_db") is not None:
+                value = f"SNR {float(sig['snr_db']):.1f} dB"
+            elif sig.get("rssi_dbfs") is not None:
+                value = f"RSSI {float(sig['rssi_dbfs']):.1f} dBFS"
+            elif p.get("rssi") is not None:
+                value = f"RSSI {float(p['rssi']):.1f} dBFS"
+            else:
+                value = "—"
             self.tv_passes.insert("", "end", values=(
                 who, f"{ts} ms" if ts is not None else "—",
-                f"{value}%" if value is not None else "—",
+                value,
                 f"{_fmt_num((dur or 0) / 1000, 1)} ms" if dur else "—"))
         if passes:
             self.empty_passes.place_forget()

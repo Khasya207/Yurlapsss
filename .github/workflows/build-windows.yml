@@ -63,6 +63,8 @@ jobs:
           YURLAPS_DATA: ${{ runner.temp }}/yl-contract
       - name: Periksa JavaScript produksi
         run: |
+          node --check app/static/auth.js
+          node --check app/static/i18n.js
           node --check app/static/quickrace.js
           node --check app/static/sounds.js
           node --check app/static/updates.js
@@ -171,6 +173,10 @@ jobs:
         working-directory: ${{ steps.detect.outputs.root }}
         run: pip install -r requirements.txt pyinstaller
 
+      - name: Siapkan aset Kokoro TTS (pin + SHA-256)
+        working-directory: ${{ steps.detect.outputs.root }}
+        run: python tools/fetch_tts_assets.py
+
       # Decoder dirilis dan dibangun di repo Yurlaps-Decoder terpisah.
       # Versi release dipin di job decoder di atas.
       - name: Unduh decoder hasil job decoder
@@ -220,7 +226,7 @@ jobs:
         working-directory: ${{ steps.detect.outputs.root }}
         shell: pwsh
         run: |
-          foreach ($file in @("quickrace.html", "quickrace.js", "sounds.js", "updates.js", "assets/yurlaps-logo.png")) {
+          foreach ($file in @("quickrace.html", "quickrace.js", "auth.js", "i18n.js", "sounds.js", "updates.js", "assets/yurlaps-logo.png")) {
             if (-not (Test-Path "desktop\engine\_internal\app\static\$file")) {
               throw "UI web $file tidak ikut dibundel"
             }
@@ -228,7 +234,33 @@ jobs:
           if (-not (Test-Path "desktop\engine\_internal\vendor\win\wdi-simple.exe")) {
             throw "wdi-simple.exe tidak ikut dibundel ke mesin"
           }
-          Write-Host "OK: UI dan wdi-simple ada di dalam bundel mesin"
+          $internal = "desktop\engine\_internal"
+          foreach ($asset in @("kokoro-v1.0.int8.onnx", "voices-v1.0.bin")) {
+            if (-not (Test-Path (Join-Path $internal "app\tts_voices\$asset"))) {
+              throw "Aset Kokoro $asset tidak ikut dibundel ke mesin"
+            }
+          }
+          if (-not (Get-ChildItem $internal -Recurse -File -Filter "espeak-ng.dll" | Select-Object -First 1)) {
+            throw "espeak-ng.dll tidak ikut dibundel ke mesin"
+          }
+          $enDict = Get-ChildItem $internal -Recurse -File -Filter "en_dict" |
+            Where-Object { $_.FullName -match "espeak-ng-data" } | Select-Object -First 1
+          if (-not $enDict) {
+            throw "Data bahasa eSpeak NG (en_dict) tidak ikut dibundel ke mesin"
+          }
+          $ortFiles = Get-ChildItem $internal -Recurse -File |
+            Where-Object { $_.Name -match "^onnxruntime.*\.(pyd|dll)$" }
+          if (-not ($ortFiles | Where-Object { $_.Extension -eq ".pyd" } | Select-Object -First 1)) {
+            throw "Binding Python onnxruntime (.pyd) tidak ikut dibundel ke mesin"
+          }
+          if (-not ($ortFiles | Where-Object { $_.Extension -eq ".dll" } | Select-Object -First 1)) {
+            throw "DLL onnxruntime tidak ikut dibundel ke mesin"
+          }
+          if (-not (Get-ChildItem $internal -Recurse -Directory |
+              Where-Object { $_.Name -match "^kokoro[_-]onnx-.*\.dist-info$" } | Select-Object -First 1)) {
+            throw "Metadata paket kokoro_onnx tidak ikut dibundel ke mesin"
+          }
+          Write-Host "OK: UI, wdi-simple, dan runtime Kokoro ada di dalam bundel mesin"
 
       - name: Uji perintah status driver mesin
         working-directory: ${{ steps.detect.outputs.root }}
@@ -257,6 +289,10 @@ jobs:
           # Exit code 3 normal di runner tanpa hardware. Setelah kontrak
           # divalidasi, jangan biarkan $LASTEXITCODE mewarnai status step.
           exit 0
+
+      - name: Uji sintesis Kokoro TTS di mesin
+        working-directory: ${{ steps.detect.outputs.root }}
+        run: python tools/smoke_kokoro.py --engine desktop/engine/YurLapsEngine.exe
 
       - name: Uji mesin mengirim port (protokol ke Electron)
         working-directory: ${{ steps.detect.outputs.root }}

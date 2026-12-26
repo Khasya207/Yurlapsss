@@ -53,6 +53,7 @@ class RecoveryImportTests(unittest.TestCase):
         self.store.lock = OrderedLock()
         handler = object.__new__(make_handler(ctx))
         handler.path = '/api/cloud/status'
+        handler._host_ok = lambda: True
         handler._cloud_local = lambda: True
         handler._origin_ok = lambda: True
         handler._token_ok = lambda qs: True

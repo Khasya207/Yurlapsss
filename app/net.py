@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import socket
+from urllib.parse import quote
 
 
 def _is_private(ip: str) -> bool:
@@ -43,5 +44,5 @@ def lan_ips() -> list[str]:
 
 
 def lan_urls(port: int, token: str = "") -> list[str]:
-    suffix = f"/?t={token}" if token else "/"
+    suffix = f"/#t={quote(token, safe='')}" if token else "/"
     return [f"http://{ip}:{port}{suffix}" for ip in lan_ips()]

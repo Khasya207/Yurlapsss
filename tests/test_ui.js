@@ -40,7 +40,7 @@ function element(tag='div'){
   get(){const cls=el.className?` class="${el.className}"`:'';const uid=el.dataset&&el.dataset.uid?` data-uid="${el.dataset.uid}"`:'';return `<${tag}${cls}${uid}>${el.innerHTML}</${tag}>`;}});
  return el;
 }
-function harness(settings={}){
+function harness(settings={},options={}){
  const nodes=new Map(),intervals=[],spoken=[],tones=[],requests=[],sources=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
  class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
@@ -48,6 +48,7 @@ function harness(settings={}){
  const context={console,URLSearchParams,Map,Set,Date,Promise,Number,Math,Error,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
   document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},setInterval(fn){intervals.push(fn);},setTimeout(fn){return 1;},clearInterval(){},clearTimeout(){}};
  context.window={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:context.SpeechSynthesisUtterance,speechSynthesis:{getVoices:()=>[],speak:u=>spoken.push(u)},YurLapsUI:{api:async(url,body)=>{requests.push([url,body]);return url==='/api/sound/settings'?{settings}:{race:{session_id:'warmup',events:[]}};}}};
+ if(options.auth)context.window.YurLapsAuth=options.auth;
  context.speechSynthesis=context.window.speechSynthesis;
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
  const drain=()=>{let n=0;while(n<spoken.length){const utterance=spoken[n++];if(!utterance._ended){utterance._ended=true;utterance.onend();}}return spoken.map(u=>u.text);};
@@ -345,11 +346,36 @@ test('Kokoro TTS renders English voices, plays cached WAVs, and switches the sav
  h.audioCreated[1].onended();
  await settleLong();
  assert.ok(h.revoked.length>=2);
- h.nodes.get('soundTest').handlers.click();
+ h.nodes.get('soundTestTts').handlers.click();
  await settleLong();
  assert.equal(h.ttsRequests.length,2);
  assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),
   {text:'YurLaps sound test',language:'en-US',voice:'am_michael'});
+});
+test('sound tests are separate: passing beep, ignored beep, countdown, horn, and TTS',async()=>{
+ const h=kokoroHarness();await settleLong();
+ const runs=()=>h.audioCreated.length;
+ h.nodes.get('soundTestPassing').handlers.click();
+ assert.equal(h.tones.length,1);assert.equal(h.tones[0].frequency.value,1450);
+ assert.equal(h.ttsRequests.length,0);assert.equal(runs(),0);
+ h.nodes.get('soundTestIgnore').handlers.click();
+ assert.equal(h.tones.length,2);assert.equal(h.tones[1].frequency.value,520);
+ assert.equal(h.ttsRequests.length,0);assert.equal(runs(),0);
+ h.nodes.get('soundTestHorn').handlers.click();
+ assert.equal(runs(),1);assert.match(h.audioCreated[0].src,/air-horn\.mp3$/);
+ assert.equal(h.tones.length,2);assert.equal(h.ttsRequests.length,0);
+ h.nodes.get('soundTestTts').handlers.click();
+ await settleLong();
+ assert.equal(h.ttsRequests.length,1);assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
+ assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'YurLaps sound test',language:'en-US',voice:'af_heart'});
+ assert.equal(runs(),2);assert.equal(h.tones.length,2);
+ h.audioCreated[1].onended();
+ await settleLong();
+ h.nodes.get('soundTestCountdown').handlers.click();
+ await settleLong();
+ assert.equal(h.tones.length,3);assert.equal(h.tones[2].frequency.value,650+3*28);
+ assert.equal(h.ttsRequests.length,2);
+ assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),{text:'three',language:'en-US',voice:'af_heart'});
 });
 test('Kokoro failure falls back to English browser speech and legacy settings stay English',async()=>{
  let calls=0;
@@ -390,10 +416,15 @@ test('Kokoro unavailable status is plain and never unlocks another TTS language'
  assert.equal(h.nodes.get('soundVoice').value,'af_heart');
  assert.equal(h.nodes.get('soundVoice').disabled,false);
 });
-test('sound page exposes Kokoro voice controls without Piper management',()=>{
+test('sound page exposes separate sound tests and Kokoro voice controls without Piper management',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const id of ['kokoroStatus','soundVoice','soundLanguage','soundTest','soundAudioState','soundSaved'])
+ for(const id of ['kokoroStatus','soundVoice','soundLanguage','soundTestPassing','soundTestIgnore',
+   'soundTestCountdown','soundTestHorn','soundTestTts','soundAudioState','soundSaved'])
   assert.match(html,new RegExp(`id="${id}"`));
+ assert.doesNotMatch(html,/id="soundTest"/);
+ assert.match(html,/Beep passing/);
+ assert.match(html,/Beep diabaikan/);
+ assert.match(html,/Horn GO/);
  assert.match(html,/Voice Kokoro/);
  assert.match(html,/Kokoro TTS lokal/);
  assert.match(html,/id="soundLanguage"[^>]*readonly/);
@@ -410,21 +441,28 @@ test('practice flattens session drivers and uses immutable names, real top speed
  const rows=p.practiceRows(session);assert.equal(rows[0].name,'Irul');assert.equal(rows[0].topSpeed,26.4);assert.equal(rows[0].top3,null);assert.equal(rows[0].laps,2);
  session.drivers[0].laps_ms.push(9000);assert.equal(p.practiceRows(session)[0].top3,10000);
 });
-test('signal quality renders as a percent score and RSSI never becomes one',()=>{
- const p=pure(['signalInfo','signalCell','noiseStability','numeric'],{esc:s=>String(s==null?'':s)});
- assert.match(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),/80%/);
- assert.match(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),/signal-score good/);
- assert.match(p.signalCell({signal:{percent:0,label:'Buruk',level:'bad'}}),/>0%</);
- assert.equal(p.signalCell({signal:{percent:null}}),'—');
- assert.equal(p.signalCell({rssi:-25,hit_count:6}),'—','RSSI tidak boleh menjadi persentase');
+test('signal quality renders decoder dB values and never a percent score',()=>{
+ const p=pure(['finiteDb','signalInfo','signalDb','dbText','signalCell','noiseStability','numeric'],{esc:s=>String(s==null?'':s)});
+ const mer={signal:{mer_db:24,rssi_dbfs:-40,snr_db:25,noise_dbfs:-65,label:'Sangat baik',level:'good'}};
+ assert.match(p.signalCell(mer),/MER 24\.0 dB/);
+ assert.match(p.signalCell(mer),/signal-score good/);
+ assert.match(p.signalCell({signal:{snr_db:26,label:'Sangat baik',level:'good'}}),/SNR 26\.0 dB/);
+ assert.match(p.signalCell({signal:{rssi_dbfs:-41,label:'—',level:'unknown'}}),/RSSI -41\.0 dBFS/);
+ assert.match(p.signalCell({rssi:-25,hit_count:6}),/RSSI -25\.0 dBFS/,'raw RSSI fallback stays in dBFS');
+ assert.doesNotMatch(p.signalCell(mer),/%/);
+ assert.equal(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),'—','legacy percent is never shown');
+ assert.equal(p.signalCell({signal:null}),'—');
  assert.equal(p.noiseStability([-70,-69,-70]),'Stabil');
  assert.equal(p.noiseStability([-70,-61,-69]),'Berubah');
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const id of ['decSignal','decSignalLabel','decSignalSource','decSignalBar','decNoise','decNoiseStable','decGainState','gainHealth'])
+ for(const id of ['decSignal','decSignalLabel','decSignalSource','decRssi','decMer','decSnr','decNoise','decNoiseStable','decGainState','gainHealth'])
   assert.match(html,new RegExp(`id="${id}"`));
+ assert.doesNotMatch(html,/id="decSignalBar"/);
+ assert.doesNotMatch(html,/signal-meter"><i id="decSignal/);
  assert.match(html,/Kualitas sinyal/);
- assert.doesNotMatch(html,/Sinyal penerima <span>dBFS/);
- assert.doesNotMatch(html,/RSSI/);
+ assert.match(html,/<span>RSSI<\/span>/);
+ assert.match(html,/<span>MER<\/span>/);
+ assert.match(html,/<span>SNR<\/span>/);
 });
 test('decoder overview keeps technical diagnostics behind optional details',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
@@ -434,10 +472,10 @@ test('decoder overview keeps technical diagnostics behind optional details',()=>
  const detailsEnd=html.indexOf('</details>',detailsStart);
  assert.ok(detailsEnd>detailsStart);
  const details=html.slice(detailsStart,detailsEnd);
- for(const id of ['decSignalSource','decNoise','decNoiseStable','decDiagnostic',
+ for(const id of ['decSignalSource','decRssi','decMer','decSnr','decNoise','decNoiseStable','decDiagnostic',
    'decSelectedSerial','driverService','noiseChart','decTimingBody'])
   assert.ok(details.includes(`id="${id}"`),`${id} lives inside optional details`);
- for(const id of ['decLed','decSignal','decSignalLabel','decSignalBar','decGain',
+ for(const id of ['decLed','decSignal','decSignalLabel','decGain',
    'decGainState','decRate'])
   assert.ok(html.includes(`id="${id}"`)&&!details.includes(`id="${id}"`),`${id} stays in the plain overview`);
  const logBody=html.indexOf('id="decLogBody"');
@@ -454,16 +492,16 @@ test('decoder overview keeps technical diagnostics behind optional details',()=>
  assert.match(card,/id="btnDriverInstall"[^>]*hidden/);
  assert.doesNotMatch(card,/id="driverService"/);
 });
-test('race log shows the signal score instead of an RSSI column',async()=>{
+test('race log shows the dB signal instead of a percent column',async()=>{
  const h=appHarness({log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,
-  signal:{percent:75,label:'Baik',level:'good'},hit_count:6,dur_us:90000,decoder_timecode:1234}]});
+  signal:{mer_db:18,rssi_dbfs:-42,snr_db:20,noise_dbfs:-62,label:'Baik',level:'good'},hit_count:6,dur_us:90000,decoder_timecode:1234}]});
  for(let i=0;i<12;i++)await settle();
  const html=h.nodes.get('pLog').innerHTML;
+ const main=html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'));
  assert.match(html,/Sinyal/);
- assert.match(html,/75%/);
- assert.match(html,/signal-score good/);
- assert.doesNotMatch(html,/RSSI/);
- assert.doesNotMatch(html,/-25\.0/);
+ assert.match(main,/MER 18\.0 dB/);
+ assert.match(main,/signal-score good/);
+ assert.doesNotMatch(main,/%/);
 });
 test('race controls enforce finish then explicit reset and lock paused settings',()=>{
  const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
@@ -517,7 +555,9 @@ function appHarness(overrides={},options={}){
   return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
- context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};vm.createContext(context);vm.runInContext(options.source||quick,context);
+ context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};
+ if(options.auth)context.window.YurLapsAuth=options.auth;
+ vm.createContext(context);vm.runInContext(options.source||quick,context);
  return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
@@ -877,6 +917,169 @@ test('Event Sesi stored stages expose per-driver lap drilldown without exposing 
  assert.equal(h.nodes.get('toast').textContent,
   'Lap tersimpan tersedia setelah sesi disimpan');
  assert.equal(h.stageLapCalls.length,1,'active/review stages never fetch stored laps');
+});
+test('Event timing tower and standings rows open per-driver lap and stats detail',async()=>{
+ const entry=(id,nick,name,transponder)=>({id,class_id:'c1',name,nick,transponder,status:'checked_in'});
+ const event={id:'ev-lap',name:'GS Autowork Event',status:'running',results_state:'live',
+  classes:[{id:'c1',name:'1/10 Buggy'}],
+  entries:[entry('e1','Irul','Driver One','101'),entry('e2','Budi','Driver Two','102')],
+  format:{phases:[
+   {id:'q-phase',kind:'qualifying',name:'Kualifikasi',enabled:false,sessions:1,
+    groups:{count:1,min:1},points:{winner:0,dnq_mode:'last'},drop:{worst:0},
+    seed:{tiebreak:['points']},rank:'result',start_mode:'grid',stagger_gap_ms:10000},
+   {id:'f-phase',kind:'final',name:'Final',enabled:true,sessions:1,
+    groups:{count:1,min:1},points:{winner:0,dnq_mode:'last'},drop:{worst:0},
+    seed:{tiebreak:['best_finish','best_finish_time']},rank:'result',start_mode:'grid',
+    stagger_gap_ms:10000,bump_up:{enabled:false}}
+  ]},
+  stages:[
+   {id:'st-final',phase_id:'f-phase',kind:'final',round:1,group:'A',sequence:1,
+    class_id:'c1',name:'Final A',status:'saved',entry_ids:['e1','e2']},
+   {id:'st-review',phase_id:'f-phase',kind:'final',round:1,group:'A',sequence:1,
+    class_id:'c1',name:'Final A',status:'review',entry_ids:['e1','e2']}
+  ]};
+ const results=[{stage_id:'st-final',rows:[
+  {entry_id:'e1',position:1,scored_position:1,status:'FIN',classification:'FIN',points:0,
+   dropped:false,best_ms:10000,total_ms:45750,laps:4,top3_ms:10100,top5_ms:null,
+   consecutive_ms:null,consecutive5_ms:null},
+  {entry_id:'e2',position:2,scored_position:2,status:'FIN',classification:'FIN',points:2,
+   dropped:false,best_ms:11000,total_ms:46300,laps:4,top3_ms:11433,top5_ms:null,
+   consecutive_ms:11433,consecutive5_ms:null}
+ ]}];
+ const summary=(row)=>healthRound(row);
+ function healthRound(row){
+  return {entry_id:row.entry_id,class_id:'c1',phase_id:'f-phase',position:row.position,
+   points:row.points,dropped:0,best_lap:row.best_ms,total_ms:row.total_ms,laps:row.laps,
+   wins:row.position===1?1:0,best_finish:row.position,best_finish_time:row.total_ms,
+   results:[{stage_id:'st-final',round:1,group:'A',stage_name:'Final A',kind:'final',
+    position:row.position,scored_position:row.scored_position,status:'FIN',
+    points:row.points,best_ms:row.best_ms,total_ms:row.total_ms,laps:row.laps,
+    top3_ms:row.top3_ms,dropped:false}]};
+ }
+ const board=[
+  {uid:'e1',name:'Driver One',nick:'Irul',no:1,pos:1,
+   laps:[10000,10250,15000,10500],
+   lap_meta:[{id:1,source:'decoder',valid:true,reviewed:false},
+             {id:2,source:'decoder',valid:true,reviewed:true},
+             {id:3,source:'estimated',valid:false,reviewed:false},
+             {id:4,source:'decoder',valid:true,reviewed:false}],
+   n_lap:4,real_laps:3,synthetic_laps:1,best_ms:10000,total_ms:45750,
+   top3_ms:10100,top5_ms:null,consecutive_ms:null,consecutive5_ms:null,
+   result_status:'FIN',classification:'FIN',points:10,dropped:false},
+  {uid:'e2',name:'Driver Two',nick:'Budi',no:2,pos:2,
+   laps:[12000,11500,11800,11000],
+   lap_meta:[{id:5,source:'decoder',valid:true,reviewed:false},
+             {id:6,source:'decoder',valid:true,reviewed:false},
+             {id:7,source:'decoder',valid:true,reviewed:false},
+             {id:8,source:'decoder',valid:true,reviewed:false}],
+   n_lap:4,real_laps:4,synthetic_laps:0,best_ms:null,total_ms:null,
+   top3_ms:null,top5_ms:null,consecutive_ms:null,consecutive5_ms:null,
+   result_status:'FIN',classification:'FIN',points:8,dropped:false}
+ ];
+ const stageLaps={ok:true,laps:[
+  {id:1,entry_id:'e1',lap_no:1,lap_ms:10000,source:'decoder',valid:1,reviewed:0},
+  {id:2,entry_id:'e1',lap_no:2,lap_ms:10250,source:'decoder',valid:1,reviewed:1},
+  {id:3,entry_id:'e1',lap_no:3,lap_ms:15000,source:'estimated',valid:0,reviewed:0},
+  {id:4,entry_id:'e1',lap_no:4,lap_ms:10500,source:'decoder',valid:1,reviewed:0},
+  {id:5,entry_id:'e2',lap_no:1,lap_ms:12000,source:'decoder',valid:1,reviewed:0},
+  {id:6,entry_id:'e2',lap_no:2,lap_ms:11500,source:'decoder',valid:1,reviewed:0},
+  {id:7,entry_id:'e2',lap_no:3,lap_ms:11800,source:'decoder',valid:1,reviewed:0},
+  {id:8,entry_id:'e2',lap_no:4,lap_ms:11000,source:'decoder',valid:1,reviewed:0}
+ ],board,warnings:[],can_correct:true,can_undo:false,reason:''};
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__EVENT_LAP_DETAIL_TEST__={DATA,renderEventTiming,renderEventStandings,handleEventClick,handleEventKeydown};\n})();');
+ const h=appHarness({},{source,stageLaps});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__EVENT_LAP_DETAIL_TEST__;
+ Object.assign(api.DATA,{eventCurrent:event,eventResults:results,
+  eventStandings:results[0].rows.map(summary),eventQualifying:[],
+  activeEvent:null,eventTab:'timing',eventTimingStage:'st-final',eventTimingRenderKey:''});
+ api.renderEventTiming(true);
+ let timing=h.nodes.get('eventTab-timing').innerHTML;
+ assert.match(timing,/data-ev-sesi-stage="st-final" data-ev-sesi-entry="e1"/);
+ assert.match(timing,/class="tower-row row" role="button" tabindex="0"/);
+ assert.match(timing,/data-ev-sesi-entry="e2"/);
+ assert.match(timing,/Rata3/);
+ assert.match(timing,/10\.100/);
+ assert.match(timing,/11\.433/);
+ assert.match(timing,/11\.000/);
+
+ api.DATA.eventTimingStage='st-review';
+ api.DATA.eventTimingRenderKey='';
+ api.renderEventTiming(true);
+ timing=h.nodes.get('eventTab-timing').innerHTML;
+ assert.doesNotMatch(timing,/data-ev-sesi-entry/);
+
+ api.DATA.eventTimingStage='st-final';
+ api.DATA.eventTimingRenderKey='';
+ api.renderEventTiming(true);
+ const click=dataset=>api.handleEventClick({target:{closest:()=>({dataset})}});
+ click({evSesiStage:'st-final',evSesiEntry:'e1'});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.stageLapCalls.length,1);
+ assert.match(h.stageLapCalls[0],/^\/api\/event\/stage-laps\?event_id=ev-lap&stage_id=st-final$/);
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,false);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/Irul/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/TP 101/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/4 lap/);
+ assert.match(h.nodes.get('sesiLapsSummary').innerHTML,/Best 10\.000/);
+ const metaHtml=h.nodes.get('sesiLapsMeta').innerHTML;
+ assert.match(metaHtml,/Status <b>FIN<\/b>/);
+ assert.match(metaHtml,/Klasifikasi <b>FIN<\/b>/);
+ assert.match(metaHtml,/Poin <b>10<\/b>/);
+ const statsHtml=h.nodes.get('sesiLapsStats').innerHTML;
+ assert.match(statsHtml,/data-lap-stat="best"><span>Best<\/span><b>10\.000<\/b>/);
+ assert.match(statsHtml,/data-lap-stat="total"><span>Total<\/span><b>45\.750<\/b>/);
+ assert.match(statsHtml,/data-lap-stat="top3"><span>Top 3<\/span><b>10\.100<\/b>/);
+ assert.match(statsHtml,/data-lap-stat="consecutive"><span>3 lap berurutan<\/span><b>—<\/b>/);
+ assert.match(statsHtml,/data-lap-stat="average"><span>Rata-rata<\/span><b>11\.438<\/b>/);
+ const rows=h.nodes.get('sesiLapsRows').innerHTML;
+ assert.ok(!rows.includes('Δ best'),'table header carries the delta label');
+ assert.match(rows,/class="num delta"/);
+ assert.match(rows,/<td>L1<\/td>\s*<td class="num best">10\.000<\/td>\s*<td class="num delta">Best<\/td>/);
+ assert.match(rows,/<td>L2<\/td>\s*<td class="num">10\.250<\/td>\s*<td class="num delta">\+0\.250<\/td>/);
+ assert.match(rows,/<tr class="est-row">\s*<td>L3<\/td>\s*<td class="num">15\.000<\/td>\s*<td class="num delta">—<\/td>/);
+ assert.match(rows,/<td>L4<\/td>\s*<td class="num">10\.500<\/td>\s*<td class="num delta">\+0\.500<\/td>/);
+ assert.ok(rows.includes('<td>Ya</td>')&&rows.includes('<td>Tidak</td>'));
+ assert.ok(rows.includes('>Sudah<')&&rows.includes('>Belum<'));
+ h.nodes.get('sesiLapsClose').onclick();
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,true);
+
+ // Keyboard activation on row/table targets opens the same detail; typing in
+ // controls and pressing Enter inside a button is never hijacked.
+ const keyTarget=(dataset,blocked=false)=>({
+  dataset,preventDefault(){},closest:sel=>blocked?{}:(sel==='[data-ev-sesi-entry]'?{dataset}:null)});
+ api.handleEventKeydown({key:'Enter',preventDefault(){},target:keyTarget({evSesiStage:'st-final',evSesiEntry:'e2'})});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,false);
+ assert.equal(h.stageLapCalls.length,1,'cached board serves keyboard detail');
+ assert.equal(h.nodes.get('sesiLapsTitle').textContent,'Lap tersimpan · Budi');
+ const budiStats=h.nodes.get('sesiLapsStats').innerHTML;
+ assert.match(budiStats,/data-lap-stat="best"><span>Best<\/span><b>11\.000<\/b>/);
+ assert.match(budiStats,/data-lap-stat="total"><span>Total<\/span><b>46\.300<\/b>/);
+ assert.match(budiStats,/data-lap-stat="top3"><span>Top 3<\/span><b>11\.433<\/b>/);
+ assert.match(budiStats,/data-lap-stat="consecutive"><span>3 lap berurutan<\/span><b>11\.433<\/b>/);
+ assert.match(budiStats,/data-lap-stat="average"><span>Rata-rata<\/span><b>11\.575<\/b>/);
+ assert.match(h.nodes.get('sesiLapsRows').innerHTML,/\+1\.000/);
+ h.nodes.get('sesiLapsClose').onclick();
+ api.handleEventKeydown({key:'Enter',preventDefault(){},target:keyTarget({evSesiStage:'st-final',evSesiEntry:'e1'},true)});
+ api.handleEventKeydown({key:' ',preventDefault(){},target:keyTarget({evSesiStage:'st-final',evSesiEntry:'e1'})});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('sesiLapsTitle').textContent,'Lap tersimpan · Irul');
+ h.nodes.get('sesiLapsClose').onclick();
+
+ Object.assign(api.DATA,{eventTab:'klasemen',
+  eventStandingsView:{classId:'c1',qualifyingOpen:false,blocks:{}}});
+ api.renderEventStandings();
+ const standings=h.nodes.get('eventTab-klasemen').innerHTML;
+ assert.match(standings,/Klik baris driver untuk melihat lap dan statistik\./);
+ assert.match(standings,/class="[^"]*ev-lap-row[^"]*" data-ev-sesi-stage="st-final" data-ev-sesi-entry="e1"/);
+ assert.match(standings,/data-ev-sesi-stage="st-final" data-ev-sesi-entry="e2"/);
+ assert.match(standings,/data-ev-std-open-stage="st-final"/);
+ click({evSesiStage:'st-final',evSesiEntry:'e2'});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(h.nodes.get('modalSesiLaps').hidden,false);
+ assert.equal(h.nodes.get('sesiLapsTitle').textContent,'Lap tersimpan · Budi');
+ assert.equal(h.stageLapCalls.length,1,'standings row reuses the cached stage board');
 });
 test('finishing with an unresolved warning does not auto-open the save dialog',async()=>{
  const warning={uid:'u1',name:'One',no:1,index:3,lap:4,lap_id:'7',kind:'long',
@@ -1652,13 +1855,13 @@ test('club refresh respects every modal and the shell exposes safe recovery',()=
  assert.match(preload,/refocus: \(\) => ipcRenderer\.send\('yurlaps:refocus'\)/);
 });
 
-function i18nHarness(fetchImpl){
+function i18nHarness(fetchImpl, extraWindow={}){
  const selects=[element('select'),element('select')];
  const requests=[],reloads=[],toasts=[];
  const context={console,Object,Array,String,Number,RegExp,Promise,Error,JSON,URLSearchParams,
   encodeURIComponent,decodeURIComponent,
   document:{querySelectorAll:sel=>sel==='select[data-ui-language]'?selects:[],documentElement:{},title:'YurLaps',body:null},
-  window:{location:{search:'?t=abc',reload(){reloads.push(true);}},YurLapsUI:{toast:text=>toasts.push(text)}},
+  window:Object.assign({location:{search:'',reload(){reloads.push(true);}},YurLapsUI:{toast:text=>toasts.push(text)}},extraWindow),
   fetch:fetchImpl||(async(url,options)=>{requests.push([url,options]);return {ok:true,json:async()=>({ok:true})};}),
   module:{exports:{}}};
  context.window.window=context.window;context.window.document=context.document;
@@ -1693,7 +1896,7 @@ test('i18n selectors bind everywhere, save once and reload',async()=>{
  h.selects[0].handlers.change();
  await settle();
  assert.equal(h.requests.length,1);
- assert.equal(h.requests[0][0],'/api/settings?t=abc');
+ assert.equal(h.requests[0][0],'/api/settings');
  assert.deepEqual(JSON.parse(h.requests[0][1].body),{ui_language:'id'});
  assert.equal(h.reloads.length,1);
 });
@@ -2190,4 +2393,145 @@ test('i18n translates Championship sort, chips and tie-break strings',()=>{
   assert.equal(h.i18n.translate(source),translated,source);
   assert.doesNotMatch(translated,/\b(Championship|terbit|tertaut|kelas|posisi|tie-breaker memakai|dihitung|Poin posisi|Tabel poin|Pemimpin|menurun|menaik|Perubahan|Panggilan|Klasemen)\b/,source);
  }
+});
+
+function authHarness({hash='',search='',pathname='/',fetchImpl}={}){
+ const requests=[],replaced=[];
+ const location={pathname,hash,search};
+ const window={location,history:{replaceState(_state,_title,url){
+  replaced.push(url);
+  const next=new URL(url,'http://127.0.0.1');
+  location.pathname=next.pathname;location.search=next.search;location.hash=next.hash;
+ }},fetch:fetchImpl};
+ window.window=window;
+ const context={console,URLSearchParams,Promise,JSON,Object,String,encodeURIComponent,window};
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'auth.js'),'utf8'),context);
+ return {window,auth:window.YurLapsAuth,requests,replaced,location};
+}
+test('auth exchanges the fragment token for a session cookie and strips it from the URL',async()=>{
+ const requests=[];
+ const h=authHarness({hash:'#t=abc%2F123',search:'?x=1&t=legacy&y=2',
+  fetchImpl:async(url,init)=>{requests.push([url,init]);return {ok:true};}});
+ assert.equal(h.auth.tokenPresent,true);
+ assert.deepEqual(h.replaced,['/?x=1&y=2']);
+ assert.equal(h.location.hash,'');
+ assert.equal(h.location.search,'?x=1&y=2');
+ assert.equal(await h.auth.ready,true);
+ assert.equal(h.auth.exchanged,true);
+ assert.equal(requests.length,1);
+ assert.equal(requests[0][0],'/api/session');
+ assert.equal(requests[0][1].method,'POST');
+ assert.equal(requests[0][1].credentials,'same-origin');
+ assert.equal(requests[0][1].headers['Content-Type'],'application/json');
+ assert.deepEqual(JSON.parse(requests[0][1].body),{token:'abc/123'});
+});
+test('auth accepts a legacy query token when no fragment token is present',async()=>{
+ const requests=[];
+ const h=authHarness({hash:'#section',search:'?t=old+token',
+  fetchImpl:async(url,init)=>{requests.push([url,init]);return {ok:true};}});
+ assert.deepEqual(h.replaced,['/#section']);
+ assert.equal(await h.auth.ready,true);
+ assert.deepEqual(JSON.parse(requests[0][1].body),{token:'old token'});
+});
+test('auth failure still resolves ready without claiming a session cookie',async()=>{
+ const h=authHarness({hash:'#t=bad',fetchImpl:async()=>{throw new Error('offline');}});
+ assert.equal(await h.auth.ready,true);
+ assert.equal(h.auth.exchanged,false);
+ assert.deepEqual(h.replaced,['/']);
+ const denied=authHarness({hash:'#t=bad',fetchImpl:async()=>({ok:false,status:403})});
+ assert.equal(await denied.auth.ready,true);
+ assert.equal(denied.auth.exchanged,false);
+});
+test('auth without a token leaves the URL alone and makes no API call',async()=>{
+ let calls=0;
+ const h=authHarness({hash:'#results',search:'?view=events',
+  fetchImpl:async()=>{calls++;return {ok:true};}});
+ assert.equal(h.auth.tokenPresent,false);
+ assert.equal(await h.auth.ready,true);
+ assert.equal(h.auth.exchanged,false);
+ assert.equal(calls,0);
+ assert.deepEqual(h.replaced,[]);
+ const empty=authHarness({search:'?t=',fetchImpl:async()=>{calls++;return {ok:true};}});
+ assert.equal(empty.auth.tokenPresent,false);
+ assert.equal(await empty.auth.ready,true);
+ assert.equal(calls,0);
+ assert.deepEqual(empty.replaced,['/']);
+});
+test('i18n waits for browser auth before reading or saving settings',async()=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const h=i18nHarness(undefined,{YurLapsAuth:{ready:gate}});
+ const booting=h.i18n.boot();
+ await settle();
+ assert.equal(h.requests.length,0);
+ release();
+ await booting;
+ assert.equal(h.requests.length,1);
+ assert.equal(h.requests[0][0],'/api/i18n');
+
+ let releaseSave;const saveGate=new Promise(resolve=>{releaseSave=resolve;});
+ const saver=i18nHarness(undefined,{YurLapsAuth:{ready:saveGate}});
+ const saving=saver.i18n.setLanguage('en');
+ await settle();
+ assert.equal(saver.requests.length,0);
+ releaseSave();
+ await saving;
+ assert.equal(saver.requests.length,1);
+ assert.equal(saver.requests[0][0],'/api/settings');
+ assert.equal(saver.reloads.length,1);
+});
+test('sounds waits for browser auth before loading settings and opening SSE',async()=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const h=harness({}, {auth:{ready:gate}});
+ await settle();
+ assert.equal(h.sources.length,0);
+ assert.equal(h.requests.length,0);
+ release();
+ await settle();
+ assert.equal(h.sources.length,1);
+ assert.ok(h.requests.some(r=>r[0]==='/api/sound/settings'));
+ assert.ok(!h.requests.some(r=>String(r[0]).includes('t=')));
+});
+test('quickrace waits for browser auth before bootstrapping API calls',async()=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const h=appHarness({}, {auth:{ready:gate}});
+ await settle();
+ assert.equal(h.calls.length,0);
+ release();
+ for(let i=0;i<12;i++)await settle();
+ assert.ok(h.calls.includes('/api/club/bootstrap'));
+});
+test('browser auth script loads before UI consumers and tokens stay out of query strings',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const authAt=html.indexOf('/static/auth.js');
+ assert.ok(authAt>=0);
+ assert.ok(authAt<html.indexOf('/static/i18n.js'));
+ assert.ok(html.indexOf('/static/i18n.js')<html.indexOf('/static/quickrace.js'));
+ const auth=fs.readFileSync(path.join(root,'auth.js'),'utf8');
+ assert.match(auth,/\/api\/session/);
+ assert.match(auth,/credentials: 'same-origin'/);
+ assert.match(auth,/history\.replaceState/);
+ for(const name of ['i18n.js','quickrace.js','sounds.js']){
+  const source=fs.readFileSync(path.join(root,name),'utf8');
+  assert.match(source,/YurLapsAuth/);
+  assert.doesNotMatch(source,/location\.search\)\.get\('t'\)/);
+  assert.doesNotMatch(source,/\?t=/);
+ }
+ assert.doesNotMatch(fs.readFileSync(path.join(root,'quickrace.js'),'utf8'),/ACCESS_QUERY/);
+ assert.doesNotMatch(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),/ACCESS_TOKEN/);
+});
+test('Electron passes the token in the fragment and header and blocks foreign navigation',()=>{
+ const main=fs.readFileSync(path.join(__dirname,'../desktop/src/main/index.js'),'utf8');
+ const smoke=fs.readFileSync(path.join(__dirname,'../desktop/test/smoke.js'),'utf8');
+ assert.match(main,/engineToken/);
+ assert.match(main,/#t=' \+ encodeURIComponent\(engineToken\)/);
+ assert.match(main,/headers\['X-YurLaps-Token'\] = engineToken/);
+ assert.match(main,/will-navigate/);
+ assert.match(main,/will-redirect/);
+ assert.match(main,/will-attach-webview/);
+ assert.match(main,/setWindowOpenHandler/);
+ assert.match(main,/isSafeExternalUrl/);
+ assert.doesNotMatch(main,/win\.loadURL\(engineUrl\)/);
+ assert.match(smoke,/access_token: smokeToken/);
+ assert.match(smoke,/#t=/);
+ assert.match(smoke,/YurLapsAuth\.ready/);
 });

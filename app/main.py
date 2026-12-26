@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import webbrowser
+from urllib.parse import quote
 
 
 def _safe_console() -> None:
@@ -191,7 +192,7 @@ class YurLaps:
             return
         for ip in ips:
             self.engine.log("info", f"Buka dari HP: http://{ip}:{port}"
-                                    + (f"/?t={self.cfg.access_token[:6]}…"
+                                    + (f"/#t={self.cfg.access_token[:6]}…"
                                        if self.cfg.access_token else ""))
         if os.name == "nt":
             self.engine.log("info", "Kalau HP tidak bisa membuka alamat di atas, "
@@ -408,8 +409,12 @@ def run_electron(args) -> int:
     _safe_console()
     app = YurLaps(args)
     host, port = app.start_electron()
-    print(json.dumps({"event": "ready", "host": host, "port": port,
-                      "version": APP_VERSION}), flush=True)
+    ready = {"event": "ready", "host": host, "port": port,
+             "version": APP_VERSION}
+    token = (app.cfg.access_token or "").strip()
+    if token:
+        ready["token"] = token
+    print(json.dumps(ready, ensure_ascii=False), flush=True)
 
     stop = threading.Event()
 
@@ -484,7 +489,7 @@ def main(argv=None) -> int:
 
     url = f"http://localhost:{port}"
     if app.cfg.access_token:
-        url += f"/?t={app.cfg.access_token}"
+        url += f"/#t={quote(app.cfg.access_token, safe='')}"
     print(f"\n  UI     : {url}")
     for ip in lan_ips():
         print(f"  LAN    : http://{ip}:{port}")

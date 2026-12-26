@@ -6,9 +6,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const API_BASE=(window.__YURLAPS_CFG__&&window.__YURLAPS_CFG__.base)||'';
-const ACCESS_TOKEN=(()=>{try{
-  return new URLSearchParams(window.location.search).get('t')||'';
-}catch(_){return '';}})();
 const TTS_LANGUAGE='en-US';
 const DEFAULT_VOICE='af_heart';
 const FALLBACK_VOICES=[
@@ -41,10 +38,15 @@ function api(path,body){
   if(ui&&typeof ui.api==='function')return ui.api(path,body);
   return Promise.reject(new Error('Layanan lokal tidak tersedia'));
 }
+function whenAuth(){
+  const auth=window.YurLapsAuth;
+  if(auth&&auth.ready&&typeof auth.ready.then==='function'){
+    return Promise.resolve(auth.ready).catch(()=>{});
+  }
+  return null;
+}
 function ttsUrl(path){
-  let url=API_BASE+path;
-  if(ACCESS_TOKEN)url+=(path.includes('?')?'&':'?')+'t='+encodeURIComponent(ACCESS_TOKEN);
-  return url;
+  return API_BASE+path;
 }
 function canonicalTtsLanguage(){
   return TTS_LANGUAGE;
@@ -94,7 +96,7 @@ function hornUrl(){return settings.horn_file==='custom'?'/api/sound/horn':'/stat
 function playHorn(){
   if(!settings.horn_enabled)return;
   try{
-    hornAudio=hornAudio||new Audio();
+    hornAudio=hornAudio||new window.Audio();
     hornAudio.src=hornUrl();hornAudio.currentTime=0;
     hornAudio.volume=Math.max(0,Math.min(1,Number(settings.beep_volume)||.6));
     const p=hornAudio.play();
@@ -152,7 +154,7 @@ function fetchKokoroBlob(job,voiceId){
   if(typeof window.fetch!=='function')return Promise.reject(new Error('fetch unavailable'));
   const body={text:job.text,language:TTS_LANGUAGE};
   if(voiceId)body.voice=voiceId;
-  return window.fetch(ttsUrl('/api/tts/synthesize'),{
+  const run=()=>window.fetch(ttsUrl('/api/tts/synthesize'),{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   }).then(res=>{
     if(!res||!res.ok)throw new Error('Kokoro HTTP '+(res?res.status:'error'));
@@ -161,6 +163,8 @@ function fetchKokoroBlob(job,voiceId){
     if(!blob||!(Number(blob.size)>44))throw new Error('Kokoro audio kosong');
     return blob;
   });
+  const pending=whenAuth();
+  return pending?pending.then(run):run();
 }
 function stopCurrentAudio(){
   if(activeAudio){
@@ -382,10 +386,11 @@ function say(text){
   queue.push(job);
   drain();
 }
-function sayTest(){
-  beep(false);playHorn();
-  say(testPhrase());
-}
+function testPassingBeep(){beep(false);}
+function testIgnoredBeep(){beep(true);}
+function testCountdown(){countdownTone(3);say(countdownWords(3));}
+function testHorn(){playHorn();}
+function testSpeech(){say(testPhrase());}
 function enqueue(job){
   if(job?.type==='beep')beep(!!job.ignore);
   else if(job?.type==='horn')playHorn();
@@ -625,8 +630,17 @@ renderKokoroVoices();
 });
 const soundVoiceSelect=$('soundVoice');
 if(soundVoiceSelect&&soundVoiceSelect.addEventListener)soundVoiceSelect.addEventListener('change',saveSelectedVoice);
-const soundTest=$('soundTest');
-if(soundTest&&soundTest.addEventListener)soundTest.addEventListener('click',sayTest);
+const soundTests={
+  soundTestPassing:testPassingBeep,
+  soundTestIgnore:testIgnoredBeep,
+  soundTestCountdown:testCountdown,
+  soundTestHorn:testHorn,
+  soundTestTts:testSpeech,
+};
+for(const [id,handler] of Object.entries(soundTests)){
+  const button=$(id);
+  if(button&&button.addEventListener)button.addEventListener('click',handler);
+}
 const hornBuiltin=$('hornBuiltin');
 if(hornBuiltin&&hornBuiltin.addEventListener)hornBuiltin.addEventListener('click',()=>{settings.horn_file='builtin';save();renderSettings();});
 const hornFile=$('hornFile');
@@ -658,16 +672,19 @@ if(typeof document.addEventListener==='function'){
     if(!speaking&&queue.length)drain();
   });
 }
-const token=new URLSearchParams(window.location.search).get('t');
-const source=new EventSource('/api/events'+(token?'?t='+encodeURIComponent(token):''));
-source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){
-  if(!raceActive||(raceCfg.sound!==0&&raceCfg.sound!==false))beep(!e.result?.diterima);
-  practiceAnnouncement(e);
-}else if(e.kind==='event_practice_end'){
-  if(e.auto!==false&&settings.announce_time_up){
-    say(practiceEndPhrase());
-  }
-}}catch(_){}};
+let source=null;
+function connectEvents(){
+  if(typeof EventSource!=='function')return;
+  source=new EventSource('/api/events');
+  source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){
+    if(!raceActive||(raceCfg.sound!==0&&raceCfg.sound!==false))beep(!e.result?.diterima);
+    practiceAnnouncement(e);
+  }else if(e.kind==='event_practice_end'){
+    if(e.auto!==false&&settings.announce_time_up){
+      say(practiceEndPhrase());
+    }
+  }}catch(_){}};
+}
 let ready=false;
 const poll=async()=>{
   if(pollBusy)return;pollBusy=true;
@@ -677,8 +694,9 @@ const poll=async()=>{
     else processEvents(race,r.active_event);
   }catch(_){}finally{pollBusy=false;}
 };
-window.YurLapsSound={enqueue,say,sayTest,load,processEvents,refreshKokoroStatus};
+window.YurLapsSound={enqueue,say,testPassingBeep,testIgnoredBeep,testCountdown,testHorn,testSpeech,load,processEvents,refreshKokoroStatus};
 window.YurLapsEvents={race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);}};
-load().then(poll);
-setInterval(poll,250);
+const startSounds=()=>{connectEvents();load().then(poll);setInterval(poll,250);};
+const pendingAuth=whenAuth();
+if(pendingAuth)pendingAuth.then(startSounds);else startSounds();
 })();

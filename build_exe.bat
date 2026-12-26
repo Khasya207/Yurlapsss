@@ -21,6 +21,8 @@ python -m pip install -r requirements.txt pyinstaller
 if errorlevel 1 goto failed
 python tools\verifikasi_file.py
 if errorlevel 1 goto failed
+python tools\fetch_tts_assets.py
+if errorlevel 1 goto failed
 python -m PyInstaller --noconfirm --clean tools\engine.spec
 if errorlevel 1 goto failed
 pushd desktop

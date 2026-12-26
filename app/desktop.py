@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import time
 import webbrowser
+from urllib.parse import quote
 from pathlib import Path
 from typing import Optional
 
@@ -115,7 +116,7 @@ def run_desktop(args) -> int:
     _, port = app.start()
     entry = f"http://127.0.0.1:{port}/"
     if app.cfg.access_token:
-        entry += f"?t={app.cfg.access_token}"
+        entry += f"#t={quote(app.cfg.access_token, safe='')}"
 
     if getattr(args, "no_browser", False):
         print(f"YurLaps berjalan: {entry}")

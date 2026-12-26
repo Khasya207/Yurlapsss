@@ -16,6 +16,11 @@ data/
 # komponen pihak ketiga (diunduh saat build)
 vendor/
 
+# aset model/voice Kokoro diunduh saat build (tools/fetch_tts_assets.py)
+app/tts_voices/*.onnx
+app/tts_voices/*.bin
+app/tts_voices/*.part
+
 # dependensi & hasil build desktop (JANGAN diunggah — 500+ MB)
 node_modules/
 desktop/dist/

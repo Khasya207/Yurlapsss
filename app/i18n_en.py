@@ -215,7 +215,6 @@ PATTERNS: list[tuple[str, str]] = [
     (r"^Rekor( .+)?: (.+) · (.+)$", "Record{1}: {2} · {3}"),
     ('^(.+) · lebar loop ([0-9.,]+) m · min lap ([0-9.,]+) detik$', '{?1} · loop width {2} m · min lap {3} seconds'),
     ('^(.+) · lebar loop belum diisi · min lap ([0-9.,]+) detik$', '{?1} · loop width not set · min lap {2} seconds'),
-    (r"^Gain: (.+) · Level ([0-9]+)%$", "Gain: {1} · Level {2}%"),
     (r"^Gain: (.+)$", "Gain: {1}"),
     (r"^([0-9]+) ms$", "{1} ms"),
 
@@ -411,6 +410,8 @@ PATTERNS: list[tuple[str, str]] = [
     # Stage entries modal, generated stage names, and stage card meta
     (r"^Atur peserta · (.+)$", "Manage entrants · {?1}"),
     (r"^Buka (.+)$", "Open {?1}"),
+    (r"^Lihat lap dan statistik (.+)$",
+     "View laps and statistics for {?1}"),
     (r"^1 peserta dipilih$", "1 entrant selected"),
     (r"^([0-9]+) peserta dipilih$", "{1} entrants selected"),
     (r"^1 peserta dipilih · maksimal ([0-9]+)$",

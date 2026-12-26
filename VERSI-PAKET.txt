@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.2 (Electron)
-DIBUAT      : 2026-12-25
+PAKET       : 1.0.3 (Electron)
+DIBUAT      : 2026-12-26
 PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
@@ -13,6 +13,26 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.3
+---------------------
+* Sinyal decoder ditampilkan dalam satuan fisik: MER/SNR dalam dB dan
+  RSSI/noise dalam dBFS. Skor persen dihapus dari backend dan UI.
+* Status decoder jujur: "Decoder menerima data" hanya saat decoder
+  benar-benar mengirim data. Supervisor memakai backoff 5–60 detik saat
+  decoder gagal/tidak ada, bukan restart tiap 5 detik.
+* Tes suara dipecah menjadi lima tombol terpisah: beep passing, beep
+  diabaikan, countdown, horn GO, dan pengumuman TTS.
+* Build Windows menyertakan runtime Kokoro (`kokoro-onnx` + `onnxruntime`)
+  dan aset model/voice yang diunduh serta diverifikasi SHA-256 saat build,
+  sehingga TTS Kokoro lokal benar-benar aktif di installer Windows.
+* Hasil Event per driver dapat dibuka di desktop dan website untuk melihat
+  detail lap dan statistik lengkap. Event final lama dapat diisi `lap_details`
+  dan statistik pace lewat backfill terkendali (service-role, tercatat audit)
+  tanpa mengubah field hasil lain yang sudah terpublikasi.
+* Pengerasan login lokal: validasi Host/Origin, cookie sesi HttpOnly
+  SameSite, token bootstrap lewat fragmen URL, dan pembatasan navigasi
+  Electron.
 
 Yang berubah di 1.0.2
 ---------------------
@@ -89,19 +109,19 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.2-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.3-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.2-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.3-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.2-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-1.0.3-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.2-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.3-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.2-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-1.0.3-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

@@ -1229,6 +1229,107 @@ class EventPublishTests(unittest.TestCase):
         self.assertNotIn("transponder", str(event["published_stages"]))
         self.assertNotIn("account_id", str(event["published_best_laps"]))
 
+    def test_publish_projection_sanitizes_laps_and_derives_stats(self):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0]["sessions"] = 1
+        fmt["phases"][0]["drop"] = {"worst": 0}
+        event = _event(fmt, entries=3)
+        event["stages"] = build_stages(event)
+        stage = event["stages"][0]
+        stage["status"] = "saved"
+        rows = [
+            {**_result("e1", 1, best_ms=9000), "top3_ms": 9100},
+            _result("e2", 2, best_ms=10000),
+            _result("e3", 3, status="DNF", best_ms=10100),
+        ]
+        laps = [
+            # e1: five valid laps supplied out of order, plus excluded laps.
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 5,
+             "lap_ms": 9000, "source": "decoder", "valid": True,
+             "account_id": "acc1", "track_id": "trk1"},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 1,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 2,
+             "lap_ms": 11000, "source": "decoder", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 3,
+             "lap_ms": 12000, "source": "decoder", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 4,
+             "lap_ms": 9000, "source": "decoder", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 2,
+             "lap_ms": 5000, "source": "estimated", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 3,
+             "lap_ms": 100, "source": "decoder", "valid": False},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 4,
+             "lap_ms": 100, "source": "synthetic", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 0,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            {"entry_id": "e1", "stage_id": stage["id"], "lap_no": 6,
+             "lap_ms": 0, "source": "decoder", "valid": True},
+            # e2: an estimated lap in the middle breaks consecutive windows.
+            {"entry_id": "e2", "stage_id": stage["id"], "lap_no": 1,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            {"entry_id": "e2", "stage_id": stage["id"], "lap_no": 2,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            {"entry_id": "e2", "stage_id": stage["id"], "lap_no": 3,
+             "lap_ms": 5000, "source": "estimated", "valid": False},
+            {"entry_id": "e2", "stage_id": stage["id"], "lap_no": 4,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            {"entry_id": "e2", "stage_id": stage["id"], "lap_no": 5,
+             "lap_ms": 10000, "source": "decoder", "valid": True},
+            # e3: laps from another stage never attach to this result.
+            {"entry_id": "e3", "stage_id": "other-stage", "lap_no": 1,
+             "lap_ms": 8000, "source": "decoder", "valid": True},
+            # Malformed rows are ignored.
+            "bukan lap", None,
+            {"entry_id": "e3", "stage_id": stage["id"], "lap_no": "x",
+             "lap_ms": 9000, "source": "decoder", "valid": True},
+        ]
+        project_public_results(event, {stage["id"]: rows}, laps, final=True)
+        results = {row["entry_id"]: row
+                   for row in event["published_stages"][0]["results"]}
+        e1 = results["e1"]
+        self.assertEqual(e1["laps"], 5)
+        self.assertEqual(e1["lap_details"], [
+            {"lap_no": 1, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 2, "lap_ms": 11000, "source": "decoder"},
+            {"lap_no": 3, "lap_ms": 12000, "source": "decoder"},
+            {"lap_no": 4, "lap_ms": 9000, "source": "decoder"},
+            {"lap_no": 5, "lap_ms": 9000, "source": "decoder"},
+        ])
+        # Stored stats win when positive; missing stats derive from real laps.
+        self.assertEqual(e1["top3_ms"], 9100)
+        self.assertEqual(e1["top5_ms"], 10200)
+        self.assertEqual(e1["consecutive_ms"], 10000)
+        self.assertEqual(e1["consecutive5_ms"], 10200)
+        self.assertEqual([lap["lap_no"] for lap in e1["lap_details"]],
+                         [1, 2, 3, 4, 5])
+        for lap in e1["lap_details"]:
+            self.assertEqual(set(lap), {"lap_no", "lap_ms", "source"})
+
+        e2 = results["e2"]
+        self.assertEqual(e2["lap_details"], [
+            {"lap_no": 1, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 2, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 4, "lap_ms": 10000, "source": "decoder"},
+            {"lap_no": 5, "lap_ms": 10000, "source": "decoder"},
+        ])
+        self.assertEqual(e2["top3_ms"], 10000)
+        self.assertEqual(e2["top5_ms"], None)
+        self.assertEqual(e2["consecutive_ms"], None)
+        self.assertEqual(e2["consecutive5_ms"], None)
+
+        e3 = results["e3"]
+        self.assertEqual(e3["lap_details"], [])
+        self.assertIsNone(e3["top3_ms"])
+        self.assertIsNone(e3["top5_ms"])
+        self.assertIsNone(e3["consecutive_ms"])
+        self.assertIsNone(e3["consecutive5_ms"])
+        self.assertNotIn("account_id", str(event["published_stages"]))
+        self.assertNotIn("track_id", str(event["published_stages"]))
+        self.assertNotIn("estimated", str(event["published_stages"]))
+        self.assertNotIn("synthetic", str(event["published_stages"]))
+
     def test_publish_requires_a_saved_result(self):
         event = _event("3q3f", entries=2)
         event["stages"] = build_stages(event)

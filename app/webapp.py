@@ -16,6 +16,8 @@ import ipaddress
 import io
 import json
 import os
+import re
+import secrets
 import sys
 import mimetypes
 import base64
@@ -26,7 +28,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
 from .config import APP_VERSION, Config
 from .engine import Engine
@@ -47,6 +49,134 @@ def _event_lock_message(event) -> str:
     if isinstance(event, dict) and event.get("archived_at"):
         return "Event diarsipkan. Pulihkan dulu untuk mengubah."
     return "Event sudah dipublikasikan atau final"
+
+
+LOCAL_HOST_SUFFIXES = (".local", ".lan", ".home.arpa")
+_HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _parse_port(value: str):
+    if not value or not value.isascii() or not value.isdigit():
+        return None
+    try:
+        port = int(value, 10)
+    except ValueError:
+        return None
+    if 1 <= port <= 65535:
+        return port
+    return None
+
+
+def _hostname_allowed(hostname: str) -> bool:
+    if not hostname or len(hostname) > 253 or hostname.endswith("."):
+        return False
+    labels = hostname.split(".")
+    if any(not _HOST_LABEL.match(label) for label in labels):
+        return False
+    if hostname == "localhost" or len(labels) == 1:
+        return True
+    return any(hostname.endswith(suffix) and len(hostname) > len(suffix)
+               for suffix in LOCAL_HOST_SUFFIXES)
+
+
+def _parse_host_header(value: str):
+    """Parse and validate a Host authority.
+
+    Returns ``(hostname, port_or_None)`` with a canonical hostname, or
+    ``None`` for malformed values and public DNS names.  Only IP literals and
+    local/LAN hostnames are accepted: the local engine is never meant to be
+    exposed through a public hostname.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    if any(ch.isspace() for ch in value):
+        return None
+    if any(ch in value for ch in "/\\@?#"):
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end <= 1:
+            return None
+        literal, rest = value[1:end], value[end + 1:]
+        try:
+            address = ipaddress.ip_address(literal)
+        except ValueError:
+            return None
+        if address.version != 6:
+            return None
+        hostname = str(address)
+        port = None
+        if rest:
+            if not rest.startswith(":"):
+                return None
+            port = _parse_port(rest[1:])
+            if port is None:
+                return None
+        return hostname, port
+    if value.count(":") > 1:
+        return None
+    hostname, port = value, None
+    if ":" in value:
+        hostname, port_text = value.rsplit(":", 1)
+        port = _parse_port(port_text)
+        if port is None:
+            return None
+    if not hostname:
+        return None
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        hostname = hostname.lower()
+        if not _hostname_allowed(hostname):
+            return None
+    else:
+        if address.version != 4:
+            return None
+        hostname = str(address)
+    return hostname, port
+
+
+def _same_hostname(left: str, right: str) -> bool:
+    try:
+        return ipaddress.ip_address(left) == ipaddress.ip_address(right)
+    except ValueError:
+        return left.lower() == right.lower()
+
+
+def _origin_matches_host(origin: str, host) -> bool:
+    if host is None:
+        return False
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme != "http" or parts.username is not None or parts.password is not None:
+        return False
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return False
+    try:
+        origin_port = parts.port
+    except ValueError:
+        return False
+    if origin_port is not None and not (1 <= origin_port <= 65535):
+        return False
+    hostname = parts.hostname
+    if not hostname:
+        return False
+    if not _same_hostname(hostname, host[0]):
+        return False
+    return (origin_port if origin_port is not None else 80) == (
+        host[1] if host[1] is not None else 80)
+
+
+def _tokens_equal(supplied, expected) -> bool:
+    if not supplied or not expected:
+        return False
+    try:
+        return secrets.compare_digest(str(supplied).encode("utf-8"),
+                                      str(expected).encode("utf-8"))
+    except (TypeError, ValueError):
+        return False
 
 
 def _static_dir() -> Path:
@@ -759,15 +889,15 @@ def make_handler(ctx: AppContext):
                         or self.headers.get("X-StintLab-Token", "")
                         or self.headers.get("Authorization", "").replace("Bearer ", "")
                         or self._cookie_token())
-            return supplied == token
+            return _tokens_equal(supplied, token)
 
         def _cookie_token(self) -> str:
             """Token dari cookie sesi (dipasang lewat POST /api/session)."""
             raw = self.headers.get("Cookie", "") or ""
             for part in raw.split(";"):
                 k, _, v = part.strip().partition("=")
-                if k == "yurlaps_token":
-                    return v
+                if k == "yurlaps_token" and v:
+                    return unquote(v.strip())
             return ""
 
         def _send(self, code: int, body: bytes, ctype: str,
@@ -819,21 +949,46 @@ def make_handler(ctx: AppContext):
             except Exception:
                 return {}
 
-        def _origin_ok(self):
-            origin = self.headers.get("Origin")
-            return (not origin or origin == "http://" + self.headers.get("Host", "")) and \
-                self.headers.get("Sec-Fetch-Site") != "cross-site"
+        def _host_info(self):
+            values = self.headers.get_all("Host") or []
+            if len(values) != 1:
+                return None
+            return _parse_host_header(values[0])
+
+        def _host_ok(self) -> bool:
+            return self._host_info() is not None
+
+        def _origin_ok(self) -> bool:
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return False
+            origins = self.headers.get_all("Origin") or []
+            if len(origins) > 1:
+                return False
+            origin = origins[0] if origins else ""
+            host = self._host_info()
+            if host is None:
+                return False
+            if not origin:
+                return True
+            return _origin_matches_host(origin, host)
 
         def _cloud_local(self):
-            host = urlparse("http://" + self.headers.get("Host", "")).hostname
+            host = self._host_info()
             return ipaddress.ip_address(self.client_address[0]).is_loopback and \
-                host in ("localhost", "127.0.0.1", "::1") and self._origin_ok()
+                host is not None and \
+                host[0] in ("localhost", "127.0.0.1", "::1") and self._origin_ok()
 
         # -- routing ------------------------------------------------------
         def do_OPTIONS(self):
+            if not self._host_ok():
+                return self._err(403, "Host tidak diizinkan")
+            if not self._origin_ok():
+                return self._err(403, "Origin tidak diizinkan")
             self._send(204, b"", "text/plain")
 
         def do_GET(self):
+            if not self._host_ok():
+                return self._err(403, "Host tidak diizinkan")
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
@@ -852,6 +1007,13 @@ def make_handler(ctx: AppContext):
                     "started_at": ctx.start_time,
                 })
 
+            if path == "/api/session":
+                want = (cfg.access_token or "").strip()
+                return self._json({"ok": True, "required": bool(want)})
+
+            if path.startswith("/api/") and not self._token_ok(qs):
+                return self._err(401, "Token akses salah. Buka URL dengan ?t=<token>.")
+
             if path == "/api/sound/horn":
                 from .config import default_data_dir
                 horn = default_data_dir() / "sounds" / "custom-horn.mp3"
@@ -859,9 +1021,6 @@ def make_handler(ctx: AppContext):
                     return self._err(404, "Horn kustom belum dipasang")
                 return self._send(200, horn.read_bytes(), "audio/mpeg",
                                   {"Cache-Control": "no-cache"})
-
-            if path.startswith("/api/") and not self._token_ok(qs):
-                return self._err(401, "Token akses salah. Buka URL dengan ?t=<token>.")
 
             if path == "/api/i18n":
                 tables = i18n_dictionary(getattr(cfg, "ui_language", "id"))
@@ -1071,10 +1230,6 @@ def make_handler(ctx: AppContext):
                 return self._json({"ok": True,
                                    "drivers": ctx.storage.drivers() if ctx.storage else []})
 
-            if path == "/api/session":
-                want = (cfg.access_token or "").strip()
-                return self._json({"ok": True, "required": bool(want)})
-
             if path == "/api/export.csv":
                 if not ctx.storage:
                     return self._err(500, "Database tidak aktif")
@@ -1262,13 +1417,15 @@ def make_handler(ctx: AppContext):
             return self._err(404, "Tidak ditemukan")
 
         def do_POST(self):
+            if not self._host_ok():
+                return self._err(403, "Host tidak diizinkan")
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
-            if path != "/api/session" and not self._token_ok(qs):
-                return self._err(401, "Token akses salah")
             if not self._origin_ok():
                 return self._err(403, "Origin tidak diizinkan")
+            if path != "/api/session" and not self._token_ok(qs):
+                return self._err(401, "Token akses salah")
             if path.startswith("/api/cloud/") and not self._cloud_local():
                 return self._err(403, "Akun hanya dapat dikelola di komputer YurLaps")
             data = self._body_json(_body_limit(path))
@@ -1279,9 +1436,11 @@ def make_handler(ctx: AppContext):
                 want = (cfg.access_token or "").strip()
                 if not want:
                     return self._json({"ok": True, "required": False})
-                if str(data.get("token") or "") != want:
+                if not _tokens_equal(data.get("token"), want):
                     return self._err(403, "Token salah")
-                cookie = f"yurlaps_token={want}; Path=/; SameSite=Lax; Max-Age=604800"
+                encoded = quote(want, safe="")
+                cookie = (f"yurlaps_token={encoded}; HttpOnly; SameSite=Lax; "
+                          "Path=/; Max-Age=604800")
                 return self._send(200, b'{"ok":true}', "application/json; charset=utf-8",
                                   {"Set-Cookie": cookie})
 
