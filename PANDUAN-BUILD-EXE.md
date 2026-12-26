@@ -56,16 +56,20 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
    schema lama; bukan perintah menghapus database. Backfill Event final lama
    dilakukan terpisah dan tidak otomatis; lihat `DEPLOY-EVENT-LAP-BACKFILL.md`
    di repository website.
-2. Pastikan bucket release dan proxy `/releases/` website sudah dikonfigurasi
-   sesuai `DEPLOY-UPDATE-WEBSITE.md`.
-3. Tambahkan secrets repository `YURLAPS_SUPABASE_URL` dan
-   `YURLAPS_SUPABASE_SERVICE_ROLE_KEY`. Service-role key hanya ada di CI.
+2. Pastikan bucket release Supabase dan proxy `/releases/` website sudah
+   dikonfigurasi sesuai `DEPLOY-UPDATE-WEBSITE.md`, serta bucket Cloudflare R2
+   dan custom/r2.dev URL sesuai `docs/DEPLOY-CLOUDFLARE-R2.md`.
+3. Tambahkan secrets repository `YURLAPS_SUPABASE_URL`,
+   `YURLAPS_SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+   `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_PUBLIC_BASE_URL`. Service-role
+   key dan kredensial R2 hanya ada di CI.
 4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
    yang sama. Buat tag `v1.0.3` pada commit tersebut, lalu push tag.
-5. Workflow membangun installer dan mengunggahnya beserta `latest.yml`, blockmap,
-   dan `manifest.json` ke storage website.
+5. Workflow membangun installer, mengunggah installer + blockmap ke Cloudflare
+   R2, lalu menulis `latest.yml` dan `manifest.json` (berisi URL R2) ke storage
+   release website.
 6. Verifikasi halaman download website dan menu Pembaruan di aplikasi Windows
-   versi sebelumnya. Pengguna mengunduh dari domain website tanpa pindah GitHub.
+   versi sebelumnya. Pengguna mengunduh dari hosting sendiri tanpa pindah GitHub.
 
 Jangan menimpa binary untuk versi yang sudah terpasang di pengguna. Naikkan versi
 jika memperbaiki release yang sudah dipublikasikan, karena updater membandingkan

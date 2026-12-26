@@ -386,7 +386,11 @@ jobs:
           YURLAPS_RELEASE_DIR: dist-electron
           YURLAPS_RELEASE_VERSION: ${{ github.ref_name }}
           YURLAPS_RELEASE_NOTES: ${{ github.event.head_commit.message }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
