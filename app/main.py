@@ -42,6 +42,8 @@ from .updater import Updater
 from .storage import Storage
 from .webapp import AppContext, EventBus, start_server
 
+IS_WINDOWS = os.name == "nt"
+
 BANNER = r"""
   ____  _   _ ___ _   _ _____ _        _    ____
  / ___|| | | |_ _| \ | |_   _| |      / \  | __ )
@@ -385,6 +387,45 @@ def run_driver_install(args) -> int:
     return _install_exit_code(result)
 
 
+def _prepare_stdin_watch():
+    """Siapkan ``(stream, milik_sendiri)`` untuk pengawas EOF stdin.
+
+    Di Windows, pembacaan stdin yang blocking pada thread latar memegang kunci
+    fd 0 UCRT selama pipa stdin induk masih terbuka. Inisialisasi DLL bawaan
+    numpy (OpenBLAS/libgfortran) menyentuh fd 0 di dalam loader lock; import
+    numpy pertama dari thread HTTP akan menunggu kunci itu dan membekukan
+    seluruh mesin. Karena itu di Windows pembaca latar memakai duplikat fd 0
+    dan fd 0 asli diarahkan ke NUL, sehingga kunci fd 0 tidak pernah ditahan.
+    """
+    if not IS_WINDOWS:
+        return sys.stdin, False
+    try:
+        private_fd = os.dup(0)
+    except Exception:
+        return sys.stdin, False
+    try:
+        stream = os.fdopen(private_fd, "r", encoding="utf-8", errors="replace")
+    except Exception:
+        try:
+            os.close(private_fd)
+        except Exception:
+            pass
+        return sys.stdin, False
+    try:
+        null_fd = os.open(os.devnull, os.O_RDONLY)
+        try:
+            os.dup2(null_fd, 0)
+        finally:
+            os.close(null_fd)
+    except Exception:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        return sys.stdin, False
+    return stream, True
+
+
 def run_electron(args) -> int:
     """Dijalankan oleh shell Electron (Node) sebagai proses anak.
 
@@ -399,6 +440,7 @@ def run_electron(args) -> int:
     _safe_console()
     app = YurLaps(args)
     host, port = app.start_electron()
+    stdin_stream, stdin_owned = _prepare_stdin_watch()
     ready = {"event": "ready", "host": host, "port": port,
              "version": APP_VERSION}
     token = (app.cfg.access_token or "").strip()
@@ -419,10 +461,16 @@ def run_electron(args) -> int:
     def _watch_stdin():
         # Induk menutup stdin saat jendelanya ditutup -> aplikasi berhenti.
         try:
-            while sys.stdin.readline():
+            while stdin_stream.readline():
                 pass
         except Exception:
             pass
+        finally:
+            if stdin_owned:
+                try:
+                    stdin_stream.close()
+                except Exception:
+                    pass
         stop.set()
 
     threading.Thread(target=_watch_stdin, name="stdin-watch", daemon=True).start()

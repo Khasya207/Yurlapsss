@@ -13,9 +13,10 @@ reportlab==4.4.9
 # diunduh dan diverifikasi SHA-256 oleh tools/fetch_tts_assets.py saat build.
 supertonic==1.3.1 ; sys_platform == "win32" and python_version >= "3.12"
 # ONNX Runtime 1.21.1 = rilis terakhir sebelum auto-EP 1.22 menambah device
-# discovery Windows (SETUPAPI/DXGI). Pin 1.32.0 sempat dicurigai, tetapi build
-# 1.21.1 masih menggantung di import supertonic pada exe PyInstaller CI;
-# 1.21.1 dipertahankan sementara karena model Supertonic 3 (opset 19) didukung.
+# discovery Windows (SETUPAPI/DXGI). Pin 1.32.0 sempat dicurigai menjadi
+# penyebab timeout CI, tetapi penyebab sebenarnya adalah deadlock loader lock
+# antara stdin-watch (--electron) dan DLL OpenBLAS saat import numpy; lihat
+# app/main.py. 1.21.1 didukung model Supertonic 3 (opset 19).
 onnxruntime==1.21.1 ; sys_platform == "win32" and python_version >= "3.12"
 numpy==2.5.5 ; sys_platform == "win32" and python_version >= "3.12"
 soundfile==0.14.0 ; sys_platform == "win32" and python_version >= "3.12"

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app import cloud_credentials
+from app import main as app_main
 from app.cloud import CloudService
 from app.config import APP_VERSION
 from app.main import run_electron
@@ -138,6 +139,7 @@ class LanAndElectronTests(unittest.TestCase):
                 out = io.StringIO()
                 fake = FakeApp(token)
                 with patch("app.main.YurLaps", return_value=fake), \
+                        patch("app.main.IS_WINDOWS", False), \
                         patch("sys.stdin", io.StringIO("")), \
                         patch("signal.signal"), \
                         contextlib.redirect_stdout(out):
@@ -154,6 +156,103 @@ class LanAndElectronTests(unittest.TestCase):
                 else:
                     self.assertNotIn("token", payload)
                 self.assertTrue(fake.stopped)
+
+    def test_run_electron_watches_prepared_stdin_stream(self):
+        class FakeApp:
+            def __init__(self):
+                self.cfg = SimpleNamespace(access_token="")
+                self.stopped = False
+
+            def start_electron(self):
+                return "127.0.0.1", 4567
+
+            def stop(self):
+                self.stopped = True
+
+        class FakeStream:
+            def __init__(self):
+                self.closed = False
+
+            def readline(self):
+                return ""
+
+            def close(self):
+                self.closed = True
+
+        stream = FakeStream()
+        fake = FakeApp()
+        out = io.StringIO()
+        with patch("app.main.YurLaps", return_value=fake), \
+                patch("app.main._prepare_stdin_watch",
+                      return_value=(stream, True)) as prepare, \
+                patch("sys.stdin", io.StringIO("tidak dipakai")), \
+                patch("signal.signal"), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(run_electron(SimpleNamespace()), 0)
+        prepare.assert_called_once_with()
+        self.assertTrue(stream.closed)
+        self.assertTrue(fake.stopped)
+
+    def test_prepare_stdin_watch_non_windows_returns_sys_stdin(self):
+        sentinel = object()
+        with patch.object(app_main, "IS_WINDOWS", False), \
+                patch("sys.stdin", sentinel):
+            stream, owned = app_main._prepare_stdin_watch()
+        self.assertIs(stream, sentinel)
+        self.assertFalse(owned)
+
+    def test_prepare_stdin_watch_windows_duplicates_fd0_and_redirects_to_nul(self):
+        fake_stream = object()
+        with patch.object(app_main, "IS_WINDOWS", True), \
+                patch.object(app_main.os, "dup", return_value=91) as dup, \
+                patch.object(app_main.os, "fdopen",
+                             return_value=fake_stream) as fdopen, \
+                patch.object(app_main.os, "open", return_value=92) as open_fd, \
+                patch.object(app_main.os, "dup2") as dup2, \
+                patch.object(app_main.os, "close") as close:
+            stream, owned = app_main._prepare_stdin_watch()
+        self.assertIs(stream, fake_stream)
+        self.assertTrue(owned)
+        dup.assert_called_once_with(0)
+        fdopen.assert_called_once_with(91, "r", encoding="utf-8",
+                                       errors="replace")
+        open_fd.assert_called_once_with(os.devnull, os.O_RDONLY)
+        dup2.assert_called_once_with(92, 0)
+        close.assert_called_once_with(92)
+
+    def test_prepare_stdin_watch_windows_falls_back_when_dup_fails(self):
+        sentinel = object()
+        with patch.object(app_main, "IS_WINDOWS", True), \
+                patch.object(app_main.os, "dup",
+                             side_effect=OSError("gagal")), \
+                patch("sys.stdin", sentinel):
+            stream, owned = app_main._prepare_stdin_watch()
+        self.assertIs(stream, sentinel)
+        self.assertFalse(owned)
+
+    def test_prepare_stdin_watch_windows_closes_duplicate_on_redirect_failure(self):
+        sentinel = object()
+
+        class FakeStream:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        fake_stream = FakeStream()
+        with patch.object(app_main, "IS_WINDOWS", True), \
+                patch.object(app_main.os, "dup", return_value=91), \
+                patch.object(app_main.os, "fdopen", return_value=fake_stream), \
+                patch.object(app_main.os, "open", return_value=92), \
+                patch.object(app_main.os, "dup2",
+                             side_effect=OSError("gagal")), \
+                patch.object(app_main.os, "close"), \
+                patch("sys.stdin", sentinel):
+            stream, owned = app_main._prepare_stdin_watch()
+        self.assertIs(stream, sentinel)
+        self.assertFalse(owned)
+        self.assertTrue(fake_stream.closed)
 
 
 class Reply:

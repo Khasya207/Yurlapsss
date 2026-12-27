@@ -205,9 +205,9 @@ class TtsPackagingContractTests(unittest.TestCase):
             "supertonic": "1.3.1",
             # ONNX Runtime 1.22+ enables Windows auto-EP device discovery
             # (DXGI/SetupAPI); 1.32.0 was suspected for the headless CI
-            # timeout. 1.21.1 is kept temporarily: the CI exe still hangs
-            # inside `import supertonic`, while the exact stack synthesizes
-            # locally and supports Supertonic 3's opset-19 models.
+            # timeout, but the actual stall was the stdin-watch/OpenBLAS
+            # loader-lock deadlock fixed in app/main.py. Pin 1.21.1, which
+            # supports Supertonic 3's opset-19 models.
             "onnxruntime": "1.21.1",
             "numpy": "2.5.5",
             "soundfile": "0.14.0",

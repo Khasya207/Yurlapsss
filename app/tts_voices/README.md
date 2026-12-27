@@ -68,14 +68,18 @@ Paket Python dipin di `requirements.txt` dengan penanda platform Windows:
 `supertonic==1.3.1`, `onnxruntime==1.21.1`, `numpy==2.5.5`,
 `soundfile==0.14.0`, `huggingface-hub==2.8.0`, dan dependensi transitifnya.
 
-`onnxruntime` untuk sementara dipin ke `1.21.1`, rilis terakhir sebelum
-auto-EP 1.22 memperkenalkan device discovery Windows (SETUPAPI/DXGI). Pin
-`1.32.0` sempat dicurigai sebagai penyebab timeout di runner CI Windows tanpa
-layar, tetapi build dengan `1.21.1` masih menggantung di dalam
-`import supertonic` pada `YurLapsEngine.exe` hasil PyInstaller. Akar masalah di
-mesin beku masih didiagnosis lewat trace `YURLAPS_TTS_TRACE=1`; `1.21.1`
-dipertahankan sementara karena model Supertonic 3 (opset ONNX 19) berjalan
-dengan stack tersebut secara lokal.
+`onnxruntime` dipin ke `1.21.1`, rilis terakhir sebelum auto-EP 1.22
+memperkenalkan device discovery Windows (SETUPAPI/DXGI). Pin `1.32.0` sempat
+dicurigai sebagai penyebab timeout di runner CI Windows tanpa layar, tetapi
+trace bertahap dan dump stack menunjukkan penyebab sebenarnya adalah deadlock
+loader lock Windows: thread `stdin-watch` mode `--electron` menahan kunci fd 0
+UCRT lewat `sys.stdin.readline()` yang blocking pada pipa stdin induk, sementara
+DLL OpenBLAS/libgfortran bawaan `numpy` memanggil `fstat(0)` saat inisialisasi
+di dalam loader lock ketika `import numpy` pertama dijalankan dari thread HTTP.
+Di Windows, `app/main.py` kini memakai duplikat fd 0 untuk `stdin-watch` dan
+mengarahkan fd 0 asli ke NUL sehingga kunci fd 0 tidak pernah ditahan. Pin
+`1.21.1` tetap dipakai karena mendukung model Supertonic 3 (opset ONNX 19) dan
+sudah diuji bersama stack ini.
 
 ## Lokasi saat aplikasi berjalan
 
