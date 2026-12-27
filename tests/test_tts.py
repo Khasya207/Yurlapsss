@@ -336,12 +336,18 @@ class TTSCoreTests(unittest.TestCase):
         write_assets(tts.assets_dir())
         module = type("FakeModule", (), {"TTS": FakeSupertonic})
         FakeSupertonic.result = ([0.0, 0.5, -0.5], 0.25)
+        calls: list[str] = []
+
+        def fake_import(name, *args, **kwargs):
+            calls.append(name)
+            return module
 
         def synthesize_once():
+            calls.clear()
             with patch.object(tts.importlib.util, "find_spec",
                               return_value=object()), \
                     patch.object(tts.importlib, "import_module",
-                                 return_value=module):
+                                 side_effect=fake_import):
                 return tts._synthesize_uncached("Halo", "M1", 1.0, "id-ID")
 
         trace = io.StringIO()
@@ -349,8 +355,12 @@ class TTSCoreTests(unittest.TestCase):
             with contextlib.redirect_stderr(trace):
                 data = synthesize_once()
         self.assertEqual(data[:4], b"RIFF")
+        self.assertEqual(calls, ["numpy", "onnxruntime", "supertonic"])
         lines = trace.getvalue()
-        for stage in ("sintesis mulai", "impor supertonic mulai",
+        for stage in ("sintesis mulai", "lingkungan", "kandidat DLL",
+                      "impor numpy mulai", "impor numpy selesai",
+                      "impor onnxruntime mulai", "impor onnxruntime selesai",
+                      "impor supertonic mulai",
                       "impor supertonic selesai", "inisialisasi TTS mulai",
                       "inisialisasi TTS selesai", "gaya suara mulai",
                       "gaya suara siap", "engine.synthesize mulai",
@@ -359,6 +369,7 @@ class TTSCoreTests(unittest.TestCase):
             self.assertIn(stage, lines)
         self.assertIn("voice=M1", lines)
         self.assertIn("lang=id-ID", lines)
+        self.assertNotIn("watchdog", lines)
 
         tts._reset_runtime_for_tests()
         quiet = io.StringIO()
@@ -366,6 +377,35 @@ class TTSCoreTests(unittest.TestCase):
             with contextlib.redirect_stderr(quiet):
                 synthesize_once()
         self.assertEqual(quiet.getvalue(), "")
+        self.assertEqual(calls, ["supertonic"])
+
+    def test_trace_watchdog_dumps_thread_stacks_when_enabled(self):
+        done = threading.Event()
+        started = threading.Event()
+
+        def busy():
+            started.set()
+            done.wait(5)
+
+        worker = threading.Thread(target=busy, name="trace-busy", daemon=True)
+        worker.start()
+        started.wait(2)
+        trace = io.StringIO()
+        try:
+            with patch.dict(os.environ, {"YURLAPS_TTS_TRACE": "1"}):
+                with contextlib.redirect_stderr(trace):
+                    tts._dump_thread_stacks("uji")
+        finally:
+            done.set()
+            worker.join(2)
+        output = trace.getvalue()
+        self.assertIn("stack trace-busy (uji)", output)
+        self.assertIn("busy", output)
+        empty = io.StringIO()
+        with patch.dict(os.environ, {"YURLAPS_TTS_TRACE": "0"}):
+            with contextlib.redirect_stderr(empty):
+                tts._dump_thread_stacks("uji")
+        self.assertEqual(empty.getvalue(), "")
 
     def test_engine_reloads_when_asset_mtime_changes(self):
         write_assets(tts.assets_dir())

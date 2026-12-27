@@ -204,9 +204,10 @@ class TtsPackagingContractTests(unittest.TestCase):
         wanted = {
             "supertonic": "1.3.1",
             # ONNX Runtime 1.22+ enables Windows auto-EP device discovery
-            # (DXGI/SetupAPI); 1.32.0 hung inside /api/tts/synthesize on the
-            # headless CI runner. Keep the pre-1.22 stack that still runs
-            # Supertonic 3's opset-19 models.
+            # (DXGI/SetupAPI); 1.32.0 was suspected for the headless CI
+            # timeout. 1.21.1 is kept temporarily: the CI exe still hangs
+            # inside `import supertonic`, while the exact stack synthesizes
+            # locally and supports Supertonic 3's opset-19 models.
             "onnxruntime": "1.21.1",
             "numpy": "2.5.5",
             "soundfile": "0.14.0",

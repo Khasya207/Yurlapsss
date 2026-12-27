@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import uuid
 import wave
 from pathlib import Path
@@ -128,6 +129,127 @@ def _engine_versions(module: Any) -> str:
         return " ".join(parts)
     except Exception:
         return "versi tidak diketahui"
+
+
+def _module_detail(module: Any) -> str:
+    """Short module location/version detail for per-import trace lines."""
+    parts = []
+    try:
+        version = getattr(module, "__version__", None)
+        if version is not None:
+            parts.append("versi=" + str(version))
+        path = getattr(module, "__file__", None)
+        if path:
+            parts.append("file=" + str(path))
+    except Exception:
+        pass
+    return " ".join(parts)
+
+
+def _trace_import(name: str) -> Any:
+    """Trace-gated import of one dependency (never used untraced)."""
+    started = time.monotonic()
+    _trace(f"impor {name} mulai")
+    module = importlib.import_module(name)
+    elapsed = time.monotonic() - started
+    detail = f"{elapsed:.2f}s"
+    extra = _module_detail(module)
+    if extra:
+        detail += " " + extra
+    _trace(f"impor {name} selesai", detail)
+    return module
+
+
+def _trace_environment() -> None:
+    """Trace the interpreter/bundle layout to diagnose frozen-app hangs."""
+    try:
+        detail = (
+            f"python={sys.version.split()[0]} platform={sys.platform} "
+            f"frozen={bool(getattr(sys, 'frozen', False))} "
+            f"exe={sys.executable} cwd={os.getcwd()} "
+            f"sys_path_entries={len(sys.path)}"
+        )
+    except Exception:
+        detail = "tidak diketahui"
+    _trace("lingkungan", detail)
+
+
+def _trace_dll_candidates() -> None:
+    """Trace whether ONNX Runtime/NumPy DLLs are present in the bundle."""
+    parts = []
+    try:
+        base = getattr(sys, "_MEIPASS", None)
+        if base:
+            root = Path(base)
+            for relative in (
+                "onnxruntime/capi/onnxruntime_pybind11_state.pyd",
+                "onnxruntime/capi/onnxruntime.dll",
+                "onnxruntime/capi/onnxruntime_providers_shared.dll",
+                "onnxruntime.dll",
+            ):
+                target = root / relative
+                parts.append(f"{relative}="
+                             f"{'ada' if target.is_file() else 'tidak'}")
+            for relative in ("numpy.libs", "_soundfile_data"):
+                folder = root / relative
+                if folder.is_dir():
+                    names = sorted(item.name for item in folder.glob("*.dll"))
+                    parts.append(f"{relative}=[{','.join(names)}]")
+        system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+        system_ort = Path(system_root) / "System32" / "onnxruntime.dll"
+        parts.append("System32/onnxruntime.dll="
+                     f"{'ada' if system_ort.is_file() else 'tidak'}")
+    except Exception as exc:
+        parts.append(f"gagal={type(exc).__name__}")
+    _trace("kandidat DLL", " ".join(parts) or "tidak ada data")
+
+
+def _dump_thread_stacks(label: str) -> None:
+    """Dump Python stacks of all other threads when a trace watchdog fires."""
+    try:
+        names = {thread.ident: thread.name for thread in threading.enumerate()}
+        current = threading.get_ident()
+        for ident, frame in list(sys._current_frames().items()):
+            if ident == current:
+                continue
+            stack = "".join(traceback.format_stack(frame)).strip()
+            _trace(f"stack {names.get(ident, '?')} ({label})",
+                   "\n" + stack)
+    except Exception:
+        pass
+
+
+def _start_trace_watchdog(label: str, interval: float = 15.0):
+    """Start a daemon stack dumper under trace; returns an idempotent stop."""
+    if not _trace_enabled():
+        return lambda: None
+    stop = threading.Event()
+
+    def run() -> None:
+        elapsed = 0.0
+        while not stop.wait(interval):
+            elapsed += interval
+            _trace(f"watchdog {label} belum selesai setelah {elapsed:.0f} dtk")
+            _dump_thread_stacks(label)
+
+    threading.Thread(target=run, name="tts-trace-watchdog",
+                     daemon=True).start()
+    return stop.set
+
+
+def _import_engine_module() -> Any:
+    """Import ``supertonic``; trace mode imports dependencies stepwise."""
+    if not _trace_enabled():
+        return importlib.import_module(SUPERTONIC_MODULE)
+    for dependency in ("numpy", "onnxruntime"):
+        _trace_import(dependency)
+    started = time.monotonic()
+    _trace("impor supertonic mulai")
+    module = importlib.import_module(SUPERTONIC_MODULE)
+    elapsed = time.monotonic() - started
+    _trace("impor supertonic selesai",
+           f"{elapsed:.2f}s " + _engine_versions(module))
+    return module
 
 
 # --------------------------------------------------------------------------
@@ -342,10 +464,11 @@ def _load_engine() -> Any:
         if _ENGINE is not None and _ENGINE_KEY == key:
             _trace("engine memakai cache", str(folder))
             return _ENGINE
+        stop_watchdog = _start_trace_watchdog("memuat engine")
         try:
-            _trace("impor supertonic mulai")
-            module = importlib.import_module(SUPERTONIC_MODULE)
-            _trace("impor supertonic selesai", _engine_versions(module))
+            _trace_environment()
+            _trace_dll_candidates()
+            module = _import_engine_module()
             engine_cls = getattr(module, "TTS", None)
             if engine_cls is None:
                 raise TTSError("Mesin Supertonic belum terpasang")
@@ -360,6 +483,8 @@ def _load_engine() -> Any:
             _trace("engine gagal dimuat",
                    f"{type(exc).__name__}: {str(exc)[:200]}")
             raise TTSError("Supertonic gagal dimuat: " + str(exc)[:200])
+        finally:
+            stop_watchdog()
         _ENGINE = engine
         _ENGINE_KEY = key
         return engine
