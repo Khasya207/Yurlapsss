@@ -1,16 +1,18 @@
-"""End-to-end smoke test for bundled Kokoro TTS in the YurLaps engine.
+"""End-to-end smoke test for bundled Supertonic 3 TTS in the YurLaps engine.
 
 Dipakai CI Windows setelah PyInstaller membangun ``desktop/engine/YurLapsEngine.exe``
 dan juga bisa dijalankan lokal:
 
-    python tools/smoke_kokoro.py --engine desktop/engine/YurLapsEngine.exe
+    python tools/smoke_supertonic.py --engine desktop/engine/YurLapsEngine.exe
 
 Langkah:
 1. Jalankan mesin dengan ``--electron`` dan data dir sementara.
 2. Baca baris JSON ``ready`` (host, port, token opsional).
 3. Jika token ada, tukar lewat ``POST /api/session`` memakai cookie jar.
-4. ``GET /api/tts/status`` harus melaporkan Kokoro tersedia dan siap dipakai.
-5. ``POST /api/tts/synthesize`` harus mengembalikan WAV RIFF yang valid.
+4. ``GET /api/tts/status`` harus melaporkan Supertonic siap dipakai dengan
+   10 suara bawaan (``F1``–``F5``, ``M1``–``M5``).
+5. ``POST /api/tts/synthesize`` harus mengembalikan WAV RIFF valid untuk
+   Indonesia (``M1``/``id-ID``) dan Inggris (``F1``/``en-US``).
 6. Tutup stdin agar mesin berhenti rapi.
 """
 from __future__ import annotations
@@ -40,6 +42,11 @@ except Exception:
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENGINE = ROOT / "desktop" / "engine" / "YurLapsEngine.exe"
 DEFAULT_PYTHON_ENGINE = ROOT / "desktop" / "engine" / "YurLapsEngine"
+VOICE_IDS = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
+SYNTH_CASES = (
+    ("M1", "id-ID", "Halo, ini tes suara Supertonic YurLaps."),
+    ("F1", "en-US", "Hello, this is the Supertonic sound test for YurLaps."),
+)
 
 
 def is_wav(blob: bytes) -> bool:
@@ -54,6 +61,16 @@ def is_wav(blob: bytes) -> bool:
                     and stream.getnframes() > 0)
     except Exception:
         return False
+
+
+def wav_format(blob: bytes) -> tuple[int, int, int, int] | None:
+    """Return ``(channels, sample_width, rate, frames)`` or None."""
+    try:
+        with wave.open(io.BytesIO(blob), "rb") as stream:
+            return (stream.getnchannels(), stream.getsampwidth(),
+                    stream.getframerate(), stream.getnframes())
+    except Exception:
+        return None
 
 
 def parse_ready(line: str) -> dict | None:
@@ -164,17 +181,16 @@ def stop_engine(proc, timeout=20.0):
 def run_smoke(engine=None, python=None, timeout=90.0) -> None:
     argv, cwd = engine_command(engine, python)
     print(f"Menjalankan mesin: {' '.join(argv)}")
-    with tempfile.TemporaryDirectory(prefix="yurlaps-kokoro-smoke-") as data_dir:
+    with tempfile.TemporaryDirectory(prefix="yurlaps-supertonic-smoke-") as data_dir:
         env = dict(os.environ)
         env.update({
             "YURLAPS_DATA": data_dir,
             "PYTHONUNBUFFERED": "1",
             "YURLAPS_ELECTRON": "1",
         })
-        env.pop("YURLAPS_TTS_ASSETS", None)
-        env.pop("YURLAPS_TTS_BUNDLED", None)
-        env.pop("YURLAPS_TTS_DIR", None)
-        env.pop("YURLAPS_TTS_CACHE", None)
+        for override in ("YURLAPS_TTS_ASSETS", "YURLAPS_TTS_BUNDLED",
+                         "YURLAPS_TTS_DIR", "YURLAPS_TTS_CACHE"):
+            env.pop(override, None)
         proc = subprocess.Popen(
             argv, cwd=cwd, env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -214,25 +230,48 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
                 raise RuntimeError(f"status TTS tidak memuat runtime: {info}")
             if not runtime.get("available"):
                 raise RuntimeError(
-                    "Kokoro tidak tersedia di mesin: " + json.dumps(runtime))
-            if runtime.get("detail") != "Kokoro siap dipakai":
+                    "Supertonic tidak tersedia di mesin: " + json.dumps(runtime))
+            if runtime.get("detail") != "Supertonic siap dipakai":
                 raise RuntimeError(
-                    "Detail status Kokoro tidak sesuai: "
+                    "Detail status Supertonic tidak sesuai: "
                     + json.dumps(runtime.get("detail")))
-            print("OK: /api/tts/status melaporkan Kokoro siap dipakai")
-
-            status, headers, wav = _http(
-                opener, base + "/api/tts/synthesize", method="POST",
-                payload={"text": "YurLaps Kokoro smoke test.",
-                         "language": "en-US"})
-            if status != 200:
-                raise RuntimeError(f"/api/tts/synthesize -> HTTP {status}")
-            if not is_wav(wav):
+            voices = info.get("voices") if isinstance(info, dict) else None
+            if not isinstance(voices, list) or len(voices) != len(VOICE_IDS):
                 raise RuntimeError(
-                    "sintesis tidak mengembalikan WAV valid "
-                    f"({len(wav)} bytes, awal {wav[:16]!r})")
-            print(f"OK: /api/tts/synthesize mengembalikan WAV {len(wav)} bytes "
-                  f"({headers.get('Content-Type', '')})")
+                    f"Katalog suara Supertonic harus {len(VOICE_IDS)} suara: "
+                    + json.dumps(voices))
+            voice_ids = tuple(
+                voice.get("id") if isinstance(voice, dict) else None
+                for voice in voices)
+            if voice_ids != VOICE_IDS:
+                raise RuntimeError(
+                    "Urutan suara Supertonic tidak sesuai: "
+                    + json.dumps(voice_ids))
+            print("OK: /api/tts/status melaporkan Supertonic siap dipakai "
+                  f"dengan {len(voices)} suara")
+
+            for voice, language, text in SYNTH_CASES:
+                status, headers, wav = _http(
+                    opener, base + "/api/tts/synthesize", method="POST",
+                    payload={"text": text, "language": language,
+                             "voice": voice}, timeout=240)
+                if status != 200:
+                    raise RuntimeError(
+                        f"/api/tts/synthesize ({language}/{voice}) -> "
+                        f"HTTP {status}")
+                if not is_wav(wav):
+                    raise RuntimeError(
+                        f"sintesis {language}/{voice} tidak mengembalikan WAV "
+                        f"valid ({len(wav)} bytes, awal {wav[:16]!r})")
+                params = wav_format(wav)
+                if (params is None or params[0] != 1 or params[1] != 2
+                        or params[2] != 44100 or params[3] <= 0):
+                    raise RuntimeError(
+                        f"format WAV {language}/{voice} tidak sesuai "
+                        f"(mono 16-bit 44100 Hz): {params}")
+                print(f"OK: /api/tts/synthesize {language}/{voice} "
+                      f"mengembalikan WAV {len(wav)} bytes, {params[3]} frame "
+                      f"({headers.get('Content-Type', '')})")
         except Exception:
             tail = "".join(stderr_lines[-30:]).strip()
             if tail:
@@ -254,7 +293,7 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Smoke test Kokoro TTS pada mesin YurLaps")
+        description="Smoke test Supertonic 3 TTS pada mesin YurLaps")
     parser.add_argument("--engine", type=Path, default=None,
                         help="path YurLapsEngine.exe (default: build lokal "
                              "atau python -m app)")
@@ -268,7 +307,7 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(f"GAGAL: {exc}", file=sys.stderr)
         return 1
-    print("OK: smoke test Kokoro lulus.")
+    print("OK: smoke test Supertonic 3 lulus.")
     return 0
 
 

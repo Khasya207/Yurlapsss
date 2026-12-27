@@ -173,7 +173,7 @@ jobs:
         working-directory: ${{ steps.detect.outputs.root }}
         run: pip install -r requirements.txt pyinstaller
 
-      - name: Siapkan aset Kokoro TTS (pin + SHA-256)
+      - name: Siapkan aset Supertonic 3 TTS (pin + SHA-256)
         working-directory: ${{ steps.detect.outputs.root }}
         run: python tools/fetch_tts_assets.py
 
@@ -235,18 +235,28 @@ jobs:
             throw "wdi-simple.exe tidak ikut dibundel ke mesin"
           }
           $internal = "desktop\engine\_internal"
-          foreach ($asset in @("kokoro-v1.0.int8.onnx", "voices-v1.0.bin")) {
+          foreach ($asset in @(
+            "LICENSE",
+            "onnx\duration_predictor.onnx",
+            "onnx\text_encoder.onnx",
+            "onnx\tts.json",
+            "onnx\unicode_indexer.json",
+            "onnx\vector_estimator.onnx",
+            "onnx\vocoder.onnx",
+            "voice_styles\F1.json",
+            "voice_styles\F2.json",
+            "voice_styles\F3.json",
+            "voice_styles\F4.json",
+            "voice_styles\F5.json",
+            "voice_styles\M1.json",
+            "voice_styles\M2.json",
+            "voice_styles\M3.json",
+            "voice_styles\M4.json",
+            "voice_styles\M5.json"
+          )) {
             if (-not (Test-Path (Join-Path $internal "app\tts_voices\$asset"))) {
-              throw "Aset Kokoro $asset tidak ikut dibundel ke mesin"
+              throw "Aset Supertonic $asset tidak ikut dibundel ke mesin"
             }
-          }
-          if (-not (Get-ChildItem $internal -Recurse -File -Filter "espeak-ng.dll" | Select-Object -First 1)) {
-            throw "espeak-ng.dll tidak ikut dibundel ke mesin"
-          }
-          $enDict = Get-ChildItem $internal -Recurse -File -Filter "en_dict" |
-            Where-Object { $_.FullName -match "espeak-ng-data" } | Select-Object -First 1
-          if (-not $enDict) {
-            throw "Data bahasa eSpeak NG (en_dict) tidak ikut dibundel ke mesin"
           }
           $ortFiles = Get-ChildItem $internal -Recurse -File |
             Where-Object { $_.Name -match "^onnxruntime.*\.(pyd|dll)$" }
@@ -257,10 +267,10 @@ jobs:
             throw "DLL onnxruntime tidak ikut dibundel ke mesin"
           }
           if (-not (Get-ChildItem $internal -Recurse -Directory |
-              Where-Object { $_.Name -match "^kokoro[_-]onnx-.*\.dist-info$" } | Select-Object -First 1)) {
-            throw "Metadata paket kokoro_onnx tidak ikut dibundel ke mesin"
+              Where-Object { $_.Name -match "^supertonic-.*\.dist-info$" } | Select-Object -First 1)) {
+            throw "Metadata paket supertonic tidak ikut dibundel ke mesin"
           }
-          Write-Host "OK: UI, wdi-simple, dan runtime Kokoro ada di dalam bundel mesin"
+          Write-Host "OK: UI, wdi-simple, dan runtime Supertonic ada di dalam bundel mesin"
 
       - name: Uji perintah status driver mesin
         working-directory: ${{ steps.detect.outputs.root }}
@@ -290,9 +300,9 @@ jobs:
           # divalidasi, jangan biarkan $LASTEXITCODE mewarnai status step.
           exit 0
 
-      - name: Uji sintesis Kokoro TTS di mesin
+      - name: Uji sintesis Supertonic TTS di mesin
         working-directory: ${{ steps.detect.outputs.root }}
-        run: python tools/smoke_kokoro.py --engine desktop/engine/YurLapsEngine.exe
+        run: python tools/smoke_supertonic.py --engine desktop/engine/YurLapsEngine.exe
 
       - name: Uji mesin mengirim port (protokol ke Electron)
         working-directory: ${{ steps.detect.outputs.root }}

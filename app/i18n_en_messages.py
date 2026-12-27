@@ -1338,24 +1338,24 @@ EXACT = {
     'Waktu latihan habis': 'Practice time is up',
     'Nilai pengaturan tidak valid': 'Invalid settings value',
 
-    # Kokoro TTS, Event validation, and shared error coverage
+    # Supertonic TTS, Event validation, and shared error coverage
     'Gagal:': 'Failed:',
-    'Kokoro gagal': 'Kokoro failed',
-    'Kokoro audio kosong': 'Kokoro audio is empty',
-    'Status Kokoro tidak tersedia': 'Kokoro status is unavailable',
-    'Kokoro belum siap': 'Kokoro is not ready yet',
-    'Kokoro siap dipakai': 'Kokoro is ready to use',
-    'Kokoro gagal dimuat': 'Kokoro failed to load',
-    'Kokoro gagal membuat suara': 'Kokoro failed to generate speech',
-    'Kokoro siap · 1 voice': 'Kokoro ready · 1 voice',
-    'Kokoro siap · 2 voice': 'Kokoro ready · 2 voices',
-    'Belum ada voice Kokoro': 'No Kokoro voices yet',
-    'Bahasa TTS hanya mendukung bahasa Inggris (en-US)': 'TTS language only supports English (en-US)',
-    'Voice Kokoro tidak ditemukan': 'Kokoro voice not found',
-    'Kokoro tidak menghasilkan audio WAV yang valid': 'Kokoro did not produce valid WAV audio',
-    'Mesin Kokoro belum terpasang': 'The Kokoro engine is not installed yet',
-    'Model Kokoro belum tersedia': 'Kokoro model is not available yet',
-    'File voice Kokoro belum tersedia': 'Kokoro voice file is not available yet',
+    'Supertonic gagal': 'Supertonic failed',
+    'Supertonic audio kosong': 'Supertonic audio is empty',
+    'Status Supertonic tidak tersedia': 'Supertonic status is unavailable',
+    'Supertonic belum siap': 'Supertonic is not ready yet',
+    'Supertonic siap dipakai': 'Supertonic is ready to use',
+    'Supertonic gagal dimuat': 'Supertonic failed to load',
+    'Supertonic gagal membuat suara': 'Supertonic failed to generate speech',
+    'Supertonic siap · 1 suara': 'Supertonic ready · 1 voice',
+    'Supertonic siap · 2 suara': 'Supertonic ready · 2 voices',
+    'Belum ada suara Supertonic': 'No Supertonic voices yet',
+    'Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan Inggris (en-US)': 'TTS language only supports Indonesian (id-ID) and English (en-US)',
+    'Suara Supertonic tidak ditemukan': 'Supertonic voice not found',
+    'Supertonic tidak menghasilkan audio WAV yang valid': 'Supertonic did not produce valid WAV audio',
+    'Mesin Supertonic belum terpasang': 'The Supertonic engine is not installed yet',
+    'Model Supertonic belum tersedia': 'Supertonic model is not available yet',
+    'File suara Supertonic belum tersedia': 'Supertonic voice file is not available yet',
     'Drop worst tidak boleh sama atau lebih besar dari jumlah sesi': 'Drop worst must be less than the session count',
     'Status hasil Event tidak valid': 'Event results status is invalid',
     'Poin DNQ harus angka': 'DNQ points must be a number',
@@ -1397,7 +1397,7 @@ EXACT = {
         'Decoder is not connected. Check the USB connection.',
     'Proses decoder berjalan; menunggu data passing.':
         'Decoder process is running; waiting for passing data.',
-    'Kokoro siap': 'Kokoro ready',
+    'Supertonic siap': 'Supertonic ready',
 
     # Separate sound tests.
     'Beep passing': 'Passing beep',
@@ -1417,18 +1417,18 @@ EXACT = {
     'Nada dan angka hitungan mundur.': 'Countdown tones and numbers.',
     'Horn bawaan atau MP3 kustom saat GO.':
         'Built-in horn or custom MP3 at GO.',
-    'Kalimat uji bahasa Inggris lewat Kokoro atau cadangan browser.':
-        'English test sentence through Kokoro or the browser fallback.',
+    'Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan browser.':
+        'Test sentence in the TTS language through Supertonic or the browser fallback.',
     'Suara memakai output perangkat yang aktif, termasuk speaker Bluetooth. '
     'Jika membuka melalui browser, tekan salah satu tombol tes suara sekali '
     'untuk mengaktifkan audio.':
         'Sound uses the active device output, including Bluetooth speakers. '
         'If you open it in a browser, press one of the sound test buttons '
         'once to enable audio.',
-    'Katalog voice bawaan: Heart, Bella, Michael, Adam, Emma, dan George. '
+    'Katalog suara bawaan: 10 suara Supertonic 3 (F1–F5 wanita, M1–M5 pria). '
     'Pengujian TTS ada di kartu Bahasa & Audio di atas.':
-        'Built-in voice catalog: Heart, Bella, Michael, Adam, Emma, and '
-        'George. TTS tests are in the Language & Audio card above.',
+        'Built-in voice catalog: 10 Supertonic 3 voices (F1–F5 female, '
+        'M1–M5 male). TTS tests are in the Language & Audio card above.',
 
     # Event per-driver lap and statistics detail.
     'Lihat lap dan statistik': 'View laps and statistics',

@@ -1,4 +1,4 @@
-# Build YurLaps Windows 1.0.3
+# Build YurLaps Windows 1.0.4
 
 Paket ini adalah source repository. Installer Windows belum terbentuk hanya
 karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
@@ -14,7 +14,7 @@ karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
 4. Workflow menjalankan tes, membangun YurLaps Decoder dan DLL, membundel mesin
    Python beserta UI, kemudian membangun installer Electron.
 5. Setelah semua job hijau, unduh artifact `YurLaps-Windows`.
-6. Jalankan **YurLaps-Setup-1.0.3.exe**. Jangan memilih file `*-full.exe` sebagai
+6. Jalankan **YurLaps-Setup-1.0.4.exe**. Jangan memilih file `*-full.exe` sebagai
    installer utama. ZIP portable, bila dibutuhkan, harus diekstrak seluruhnya.
 
 Jika build merah, installer belum siap. Baca langkah yang gagal; jangan mengambil
@@ -28,13 +28,15 @@ workflow yang sama. Salin isi `decoder-out` ke `vendor/decoder` dan sertakan
 `NOTICES.txt` serta arsip sumber librtlsdr sesuai kewajiban lisensi.
 
 Jalankan `build_exe.bat`. Script memasang `requirements.txt`, memverifikasi file,
-mengunduh dan memeriksa SHA-256 aset Kokoro TTS lewat
+mengunduh dan memeriksa ukuran + SHA-256 atas 17 aset Supertonic 3 lewat
 `python tools\fetch_tts_assets.py`, membangun `YurLapsEngine.exe`, kemudian
 menjalankan `npm ci` dan `npm run dist` di `desktop`. Hasil ada di
-`dist-electron`. Aset Kokoro (`app/tts_voices/*.onnx`, `*.bin`) tidak disimpan
-di repo; workflow CI atau build lokal yang mengunduhnya. Setelah build lokal,
-`python tools\smoke_kokoro.py --engine desktop\engine\YurLapsEngine.exe`
-memeriksa sintesis Kokoro pada mesin hasil build.
+`dist-electron`. Aset Supertonic (`app/tts_voices/LICENSE`, `onnx/*.onnx`,
+`onnx/*.json`, `voice_styles/*.json`) tidak disimpan di repo; workflow CI atau
+build lokal yang mengunduhnya. Setelah build lokal,
+`python tools\smoke_supertonic.py --engine desktop\engine\YurLapsEngine.exe`
+memeriksa sintesis Supertonic Indonesia (`M1`) dan Inggris (`F1`) pada mesin
+hasil build.
 
 Build lokal juga memerlukan `vendor\win\wdi-simple.exe`. Jalankan
 `powershell -ExecutionPolicy Bypass -File tools\build_wdi_simple.ps1` sekali
@@ -64,7 +66,7 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
    `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_PUBLIC_BASE_URL`. Service-role
    key dan kredensial R2 hanya ada di CI.
 4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
-   yang sama. Buat tag `v1.0.3` pada commit tersebut, lalu push tag.
+   yang sama. Buat tag `v1.0.4` pada commit tersebut, lalu push tag.
 5. Workflow membangun installer, mengunggah installer + blockmap ke Cloudflare
    R2, lalu menulis `latest.yml` dan `manifest.json` (berisi URL R2) ke storage
    release website.

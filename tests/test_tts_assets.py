@@ -1,4 +1,4 @@
-"""Kokoro packaging pipeline: pinned assets, PyInstaller contract, workflow."""
+"""Supertonic 3 packaging pipeline: pinned assets, PyInstaller contract, workflow."""
 from __future__ import annotations
 
 import contextlib
@@ -24,39 +24,106 @@ def _load_tool(name):
 
 
 fetch = _load_tool("fetch_tts_assets.py")
-smoke = _load_tool("smoke_kokoro.py")
+smoke = _load_tool("smoke_supertonic.py")
+
+EXPECTED_ASSETS = {
+    "LICENSE": (
+        15007,
+        "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f",
+    ),
+    "onnx/duration_predictor.onnx": (
+        3700147,
+        "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+    ),
+    "onnx/text_encoder.onnx": (
+        36416150,
+        "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+    ),
+    "onnx/tts.json": (
+        8253,
+        "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+    ),
+    "onnx/unicode_indexer.json": (
+        277676,
+        "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
+    ),
+    "onnx/vector_estimator.onnx": (
+        256534781,
+        "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+    ),
+    "onnx/vocoder.onnx": (
+        101424195,
+        "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba",
+    ),
+    "voice_styles/F1.json": (
+        292046,
+        "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
+    ),
+    "voice_styles/F2.json": (
+        292423,
+        "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6",
+    ),
+    "voice_styles/F3.json": (
+        290794,
+        "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab",
+    ),
+    "voice_styles/F4.json": (
+        291808,
+        "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b",
+    ),
+    "voice_styles/F5.json": (
+        291479,
+        "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d",
+    ),
+    "voice_styles/M1.json": (
+        291748,
+        "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
+    ),
+    "voice_styles/M2.json": (
+        292055,
+        "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50",
+    ),
+    "voice_styles/M3.json": (
+        290198,
+        "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b",
+    ),
+    "voice_styles/M4.json": (
+        291522,
+        "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303",
+    ),
+    "voice_styles/M5.json": (
+        291469,
+        "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2",
+    ),
+}
 
 
 class TtsAssetPinTests(unittest.TestCase):
     def test_pinned_release_urls_sizes_and_hashes(self):
-        expected = {
-            "kokoro-v1.0.int8.onnx": (
-                92361271,
-                "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
-            ),
-            "voices-v1.0.bin": (
-                28214398,
-                "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
-            ),
-        }
-        assets = {item["name"]: item for item in fetch.TTS_ASSETS}
-        self.assertEqual(set(assets), set(expected))
-        base = ("https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
-                "model-files-v1.0/")
-        self.assertEqual(fetch.RELEASE_TAG, "model-files-v1.0")
+        base = ("https://huggingface.co/Supertone/supertonic-3/resolve/"
+                "724fb5abbf5502583fb520898d45929e62f02c0b/")
+        self.assertEqual(fetch.MODEL_REPO, "Supertone/supertonic-3")
+        self.assertEqual(fetch.REVISION,
+                         "724fb5abbf5502583fb520898d45929e62f02c0b")
         self.assertEqual(fetch.RELEASE_URL, base)
-        for name, (size, digest) in expected.items():
-            self.assertEqual(assets[name]["size"], size)
-            self.assertEqual(assets[name]["sha256"], digest)
-            self.assertEqual(assets[name]["url"], base + name)
+        assets = {item["name"]: item for item in fetch.TTS_ASSETS}
+        self.assertEqual(set(assets), set(EXPECTED_ASSETS))
+        self.assertEqual(len(fetch.TTS_ASSETS), 17)
+        for name, (size, digest) in EXPECTED_ASSETS.items():
+            self.assertEqual(assets[name]["size"], size, name)
+            self.assertEqual(assets[name]["sha256"], digest, name)
+            self.assertEqual(assets[name]["url"], base + name, name)
+        for forbidden in ("kokoro", "voices-v1.0.bin"):
+            self.assertNotIn(forbidden, base.lower())
 
     def test_verify_asset_distinguishes_missing_size_hash_and_ok(self):
-        payload = b"kokoro-test-payload"
-        spec = {"name": "sample.bin", "size": len(payload),
+        payload = b"supertonic-test-payload"
+        spec = {"name": "voice_styles/M1.json", "size": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest()}
         with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / "sample.bin"
+            target = Path(folder) / "voice_styles" / "M1.json"
             self.assertIn("tidak ada", fetch.verify_asset(target, spec))
+            target.parent.mkdir(parents=True)
             target.write_bytes(b"short")
             self.assertIn("ukuran salah", fetch.verify_asset(target, spec))
             target.write_bytes(b"X" * len(payload))
@@ -65,13 +132,16 @@ class TtsAssetPinTests(unittest.TestCase):
             self.assertIsNone(fetch.verify_asset(target, spec))
 
     def test_fetch_is_atomic_verifies_and_supports_force(self):
-        payload = b"valid-kokoro-bytes"
-        spec = {"name": "voice.bin", "size": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest(),
-                "url": "https://example.test/voice.bin"}
+        payload = b"valid-supertonic-bytes"
+        spec = {
+            "name": "voice_styles/M1.json",
+            "size": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "url": "https://example.test/voice_styles/M1.json",
+        }
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder)
-            target = dest / "voice.bin"
+            target = dest / "voice_styles" / "M1.json"
             calls = []
 
             def fake_download(url, temp):
@@ -82,7 +152,8 @@ class TtsAssetPinTests(unittest.TestCase):
                 self.assertTrue(fetch.fetch_asset(spec, dest))
                 self.assertEqual(calls, [spec["url"]])
                 self.assertEqual(target.read_bytes(), payload)
-                self.assertFalse(target.with_name(target.name + ".part").exists())
+                self.assertFalse(
+                    target.with_name(target.name + ".part").exists())
                 # Already verified: no second download needed.
                 self.assertFalse(fetch.fetch_asset(spec, dest))
                 self.assertEqual(len(calls), 1)
@@ -101,7 +172,8 @@ class TtsAssetPinTests(unittest.TestCase):
             with patch.object(fetch, "_download_to", side_effect=corrupt):
                 with self.assertRaisesRegex(RuntimeError, "SHA-256 salah"):
                     fetch.fetch_asset(spec, dest)
-            self.assertFalse(target.exists(), "corrupt download must not replace target")
+            self.assertFalse(target.exists(),
+                             "corrupt download must not replace target")
             self.assertFalse(target.with_name(target.name + ".part").exists(),
                              "temporary .part file must be cleaned up")
             err = io.StringIO()
@@ -109,100 +181,148 @@ class TtsAssetPinTests(unittest.TestCase):
                     contextlib.redirect_stderr(err):
                 code = fetch.main(["--dest", str(dest), "--verify-only"])
             self.assertEqual(code, 1)
-            self.assertIn("voice.bin", err.getvalue())
+            self.assertIn("M1.json", err.getvalue())
+            self.assertIn("Supertonic", err.getvalue())
 
     def test_repo_ignores_downloaded_assets(self):
         ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-        for pattern in ("app/tts_voices/*.onnx", "app/tts_voices/*.bin",
-                        "app/tts_voices/*.part"):
+        for pattern in ("app/tts_voices/LICENSE", "app/tts_voices/onnx/",
+                        "app/tts_voices/voice_styles/",
+                        "app/tts_voices/**/*.part"):
             self.assertIn(pattern, ignored)
+        for old in ("app/tts_voices/*.onnx", "app/tts_voices/*.bin"):
+            self.assertNotIn(old, ignored)
 
 
 class TtsPackagingContractTests(unittest.TestCase):
-    def test_requirements_pin_kokoro_stack_for_windows_only(self):
+    def test_requirements_pin_supertonic_stack_for_windows_only(self):
         text = (ROOT / "requirements.txt").read_text(encoding="utf-8")
         lines = [line.strip() for line in text.splitlines()
                  if line.strip() and not line.strip().startswith("#")]
         wanted = {
-            "kokoro-onnx": "0.7.0",
+            "supertonic": "1.3.1",
             "onnxruntime": "1.32.0",
             "numpy": "2.5.5",
-            "phonemizer": "3.6.0",
-            "espeakng-loader": "0.2.4",
+            "soundfile": "0.14.0",
+            "huggingface-hub": "2.8.0",
         }
         for package, version in wanted.items():
             match = [line for line in lines
                      if line.startswith(f"{package}=={version} ;")]
             self.assertEqual(len(match), 1, package)
             self.assertIn('sys_platform == "win32"', match[0])
+            self.assertIn('python_version >= "3.12"', match[0])
+        for old in ("kokoro-onnx", "phonemizer", "espeakng-loader"):
+            self.assertNotIn(old, text.lower())
+        self.assertIn("pyzmq==27.2.0", lines)
+        self.assertIn("reportlab==4.4.9", lines)
 
-    def test_engine_spec_collects_kokoro_assets_and_packages(self):
+    def test_engine_spec_collects_supertonic_assets_and_packages(self):
         spec = (ROOT / "tools" / "engine.spec").read_text(encoding="utf-8")
-        self.assertIn('"kokoro_onnx"', spec)
-        self.assertIn('"onnxruntime"', spec)
-        self.assertIn('"espeakng_loader"', spec)
-        self.assertIn('"phonemizer"', spec)
+        self.assertIn('SUPERTONIC_MODULES = ("supertonic", "onnxruntime")', spec)
+        self.assertIn('SUPERTONIC_DISTRIBUTIONS = ("supertonic", "onnxruntime")',
+                      spec)
         self.assertIn("collect_all(module)", spec)
         self.assertIn("copy_metadata(dist)", spec)
-        self.assertIn("kokoro-v1.0.int8.onnx", spec)
-        self.assertIn("voices-v1.0.bin", spec)
+        for name in EXPECTED_ASSETS:
+            self.assertIn(f'"{name}"', spec)
         self.assertIn("fetch_tts_assets.py", spec)
         self.assertIn('"app" / "tts_voices"', spec)
         self.assertIn("numpy", spec)  # documented as intentionally not excluded
+        self.assertNotIn('"numpy"', spec)
+        for old in ("kokoro_onnx", "espeakng_loader", "phonemizer",
+                    "kokoro-v1.0.int8.onnx", "voices-v1.0.bin"):
+            self.assertNotIn(old, spec)
 
-    def test_windows_workflow_fetches_verifies_and_smokes_kokoro(self):
+    def test_windows_workflow_fetches_verifies_and_smokes_supertonic(self):
         workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
             encoding="utf-8")
         self.assertIn("DECODER_RELEASE_TAG: decoder-v0.2.1", workflow)
         fetch_at = workflow.index("python tools/fetch_tts_assets.py")
-        pyinstaller_at = workflow.index("pyinstaller --noconfirm --clean tools/engine.spec")
+        pyinstaller_at = workflow.index(
+            "pyinstaller --noconfirm --clean tools/engine.spec")
         self.assertLess(fetch_at, pyinstaller_at)
-        self.assertLess(workflow.index("Uji sintesis Kokoro TTS di mesin"),
-                        workflow.index("Uji mesin mengirim port"))
+        self.assertLess(
+            workflow.index("Uji sintesis Supertonic TTS di mesin"),
+            workflow.index("Uji mesin mengirim port"))
         for marker in (
-            "kokoro-v1.0.int8.onnx", "voices-v1.0.bin",
-            "espeak-ng.dll", "en_dict", "onnxruntime", "dist-info",
-            "tools/smoke_kokoro.py --engine desktop/engine/YurLapsEngine.exe",
-            "app/static/auth.js",
+            "onnx\\vector_estimator.onnx", "voice_styles\\F1.json",
+            "voice_styles\\M5.json", "onnxruntime", "supertonic-.*\\.dist-info",
+            "tools/smoke_supertonic.py --engine desktop/engine/YurLapsEngine.exe",
+            "app/static/auth.js", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_BASE_URL",
+            "YURLAPS_RELEASE_DIR: dist-electron",
+            "node tools/publish_release.mjs", "publish_release == true",
         ):
             self.assertIn(marker, workflow)
+        for old in ("smoke_kokoro.py", "kokoro-v1.0.int8.onnx",
+                    "voices-v1.0.bin", "espeak-ng.dll", "en_dict"):
+            self.assertNotIn(old, workflow)
 
     def test_readme_documents_pins_verification_and_licensing(self):
-        readme = (ROOT / "app" / "tts_voices" / "README.md").read_text(encoding="utf-8")
+        readme = (ROOT / "app" / "tts_voices" / "README.md").read_text(
+            encoding="utf-8")
         for marker in (
-            "92361271",
-            "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
-            "28214398",
-            "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+            "724fb5abbf5502583fb520898d45929e62f02c0b",
+            "https://huggingface.co/Supertone/supertonic-3/resolve/"
+            "724fb5abbf5502583fb520898d45929e62f02c0b/",
+            "15007",
+            "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f",
+            "256534781",
+            "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+            "292046",
+            "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
             "tools/fetch_tts_assets.py",
             "--verify-only",
-            "tools/smoke_kokoro.py",
-            "GPLv3+",
-            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+            "tools/smoke_supertonic.py",
+            "supertonic==1.3.1",
+            "BigScience Open RAIL-M",
+            "YURLAPS_TTS_ASSETS",
         ):
             self.assertIn(marker, readme)
+        for name in EXPECTED_ASSETS:
+            self.assertIn(f"`{name}`", readme)
+        for old in ("Kokoro", "GPLv3", "kokoro-onnx"):
+            self.assertNotIn(old, readme)
 
 
 class SmokeHelperTests(unittest.TestCase):
     def test_parse_ready_reads_only_ready_json(self):
         payload = {"event": "ready", "host": "127.0.0.1", "port": 4321,
-                   "version": "1.0.3", "token": "abc"}
+                   "version": "1.0.4", "token": "abc"}
         self.assertEqual(smoke.parse_ready(json.dumps(payload)), payload)
         self.assertIsNone(smoke.parse_ready("log biasa"))
         self.assertIsNone(smoke.parse_ready('{"event":"other"}'))
         self.assertIsNone(smoke.parse_ready("{broken"))
 
-    def test_is_wav_accepts_real_riff_and_rejects_garbage(self):
+    def test_smoke_cases_cover_indonesian_and_english_voices(self):
+        self.assertEqual(smoke.VOICE_IDS,
+                         ("F1", "F2", "F3", "F4", "F5",
+                          "M1", "M2", "M3", "M4", "M5"))
+        self.assertEqual([(voice, language)
+                          for voice, language, _text in smoke.SYNTH_CASES],
+                         [("M1", "id-ID"), ("F1", "en-US")])
+
+    def test_is_wav_and_wav_format_accept_real_riff(self):
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as stream:
             stream.setnchannels(1)
             stream.setsampwidth(2)
-            stream.setframerate(24000)
+            stream.setframerate(44100)
             stream.writeframes(b"\x00\x00" * 240)
-        self.assertTrue(smoke.is_wav(buffer.getvalue()))
+        data = buffer.getvalue()
+        self.assertTrue(smoke.is_wav(data))
+        self.assertEqual(smoke.wav_format(data), (1, 2, 44100, 240))
         self.assertFalse(smoke.is_wav(b""))
         self.assertFalse(smoke.is_wav(b"RIFF" + b"\x00" * 80))
         self.assertFalse(smoke.is_wav(b"not a wave file at all" * 8))
+        self.assertIsNone(smoke.wav_format(b"garbage"))
+        empty = io.BytesIO()
+        with wave.open(empty, "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(44100)
+        self.assertFalse(smoke.is_wav(empty.getvalue()))
 
     def test_engine_command_prefers_explicit_engine_and_rejects_missing(self):
         with tempfile.TemporaryDirectory() as folder:

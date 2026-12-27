@@ -1,4 +1,4 @@
-"""Local Kokoro English-only TTS runtime, catalog, settings, and HTTP API."""
+"""Local offline Supertonic 3 TTS runtime, catalog, settings, and HTTP API."""
 from __future__ import annotations
 
 import io
@@ -26,36 +26,72 @@ WAV_OK = b"RIFF" + b"\x00\x00\x00\x00" + b"WAVEfmt " + b"\x00" * 40
 
 
 class DummyCfg:
-    def __init__(self, *, tts_voice="af_heart", tts_language="en-US",
+    def __init__(self, *, tts_voice="M1", tts_language="id-ID",
                  tts_rate=1.0):
         self.tts_voice = tts_voice
         self.tts_language = tts_language
         self.tts_rate = tts_rate
 
 
-class FakeKokoro:
+class FakeSupertonic:
     instances: list = []
-    error: Exception | None = None
-    result: object = ([0.0, 0.5, -0.5], 24000)
+    style_error: Exception | None = None
+    synth_error: Exception | None = None
+    result: object = ([0.0, 0.5, -0.5], 0.25)
+    sample_rate: object = 44100
 
-    def __init__(self, model_path, voices_path):
-        self.model_path = model_path
-        self.voices_path = voices_path
+    def __init__(self, model, model_dir, auto_download):
+        self.model = model
+        self.model_dir = model_dir
+        self.auto_download = auto_download
+        self.sample_rate = FakeSupertonic.sample_rate
         self.calls = []
-        FakeKokoro.instances.append(self)
+        FakeSupertonic.instances.append(self)
 
-    def create(self, text, *, voice, speed, lang):
-        self.calls.append({"text": text, "voice": voice,
-                           "speed": speed, "lang": lang})
-        if FakeKokoro.error is not None:
-            raise FakeKokoro.error
-        return FakeKokoro.result
+    def get_voice_style(self, voice_name):
+        self.calls.append({"style": voice_name})
+        if FakeSupertonic.style_error is not None:
+            raise FakeSupertonic.style_error
+        return "style:" + voice_name
+
+    def synthesize(self, text, *, voice_style, total_steps, speed, lang):
+        self.calls.append({
+            "text": text, "voice_style": voice_style,
+            "total_steps": total_steps, "speed": speed, "lang": lang,
+        })
+        if FakeSupertonic.synth_error is not None:
+            raise FakeSupertonic.synth_error
+        return FakeSupertonic.result
+
+
+class ShapeSamples:
+    """Minimal stand-in for a numpy array with a ``shape`` attribute."""
+
+    def __init__(self, shape, data):
+        self.shape = shape
+        self._data = data
+
+    def __getitem__(self, index):
+        return self._data[index]
+
+
+def write_model_assets(folder: Path) -> None:
+    for relative in tts.MODEL_ASSET_FILES:
+        target = folder / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"asset:" + relative.encode("utf-8"))
+
+
+def write_voice_assets(folder: Path) -> None:
+    for relative in tts.VOICE_ASSET_FILES:
+        target = folder / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"asset:" + relative.encode("utf-8"))
 
 
 def write_assets(folder: Path) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / tts.KOKORO_MODEL_FILE).write_bytes(b"ONNX" + b"\x00" * 64)
-    (folder / tts.KOKORO_VOICES_FILE).write_bytes(b"BIN" + b"\x00" * 64)
+    write_model_assets(folder)
+    write_voice_assets(folder)
 
 
 def wav_params(data: bytes) -> tuple:
@@ -73,61 +109,77 @@ class TTSCoreTests(unittest.TestCase):
             "YURLAPS_DATA": str(root / "data"),
             "YURLAPS_TTS_DIR": str(root / "tts"),
             "YURLAPS_TTS_CACHE": str(root / "cache"),
-            "YURLAPS_TTS_ASSETS": str(root / "tts" / "kokoro"),
+            "YURLAPS_TTS_ASSETS": str(root / "tts" / "supertonic"),
             "YURLAPS_TTS_BUNDLED": str(root / "bundled"),
         })
         env.start()
         self.addCleanup(env.stop)
         tts._reset_runtime_for_tests()
         self.addCleanup(tts._reset_runtime_for_tests)
-        FakeKokoro.instances = []
-        FakeKokoro.error = None
-        FakeKokoro.result = ([0.0, 0.5, -0.5], 24000)
+        FakeSupertonic.instances = []
+        FakeSupertonic.style_error = None
+        FakeSupertonic.synth_error = None
+        FakeSupertonic.result = ([0.0, 0.5, -0.5], 0.25)
+        FakeSupertonic.sample_rate = 44100
 
-    def test_language_is_english_only_with_legacy_id_mapping(self):
-        for value in ("en-US", "en_US", "en", "id-ID", "id", "id_ID"):
+    def test_languages_support_indonesian_and_english_only(self):
+        for value in ("id-ID", "id_ID", "id", "ID"):
+            self.assertEqual(tts.parse_tts_language(value), "id-ID")
+        for value in ("en-US", "en_US", "en", "EN"):
             self.assertEqual(tts.parse_tts_language(value), "en-US")
-        for value in ("fr-FR", "", None, "jv-ID"):
-            with self.assertRaisesRegex(tts.TTSError,
-                                        "hanya mendukung bahasa Inggris"):
+        for value in ("ms-MY", "ms", "fr-FR", "", None):
+            with self.assertRaisesRegex(
+                    tts.TTSError,
+                    "hanya mendukung bahasa Indonesia \\(id-ID\\) dan "
+                    "Inggris \\(en-US\\)"):
                 tts.parse_tts_language(value)
-            self.assertEqual(tts.normalize_tts_language(value), "en-US")
+            self.assertEqual(tts.normalize_tts_language(value), "id-ID")
+        self.assertEqual(tts.TTS_LANGUAGE, "id-ID")
+        self.assertEqual(tts.SUPPORTED_LANGUAGES, ("id-ID", "en-US"))
+        self.assertEqual(tts.sdk_language("id-ID"), "id")
+        self.assertEqual(tts.sdk_language("id"), "id")
+        self.assertEqual(tts.sdk_language("en-US"), "en")
+        self.assertEqual(tts.sdk_language("EN_us"), "en")
+        with self.assertRaises(tts.TTSError):
+            tts.sdk_language("ms-MY")
 
-    def test_voice_catalog_has_male_female_english_voices_and_default(self):
+    def test_voice_catalog_has_ten_supertonic_voices_and_default(self):
         voices = tts.voice_catalog()
         ids = [voice["id"] for voice in voices]
-        self.assertEqual(ids, ["af_heart", "af_bella", "am_michael",
-                               "am_adam", "bf_emma", "bm_george"])
-        self.assertEqual(tts.DEFAULT_VOICE, "af_heart")
-        self.assertTrue(all(voice["language"] == "en-US" for voice in voices))
-        self.assertTrue(all(voice["language_name"] == "English"
-                            for voice in voices))
-        self.assertEqual({voice["gender"] for voice in voices},
-                         {"female", "male"})
+        self.assertEqual(ids, ["F1", "F2", "F3", "F4", "F5",
+                               "M1", "M2", "M3", "M4", "M5"])
+        self.assertEqual(voices[0]["name"], "Wanita 1")
+        self.assertEqual(voices[4]["name"], "Wanita 5")
+        self.assertEqual(voices[5]["name"], "Pria 1")
+        self.assertEqual(voices[9]["name"], "Pria 5")
+        self.assertEqual(tts.DEFAULT_VOICE, "M1")
+        self.assertEqual(set(voices[0]), {"id", "name", "gender", "default"})
+        self.assertTrue(all(voice["gender"] == "female"
+                            for voice in voices[:5]))
+        self.assertTrue(all(voice["gender"] == "male"
+                            for voice in voices[5:]))
         self.assertEqual([voice["id"] for voice in voices if voice["default"]],
-                         ["af_heart"])
-        self.assertEqual(tts.get_voice("am_michael")["gender"], "male")
-        with self.assertRaisesRegex(tts.TTSError,
-                                    "Voice Kokoro tidak ditemukan"):
-            tts.get_voice("id_ID-rudi.onnx")
-        with self.assertRaisesRegex(tts.TTSError,
-                                    "Voice Kokoro tidak ditemukan"):
-            tts.get_voice("")
+                         ["M1"])
+        self.assertEqual(tts.get_voice("F3")["gender"], "female")
+        self.assertEqual(tts.get_voice("M5")["name"], "Pria 5")
+        for invalid in ("af_heart", "M6", "f1", "", "M1.json"):
+            with self.assertRaisesRegex(tts.TTSError,
+                                        "Suara Supertonic tidak ditemukan"):
+                tts.get_voice(invalid)
 
     def test_selected_voice_falls_back_to_default_for_unknown_or_empty(self):
-        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="af_bella")),
-                         "af_bella")
-        self.assertEqual(tts.selected_voice_id(
-            DummyCfg(tts_voice="en_US-lessac-medium.onnx")), "af_heart")
-        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="")),
-                         "af_heart")
-        self.assertEqual(tts.selected_voice_id(None), "af_heart")
+        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="F4")), "F4")
+        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="M5")), "M5")
+        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="af_heart")),
+                         "M1")
+        self.assertEqual(tts.selected_voice_id(DummyCfg(tts_voice="")), "M1")
+        self.assertEqual(tts.selected_voice_id(None), "M1")
 
-    def test_runtime_requires_module_and_both_assets(self):
+    def test_runtime_requires_module_model_and_voice_assets(self):
         with patch.object(tts.importlib.util, "find_spec", return_value=None):
             info = tts.runtime_info(refresh=True)
             self.assertFalse(info["available"])
-            self.assertEqual(info["detail"], "Mesin Kokoro belum terpasang")
+            self.assertEqual(info["detail"], "Mesin Supertonic belum terpasang")
             self.assertFalse(info["module"])
             self.assertFalse(info["model"])
             self.assertFalse(info["voices"])
@@ -136,67 +188,130 @@ class TTSCoreTests(unittest.TestCase):
         with patch.object(tts.importlib.util, "find_spec", return_value=object()):
             info = tts.runtime_info(refresh=True)
             self.assertFalse(info["available"])
-            self.assertEqual(info["detail"], "Model Kokoro belum tersedia")
+            self.assertEqual(info["detail"], "Model Supertonic belum tersedia")
             self.assertTrue(info["module"])
             self.assertFalse(info["model"])
+            self.assertFalse(info["voices"])
 
-        tts.model_path().write_bytes(b"model")
+        write_model_assets(tts.assets_dir())
         with patch.object(tts.importlib.util, "find_spec", return_value=object()):
             info = tts.runtime_info(refresh=True)
             self.assertFalse(info["available"])
-            self.assertEqual(info["detail"], "File voice Kokoro belum tersedia")
+            self.assertEqual(info["detail"],
+                             "File suara Supertonic belum tersedia")
+            self.assertTrue(info["model"])
+            self.assertFalse(info["voices"])
 
-        tts.voices_path().write_bytes(b"voices")
+        write_voice_assets(tts.assets_dir())
         with patch.object(tts.importlib.util, "find_spec", return_value=object()):
             info = tts.runtime_info(refresh=True)
             self.assertTrue(info["available"])
-            self.assertEqual(info["detail"], "Kokoro siap dipakai")
+            self.assertEqual(info["detail"], "Supertonic siap dipakai")
             self.assertEqual(tts.runtime_info()["detail"],
-                             "Kokoro siap dipakai")
+                             "Supertonic siap dipakai")
 
-    def test_ensure_bundled_assets_copies_missing_files_only(self):
-        source = Path(os.environ["YURLAPS_TTS_BUNDLED"])
-        write_assets(source)
-        copied = tts.ensure_bundled_assets()
-        self.assertEqual(copied, [tts.KOKORO_MODEL_FILE,
-                                  tts.KOKORO_VOICES_FILE])
-        self.assertEqual(tts.model_path().read_bytes()[:4], b"ONNX")
-        self.assertEqual(tts.voices_path().read_bytes()[:3], b"BIN")
-        self.assertEqual(tts.ensure_bundled_assets(), [])
+    def test_required_assets_match_supertonic_model_and_ten_voices(self):
+        self.assertEqual(tts.MODEL_ASSET_FILES, (
+            "LICENSE",
+            "onnx/duration_predictor.onnx",
+            "onnx/text_encoder.onnx",
+            "onnx/tts.json",
+            "onnx/unicode_indexer.json",
+            "onnx/vector_estimator.onnx",
+            "onnx/vocoder.onnx",
+        ))
+        self.assertEqual(tts.VOICE_ASSET_FILES, tuple(
+            f"voice_styles/{name}.json"
+            for name in ("F1", "F2", "F3", "F4", "F5",
+                         "M1", "M2", "M3", "M4", "M5")))
+        self.assertEqual(len(tts.REQUIRED_ASSET_FILES), 17)
+        self.assertNotIn("config.json", tts.REQUIRED_ASSET_FILES)
 
-        tts.model_path().write_bytes(b"custom model")
-        tts.voices_path().unlink()
-        self.assertEqual(tts.ensure_bundled_assets(), [tts.KOKORO_VOICES_FILE])
-        self.assertEqual(tts.model_path().read_bytes(), b"custom model")
+    def test_bundled_assets_resolution_prefers_complete_folder(self):
+        root = Path(self.temp.name)
+        incomplete = root / "incomplete"
+        write_model_assets(incomplete)
+        complete = root / "complete"
+        write_assets(complete)
 
-        with patch.object(tts, "bundled_assets_dir",
-                          return_value=Path(self.temp.name) / "missing"):
-            self.assertEqual(tts.ensure_bundled_assets(), [])
+        env = patch.dict(os.environ, {
+            "YURLAPS_TTS_ASSETS": "",
+            "YURLAPS_TTS_BUNDLED": "",
+            "YURLAPS_TTS_DIR": str(root / "tts"),
+        })
+        with env, patch.object(tts, "_bundled_assets_candidates",
+                               return_value=[incomplete, complete]):
+            self.assertEqual(tts.bundled_assets_dir(), complete)
+            self.assertEqual(tts.assets_dir(), complete)
+
+        with env, patch.object(tts, "_bundled_assets_candidates",
+                               return_value=[incomplete]):
+            self.assertIsNone(tts.bundled_assets_dir())
+            self.assertEqual(tts.assets_dir(), root / "tts" / "supertonic")
+
+        with patch.dict(os.environ, {
+            "YURLAPS_TTS_ASSETS": "",
+            "YURLAPS_TTS_BUNDLED": str(root / "explicit"),
+            "YURLAPS_TTS_DIR": str(root / "tts"),
+        }):
+            self.assertEqual(tts.assets_dir(), root / "explicit")
+        with patch.dict(os.environ, {
+            "YURLAPS_TTS_ASSETS": str(root / "override"),
+            "YURLAPS_TTS_BUNDLED": str(root / "explicit"),
+            "YURLAPS_TTS_DIR": str(root / "tts"),
+        }):
+            self.assertEqual(tts.assets_dir(), root / "override")
+
+        with patch.dict(os.environ, {"YURLAPS_TTS_ASSETS": "",
+                                     "YURLAPS_TTS_BUNDLED": ""}), \
+                patch.object(tts.sys, "_MEIPASS", str(root / "mei"),
+                             create=True), \
+                patch.object(tts, "app_root", return_value=root / "install"):
+            candidates = tts._bundled_assets_candidates()
+        self.assertEqual(candidates[0],
+                         Path(tts.__file__).resolve().parent / "tts_voices")
+        self.assertIn(root / "mei" / "app" / "tts_voices", candidates)
+        self.assertIn(root / "install" / "app" / "tts_voices", candidates)
+        self.assertIn(root / "install" / "_internal" / "app" / "tts_voices",
+                      candidates)
+        self.assertFalse(hasattr(tts, "ensure_bundled_assets"))
 
     def test_samples_convert_to_mono_16bit_wav_and_reject_invalid(self):
-        data = tts._samples_to_wav([0.0, 0.5, -0.5, 2.0, -2.0], 24000)
+        data = tts._samples_to_wav([0.0, 0.5, -0.5, 2.0, -2.0, float("nan")],
+                                   44100)
         self.assertEqual(data[:4], b"RIFF")
-        self.assertEqual(wav_params(data), (1, 2, 24000, 5))
+        self.assertEqual(wav_params(data), (1, 2, 44100, 6))
         with wave.open(io.BytesIO(data), "rb") as reader:
-            frames = reader.readframes(5)
-        samples = struct.unpack("<5h", frames)
+            frames = reader.readframes(6)
+        samples = struct.unpack("<6h", frames)
         self.assertEqual(samples[0], 0)
         self.assertEqual(samples[1], 16384)
         self.assertEqual(samples[2], -16384)
         self.assertEqual(samples[3], 32767)
         self.assertEqual(samples[4], -32767)
+        self.assertEqual(samples[5], 0)
 
-        for bad_samples, bad_rate in (([], 24000), (None, 24000),
-                                      ([0.1], 0), ([0.1], "x"),
-                                      (["oops"], 24000), (iter([0.1]),
-                                                          "bad")):
+        shaped = tts._samples_to_wav(
+            ShapeSamples((1, 3), [[0.0, 0.5, -0.5]]), 44100)
+        self.assertEqual(wav_params(shaped), (1, 2, 44100, 3))
+
+        bad_cases = [
+            ([], 44100), (None, 44100), ([0.1], 0), ([0.1], 7999),
+            ([0.1], 192001), ([0.1], "x"), ([0.1], None),
+            (["oops"], 44100), ([[0.1]], 44100),
+            (ShapeSamples((2, 3), [[0.1, 0.1, 0.1], [0.1, 0.1, 0.1]]), 44100),
+            (ShapeSamples((3,), [0.1, 0.1, 0.1]), 44100),
+            (ShapeSamples((1, 0), [[]]), 44100),
+            (ShapeSamples((1, 3), [0.5]), 44100),
+        ]
+        for bad_samples, bad_rate in bad_cases:
             with self.assertRaisesRegex(tts.TTSError,
                                         "tidak menghasilkan audio WAV"):
                 tts._samples_to_wav(bad_samples, bad_rate)
 
-    def test_load_engine_imports_kokoro_and_constructs_once(self):
+    def test_load_engine_imports_supertonic_and_constructs_once(self):
         write_assets(tts.assets_dir())
-        module = type("FakeModule", (), {"Kokoro": FakeKokoro})
+        module = type("FakeModule", (), {"TTS": FakeSupertonic})
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()), \
                 patch.object(tts.importlib, "import_module",
@@ -204,13 +319,35 @@ class TTSCoreTests(unittest.TestCase):
             first = tts._load_engine()
             second = tts._load_engine()
         self.assertIs(first, second)
-        importer.assert_called_once_with("kokoro_onnx")
-        self.assertEqual(len(FakeKokoro.instances), 1)
-        engine = FakeKokoro.instances[0]
-        self.assertEqual(Path(engine.model_path).resolve(),
-                         tts.model_path().resolve())
-        self.assertEqual(Path(engine.voices_path).resolve(),
-                         tts.voices_path().resolve())
+        importer.assert_called_once_with("supertonic")
+        self.assertEqual(len(FakeSupertonic.instances), 1)
+        engine = FakeSupertonic.instances[0]
+        self.assertEqual(engine.model, "supertonic-3")
+        self.assertEqual(Path(engine.model_dir).resolve(),
+                         tts.assets_dir().resolve())
+        self.assertFalse(engine.auto_download)
+        self.assertEqual(tts.model_path(), tts.assets_dir() / "onnx" /
+                         "vector_estimator.onnx")
+        self.assertEqual(tts.voices_path(), tts.assets_dir() / "voice_styles" /
+                         "M1.json")
+
+    def test_engine_reloads_when_asset_mtime_changes(self):
+        write_assets(tts.assets_dir())
+        module = type("FakeModule", (), {"TTS": FakeSupertonic})
+        with patch.object(tts.importlib.util, "find_spec",
+                          return_value=object()), \
+                patch.object(tts.importlib, "import_module",
+                             return_value=module) as importer:
+            first = tts._load_engine()
+            target = tts.assets_dir() / "onnx" / "tts.json"
+            target.write_bytes(b"changed")
+            stat = target.stat()
+            os.utime(target, ns=(stat.st_atime_ns,
+                                 stat.st_mtime_ns + 10_000_000_000))
+            second = tts._load_engine()
+        self.assertIsNot(first, second)
+        self.assertEqual(len(FakeSupertonic.instances), 2)
+        self.assertEqual(importer.call_count, 2)
 
     def test_load_engine_reports_missing_module_assets_and_bad_class(self):
         with patch.object(tts.importlib.util, "find_spec", return_value=None):
@@ -219,150 +356,232 @@ class TTSCoreTests(unittest.TestCase):
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()):
             with self.assertRaisesRegex(tts.TTSError,
-                                        "Model Kokoro belum tersedia"):
+                                        "Model Supertonic belum tersedia"):
                 tts._load_engine()
-        tts.model_path().parent.mkdir(parents=True, exist_ok=True)
-        tts.model_path().write_bytes(b"m")
+        write_model_assets(tts.assets_dir())
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()):
-            with self.assertRaisesRegex(tts.TTSError,
-                                        "File voice Kokoro belum tersedia"):
+            with self.assertRaisesRegex(
+                    tts.TTSError,
+                    "File suara Supertonic belum tersedia"):
                 tts._load_engine()
-        tts.voices_path().write_bytes(b"v")
+        write_voice_assets(tts.assets_dir())
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()), \
                 patch.object(tts.importlib, "import_module",
                              return_value=object()):
             with self.assertRaisesRegex(tts.TTSError, "belum terpasang"):
                 tts._load_engine()
+
+        class Broken:
+            def __init__(self, *args, **kwargs):
+                raise RuntimeError("boom")
+
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()), \
                 patch.object(tts.importlib, "import_module",
-                             return_value=type("Mod", (), {
-                                 "Kokoro": type("Bad", (), {
-                                     "__init__": lambda self, *a: (
-                                         (_ for _ in ()).throw(
-                                             RuntimeError("boom")))})})):
+                             return_value=type("Mod", (), {"TTS": Broken})):
             with self.assertRaisesRegex(tts.TTSError,
-                                        "Kokoro gagal dimuat: boom"):
+                                        "Supertonic gagal dimuat: boom"):
                 tts._load_engine()
 
-    def test_synthesize_uncached_calls_kokoro_with_english_parameters(self):
+    def test_synthesize_uncached_calls_supertonic_with_locale_and_steps(self):
         write_assets(tts.assets_dir())
-        module = type("FakeModule", (), {"Kokoro": FakeKokoro})
+        module = type("FakeModule", (), {"TTS": FakeSupertonic})
+        FakeSupertonic.result = ([0.0, 0.5, -0.5, 0.25], 7.5)
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()), \
                 patch.object(tts.importlib, "import_module",
                              return_value=module):
-            data = tts._synthesize_uncached("Hello world", "af_bella", 1.25)
+            data = tts._synthesize_uncached("Hello world", "F2", 1.25, "en-US")
         self.assertEqual(data[:4], b"RIFF")
-        self.assertEqual(wav_params(data), (1, 2, 24000, 3))
-        call = FakeKokoro.instances[0].calls[0]
-        self.assertEqual(call, {"text": "Hello world", "voice": "af_bella",
-                                "speed": 1.25, "lang": "en-us"})
-        FakeKokoro.error = RuntimeError("synthesis exploded")
-        with patch.object(tts, "_load_engine",
-                          return_value=FakeKokoro.instances[0]):
-            with self.assertRaisesRegex(tts.TTSError,
-                                        "Kokoro gagal membuat suara: "
-                                        "synthesis exploded"):
-                tts._synthesize_uncached("Again", "af_heart", 1.0)
-        FakeKokoro.error = None
-        for bad in (None, [0.1], ([], 24000), ("x", 24000)):
-            FakeKokoro.result = bad
-            with patch.object(tts, "_load_engine",
-                              return_value=FakeKokoro.instances[0]):
-                with self.assertRaisesRegex(tts.TTSError,
-                                            "tidak menghasilkan audio WAV"):
-                    tts._synthesize_uncached("Bad", "af_heart", 1.0)
-
-    def test_synthesize_caches_by_voice_rate_and_normalized_text(self):
-        write_assets(tts.assets_dir())
-        write = ([0.25, -0.25], 22050)
-        with patch.object(tts, "_synthesize_uncached",
-                          return_value=tts._samples_to_wav(*write)) as synth:
-            first = tts.synthesize("  Halo   dunia  ", "af_heart", 5.0)
-            again = tts.synthesize("Halo dunia", "af_heart", 5.0)
-            other_voice = tts.synthesize("Halo dunia", "am_adam", 2.0)
-            other_rate = tts.synthesize("Halo dunia", "af_heart", 0.1)
-        self.assertEqual(first, again)
-        self.assertEqual(synth.call_count, 3)
-        self.assertEqual([call.args for call in synth.call_args_list], [
-            ("Halo dunia", "af_heart", 2.0),
-            ("Halo dunia", "am_adam", 2.0),
-            ("Halo dunia", "af_heart", 0.5),
+        self.assertEqual(wav_params(data), (1, 2, 44100, 4))
+        engine = FakeSupertonic.instances[0]
+        self.assertEqual(engine.calls, [
+            {"style": "F2"},
+            {"text": "Hello world", "voice_style": "style:F2",
+             "total_steps": tts.SUPERTONIC_TOTAL_STEPS, "speed": 1.25,
+             "lang": "en"},
         ])
+        self.assertEqual(tts.SUPERTONIC_TOTAL_STEPS, 8)
+        self.assertEqual(tts.SUPERTONIC_MODEL, "supertonic-3")
+        self.assertEqual(tts.SUPERTONIC_MODULE, "supertonic")
+
+        with patch.object(tts, "_load_engine", return_value=engine):
+            tts._synthesize_uncached("Halo", "M1", 1.0)
+            tts._synthesize_uncached("Halo", "M1", 5.0)
+        self.assertEqual(engine.calls[-2],
+                         {"style": "M1"})
+        self.assertEqual(engine.calls[-1]["lang"], "id")
+        self.assertEqual(engine.calls[-1]["speed"], 2.0)
+
+        FakeSupertonic.synth_error = RuntimeError("synthesis exploded")
+        with patch.object(tts, "_load_engine", return_value=engine):
+            with self.assertRaisesRegex(
+                    tts.TTSError,
+                    "Supertonic gagal membuat suara: synthesis exploded"):
+                tts._synthesize_uncached("Again", "M1", 1.0)
+        FakeSupertonic.synth_error = None
+        FakeSupertonic.style_error = RuntimeError("style missing")
+        with patch.object(tts, "_load_engine", return_value=engine):
+            with self.assertRaisesRegex(
+                    tts.TTSError,
+                    "Supertonic gagal membuat suara: style missing"):
+                tts._synthesize_uncached("Again", "M1", 1.0)
+        FakeSupertonic.style_error = None
+        for bad in (None, [0.1], ([], 44100), ("x", 44100)):
+            FakeSupertonic.result = bad
+            with patch.object(tts, "_load_engine", return_value=engine):
+                with self.assertRaisesRegex(
+                        tts.TTSError,
+                        "tidak menghasilkan audio WAV yang valid"):
+                    tts._synthesize_uncached("Bad", "M1", 1.0)
+        FakeSupertonic.result = ([0.1], 1.0)
+        engine.sample_rate = None
+        with patch.object(tts, "_load_engine", return_value=engine):
+            with self.assertRaisesRegex(
+                    tts.TTSError, "tidak menghasilkan audio WAV yang valid"):
+                tts._synthesize_uncached("Bad rate", "M1", 1.0)
+
+    def test_cache_filename_distinguishes_language_voice_rate_and_text(self):
+        base = tts._cache_filename("M1", 1.0, "Halo", "id-ID")
+        self.assertTrue(base.endswith(".wav"))
+        self.assertEqual(base, tts._cache_filename("M1", 1.0, "Halo", "id"))
+        self.assertNotEqual(
+            base, tts._cache_filename("M1", 1.0, "Halo", "en-US"))
+        self.assertNotEqual(
+            base, tts._cache_filename("F1", 1.0, "Halo", "id-ID"))
+        self.assertNotEqual(
+            base, tts._cache_filename("M1", 1.25, "Halo", "id-ID"))
+        self.assertNotEqual(
+            base, tts._cache_filename("M1", 1.0, "Halo 2", "id-ID"))
+
+    def test_synthesize_caches_by_voice_rate_language_and_text(self):
+        write_assets(tts.assets_dir())
+        write = tts._samples_to_wav([0.25, -0.25, 0.1], 44100)
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=write) as synth:
+            first = tts.synthesize("  Halo   dunia  ", "M1", 5.0)
+            again = tts.synthesize("Halo dunia", "M1", 5.0)
+            other_voice = tts.synthesize("Halo dunia", "F1", 2.0)
+            other_rate = tts.synthesize("Halo dunia", "M1", 0.1)
+            english = tts.synthesize("Halo dunia", "M1", 2.0, "en-US")
+            english_again = tts.synthesize("Halo dunia", "M1", 2.0, "en")
+        self.assertEqual(first, again)
+        self.assertEqual(english, english_again)
         self.assertEqual(other_voice, first)
         self.assertEqual(other_rate, first)
+        self.assertEqual(synth.call_count, 4)
+        self.assertEqual([call.args for call in synth.call_args_list], [
+            ("Halo dunia", "M1", 2.0, "id-ID"),
+            ("Halo dunia", "F1", 2.0, "id-ID"),
+            ("Halo dunia", "M1", 0.7, "id-ID"),
+            ("Halo dunia", "M1", 2.0, "en-US"),
+        ])
         files = list(tts.cache_dir().glob("*.wav"))
-        self.assertEqual(len(files), 3)
+        self.assertEqual(len(files), 4)
         with patch.object(tts, "_synthesize_uncached") as unused:
-            cached = tts.synthesize("Halo dunia", "af_heart", 2.0)
+            cached = tts.synthesize("Halo dunia", "M1", 2.0)
+            cached_english = tts.synthesize("Halo dunia", "M1", 2.0, "en-US")
         unused.assert_not_called()
         self.assertEqual(cached, first)
+        self.assertEqual(cached_english, english)
 
-    def test_synthesize_validates_text_voice_and_wav(self):
+    def test_synthesize_validates_text_voice_language_and_wav(self):
         write_assets(tts.assets_dir())
         with self.assertRaisesRegex(tts.TTSError, "Teks TTS kosong"):
-            tts.synthesize("   ", "af_heart")
+            tts.synthesize("   ", "M1")
         with self.assertRaisesRegex(tts.TTSError, "terlalu panjang"):
-            tts.synthesize("x" * (tts.MAX_TTS_TEXT_LENGTH + 1), "af_heart")
+            tts.synthesize("x" * (tts.MAX_TTS_TEXT_LENGTH + 1), "M1")
         with self.assertRaisesRegex(tts.TTSError,
-                                    "Voice Kokoro tidak ditemukan"):
-            tts.synthesize("hello", "missing.onnx")
+                                    "Suara Supertonic tidak ditemukan"):
+            tts.synthesize("halo", "missing")
+        with self.assertRaisesRegex(tts.TTSError,
+                                    "hanya mendukung bahasa Indonesia"):
+            tts.synthesize("halo", "M1", 1.0, "ms-MY")
         with patch.object(tts, "_synthesize_uncached", return_value=b"bad"):
-            with self.assertRaisesRegex(tts.TTSError,
-                                        "tidak menghasilkan audio WAV"):
-                tts.synthesize("broken", "af_heart")
+            with self.assertRaisesRegex(
+                    tts.TTSError, "tidak menghasilkan audio WAV yang valid"):
+                tts.synthesize("broken", "M1")
+        tts.cache_dir().mkdir(parents=True, exist_ok=True)
+        target = tts.cache_dir() / tts._cache_filename("M1", 1.0, "cached")
+        target.write_bytes(b"corrupt")
         with patch.object(tts, "_synthesize_uncached",
-                          return_value=tts._samples_to_wav([0.1], 22050)):
+                          return_value=tts._samples_to_wav([0.1], 44100)):
             # Corrupt cache file must be regenerated, not returned.
-            target = tts.cache_dir() / tts._cache_filename("af_heart", 1.0,
-                                                           "cached")
-            target.write_bytes(b"corrupt")
-            data = tts.synthesize("cached", "af_heart", 1.0)
+            data = tts.synthesize("cached", "M1", 1.0)
         self.assertEqual(data[:4], b"RIFF")
         self.assertEqual(target.read_bytes()[:4], b"RIFF")
 
-    def test_synthesize_for_language_uses_configured_voice_and_rate(self):
+    def test_synthesize_for_language_uses_configured_voice_rate_and_locale(self):
         write_assets(tts.assets_dir())
-        cfg = DummyCfg(tts_voice="bm_george", tts_rate=1.5)
+        cfg = DummyCfg(tts_voice="F4", tts_rate=1.5)
         with patch.object(tts, "_synthesize_uncached",
                           return_value=WAV_OK) as synth:
             data, voice = tts.synthesize_for_language("hello", cfg, "en-US")
-            legacy, legacy_voice = tts.synthesize_for_language(
-                "hello", cfg, "id-ID")
+            default, default_voice = tts.synthesize_for_language("halo", cfg)
+            alias, alias_voice = tts.synthesize_for_language(
+                "halo", cfg, "en")
             explicit, _ = tts.synthesize_for_language(
-                "hola", cfg, "en-US", "af_bella")
+                "hola", cfg, "en-US", "M3")
         self.assertEqual(data, WAV_OK)
-        self.assertEqual(voice["id"], "bm_george")
-        self.assertEqual(legacy, WAV_OK)
-        self.assertEqual(legacy_voice["id"], "bm_george")
+        self.assertEqual(voice["id"], "F4")
+        self.assertEqual(default, WAV_OK)
+        self.assertEqual(default_voice["id"], "F4")
+        self.assertEqual(alias, WAV_OK)
+        self.assertEqual(alias_voice["id"], "F4")
         self.assertEqual(explicit, WAV_OK)
         self.assertEqual([call.args for call in synth.call_args_list], [
-            ("hello", "bm_george", 1.5),
-            ("hola", "af_bella", 1.5),
+            ("hello", "F4", 1.5, "en-US"),
+            ("halo", "F4", 1.5, "id-ID"),
+            ("halo", "F4", 1.5, "en-US"),
+            ("hola", "M3", 1.5, "en-US"),
         ])
+        legacy = DummyCfg(tts_voice="af_heart")
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=WAV_OK) as synth:
+            _, fallback = tts.synthesize_for_language("halo", legacy, "id-ID")
+        self.assertEqual(fallback["id"], "M1")
+        self.assertEqual(synth.call_args.args, ("halo", "M1", 1.0, "id-ID"))
         with self.assertRaisesRegex(tts.TTSError,
-                                    "hanya mendukung bahasa Inggris"):
+                                    "hanya mendukung bahasa Indonesia"):
             tts.synthesize_for_language("hello", cfg, "fr-FR")
+        with self.assertRaisesRegex(tts.TTSError,
+                                    "Suara Supertonic tidak ditemukan"):
+            tts.synthesize_for_language("hello", cfg, "en-US", "missing")
 
-    def test_status_reports_english_runtime_catalog_and_selected_voice(self):
+    def test_status_reports_locale_runtime_catalog_and_selected_voice(self):
         write_assets(tts.assets_dir())
-        cfg = DummyCfg(tts_voice="bf_emma")
+        cfg = DummyCfg(tts_voice="F3")
         with patch.object(tts.importlib.util, "find_spec",
                           return_value=object()):
             payload = tts.status(cfg)
-        self.assertEqual(payload["language"], "en-US")
-        self.assertEqual(payload["default_voice"], "af_heart")
-        self.assertEqual(payload["selected"], "bf_emma")
+        self.assertEqual(payload["language"], "id-ID")
+        self.assertEqual(payload["default_voice"], "M1")
+        self.assertEqual(payload["selected"], "F3")
         self.assertTrue(payload["runtime"]["available"])
-        self.assertEqual(len(payload["voices"]), 6)
+        self.assertEqual(payload["runtime"]["detail"],
+                         "Supertonic siap dipakai")
+        self.assertEqual(len(payload["voices"]), 10)
         self.assertEqual(set(payload["voices"][0]),
-                         {"id", "name", "gender", "language",
-                          "language_name", "default"})
+                         {"id", "name", "gender", "default"})
+        self.assertEqual([voice["id"] for voice in payload["voices"]],
+                         ["F1", "F2", "F3", "F4", "F5",
+                          "M1", "M2", "M3", "M4", "M5"])
         self.assertNotIn("languages", payload)
         self.assertNotIn("voice_map", payload)
+        with patch.object(tts.importlib.util, "find_spec",
+                          return_value=object()):
+            english = tts.status(DummyCfg(tts_language="en-US",
+                                          tts_voice="M5"))
+            legacy = tts.status(DummyCfg(tts_language="fr-FR"))
+            bare = tts.status()
+        self.assertEqual(english["language"], "en-US")
+        self.assertEqual(english["selected"], "M5")
+        self.assertEqual(legacy["language"], "id-ID")
+        self.assertEqual(legacy["selected"], "M1")
+        self.assertEqual(bare["language"], "id-ID")
+        self.assertEqual(bare["selected"], "M1")
 
 
 class ConfigMigrationTests(unittest.TestCase):
@@ -376,47 +595,97 @@ class ConfigMigrationTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_defaults_are_english_kokoro_with_no_voice_map(self):
+    def _write_raw(self, raw) -> None:
+        Config.path().parent.mkdir(parents=True, exist_ok=True)
+        Config.path().write_text(json.dumps(raw), encoding="utf-8")
+
+    def _saved(self) -> dict:
+        return json.loads(Config.path().read_text(encoding="utf-8"))
+
+    def test_defaults_are_indonesian_supertonic_with_no_voice_map(self):
         cfg = Config()
-        self.assertEqual(cfg.tts_language, "en-US")
-        self.assertEqual(cfg.tts_voice, "af_heart")
+        self.assertEqual(cfg.tts_language, "id-ID")
+        self.assertEqual(cfg.tts_voice, "M1")
+        self.assertEqual(cfg.tts_rate, 1.0)
         self.assertFalse(hasattr(cfg, "tts_voice_map"))
         cfg = Config.load()
-        saved = json.loads(Config.path().read_text(encoding="utf-8"))
-        self.assertEqual(saved["tts_language"], "en-US")
-        self.assertEqual(saved["tts_voice"], "af_heart")
+        saved = self._saved()
+        self.assertEqual(saved["tts_language"], "id-ID")
+        self.assertEqual(saved["tts_voice"], "M1")
+        self.assertEqual(saved["tts_rate"], 1.0)
         self.assertNotIn("tts_voice_map", saved)
 
-    def test_load_migrates_legacy_piper_fields_and_persists(self):
-        Config.path().parent.mkdir(parents=True, exist_ok=True)
-        legacy = {
+    def test_load_migrates_legacy_piper_and_kokoro_fields_and_persists(self):
+        self._write_raw({
             "tts_voice": "en_US-lessac-medium.onnx",
             "tts_language": "id-ID",
             "tts_voice_map": {"id-ID": "id_ID-news_tts-medium.onnx",
                               "en-US": "en_US-lessac-medium.onnx"},
             "tts_rate": 1.2,
-        }
-        Config.path().write_text(json.dumps(legacy), encoding="utf-8")
+        })
         cfg = Config.load()
-        self.assertEqual(cfg.tts_voice, "af_heart")
-        self.assertEqual(cfg.tts_language, "en-US")
+        self.assertEqual(cfg.tts_voice, "M1")
+        self.assertEqual(cfg.tts_language, "id-ID")
         self.assertEqual(cfg.tts_rate, 1.2)
         self.assertFalse(hasattr(cfg, "tts_voice_map"))
-        saved = json.loads(Config.path().read_text(encoding="utf-8"))
-        self.assertEqual(saved["tts_voice"], "af_heart")
-        self.assertEqual(saved["tts_language"], "en-US")
+        saved = self._saved()
+        self.assertEqual(saved["tts_voice"], "M1")
+        self.assertEqual(saved["tts_language"], "id-ID")
         self.assertNotIn("tts_voice_map", saved)
 
-    def test_load_keeps_valid_kokoro_voice_and_normalizes_id_alias(self):
-        Config.path().parent.mkdir(parents=True, exist_ok=True)
-        raw = {"tts_voice": "am_michael", "tts_language": "id"}
-        Config.path().write_text(json.dumps(raw), encoding="utf-8")
+        for legacy_voice in ("af_heart", "am_michael", "bm_george"):
+            self._write_raw({"tts_voice": legacy_voice,
+                             "tts_language": "en-US"})
+            cfg = Config.load()
+            self.assertEqual(cfg.tts_voice, "M1", legacy_voice)
+            self.assertEqual(cfg.tts_language, "en-US")
+            self.assertEqual(self._saved()["tts_voice"], "M1")
+
+    def test_load_keeps_valid_supertonic_voice_and_canonical_languages(self):
+        self._write_raw({"tts_voice": "F4", "tts_language": "en"})
         cfg = Config.load()
-        self.assertEqual(cfg.tts_voice, "am_michael")
+        self.assertEqual(cfg.tts_voice, "F4")
         self.assertEqual(cfg.tts_language, "en-US")
-        saved = json.loads(Config.path().read_text(encoding="utf-8"))
-        self.assertEqual(saved["tts_voice"], "am_michael")
+        saved = self._saved()
+        self.assertEqual(saved["tts_voice"], "F4")
         self.assertEqual(saved["tts_language"], "en-US")
+
+        self._write_raw({"tts_voice": "M5", "tts_language": "en-US"})
+        cfg = Config.load()
+        self.assertEqual(cfg.tts_voice, "M5")
+        self.assertEqual(cfg.tts_language, "en-US")
+
+        self._write_raw({"tts_voice": "F1", "tts_language": "id_ID"})
+        cfg = Config.load()
+        self.assertEqual(cfg.tts_voice, "F1")
+        self.assertEqual(cfg.tts_language, "id-ID")
+        self.assertEqual(self._saved()["tts_language"], "id-ID")
+
+    def test_load_normalizes_invalid_language_voice_and_rate(self):
+        self._write_raw({"tts_voice": "missing",
+                         "tts_language": "ms-MY", "tts_rate": 9})
+        cfg = Config.load()
+        self.assertEqual(cfg.tts_voice, "M1")
+        self.assertEqual(cfg.tts_language, "id-ID")
+        self.assertEqual(cfg.tts_rate, 2.0)
+        self.assertIsInstance(cfg.tts_rate, float)
+        saved = self._saved()
+        self.assertEqual(saved["tts_voice"], "M1")
+        self.assertEqual(saved["tts_language"], "id-ID")
+        self.assertEqual(saved["tts_rate"], 2.0)
+
+        for raw_rate, expected in ((0.1, 0.7), ("bad", 1.0), (None, 1.0),
+                                   (1, 1.0)):
+            self._write_raw({"tts_rate": raw_rate})
+            cfg = Config.load()
+            self.assertEqual(cfg.tts_rate, expected, raw_rate)
+            self.assertIsInstance(cfg.tts_rate, float)
+            self.assertEqual(self._saved()["tts_rate"], expected)
+
+        Config.path().write_text('{"tts_rate": NaN}', encoding="utf-8")
+        cfg = Config.load()
+        self.assertEqual(cfg.tts_rate, 1.0)
+        self.assertEqual(self._saved()["tts_rate"], 1.0)
 
 
 class TTSApiTests(unittest.TestCase):
@@ -428,7 +697,7 @@ class TTSApiTests(unittest.TestCase):
             "YURLAPS_DATA": str(root / "data"),
             "YURLAPS_TTS_DIR": str(root / "tts"),
             "YURLAPS_TTS_CACHE": str(root / "cache"),
-            "YURLAPS_TTS_ASSETS": str(root / "tts" / "kokoro"),
+            "YURLAPS_TTS_ASSETS": str(root / "tts" / "supertonic"),
             "YURLAPS_TTS_BUNDLED": str(root / "bundled"),
         })
         env.start()
@@ -485,19 +754,22 @@ class TTSApiTests(unittest.TestCase):
             return (error.code, error.headers.get("Content-Type", ""),
                     error.read())
 
-    def test_status_endpoint_reports_kokoro_and_voices_alias_is_removed(self):
+    def test_status_endpoint_reports_supertonic_and_voices_alias_is_removed(self):
+        self.cfg.tts_voice = "F4"
         with patch.object(tts.importlib.util, "find_spec", return_value=None):
             status, data = self.get("/api/tts/status")
         self.assertEqual(status, 200, data)
-        self.assertEqual(data["language"], "en-US")
+        self.assertEqual(data["language"], "id-ID")
         self.assertFalse(data["runtime"]["available"])
         self.assertEqual(data["runtime"]["detail"],
-                         "Mesin Kokoro belum terpasang")
-        self.assertEqual(data["selected"], "af_heart")
-        self.assertEqual(data["default_voice"], "af_heart")
+                         "Mesin Supertonic belum terpasang")
+        self.assertEqual(data["selected"], "F4")
+        self.assertEqual(data["default_voice"], "M1")
         self.assertEqual([voice["id"] for voice in data["voices"]],
-                         ["af_heart", "af_bella", "am_michael",
-                          "am_adam", "bf_emma", "bm_george"])
+                         ["F1", "F2", "F3", "F4", "F5",
+                          "M1", "M2", "M3", "M4", "M5"])
+        self.assertTrue(all(set(voice) == {"id", "name", "gender", "default"}
+                            for voice in data["voices"]))
         self.assertNotIn("languages", data)
         self.assertNotIn("voice_map", data)
 
@@ -510,7 +782,8 @@ class TTSApiTests(unittest.TestCase):
             status, data = self.get("/api/tts/status")
         self.assertEqual(status, 200, data)
         self.assertTrue(data["runtime"]["available"])
-        self.assertEqual(data["runtime"]["detail"], "Kokoro siap dipakai")
+        self.assertEqual(data["runtime"]["detail"],
+                         "Supertonic siap dipakai")
 
     def test_removed_piper_routes_return_404(self):
         post_paths = [
@@ -533,38 +806,50 @@ class TTSApiTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)["error"], "Tidak ditemukan")
 
     def test_synth_endpoint_returns_wav_and_maps_errors(self):
-        self.cfg.tts_voice = "af_bella"
+        self.cfg.tts_voice = "F2"
         self.cfg.tts_rate = 1.25
         with patch.object(tts, "_synthesize_uncached",
                           return_value=WAV_OK) as synth:
             status, ctype, body = self.post_raw(
                 "/api/tts/synthesize",
                 json.dumps({"text": "Hello world", "language": "en-US",
-                            "voice": "am_adam"}).encode())
+                            "voice": "M2"}).encode())
         self.assertEqual(status, 200, body)
         self.assertEqual(ctype, "audio/wav")
         self.assertEqual(body, WAV_OK)
         self.assertEqual(synth.call_count, 1)
         self.assertEqual(synth.call_args.args,
-                         ("Hello world", "am_adam", 1.25))
+                         ("Hello world", "M2", 1.25, "en-US"))
 
+        self.cfg.tts_language = "en-US"
         with patch.object(tts, "_synthesize_uncached",
                           return_value=WAV_OK) as synth:
             status, _, body = self.post_raw(
                 "/api/tts/synthesize",
-                json.dumps({"text": "Legacy", "language": "id-ID"}).encode())
+                json.dumps({"text": "Default locale"}).encode())
         self.assertEqual(status, 200, body)
         self.assertEqual(synth.call_args.args,
-                         ("Legacy", "af_bella", 1.25))
+                         ("Default locale", "F2", 1.25, "en-US"))
+
+        self.cfg.tts_language = "id-ID"
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=WAV_OK) as synth:
+            status, _, body = self.post_raw(
+                "/api/tts/synthesize",
+                json.dumps({"text": "Alias", "language": "id"}).encode())
+        self.assertEqual(status, 200, body)
+        self.assertEqual(synth.call_args.args,
+                         ("Alias", "F2", 1.25, "id-ID"))
 
         cases = [
             ({"text": "   ", "language": "en-US"}, 400, "Teks TTS kosong"),
             ({"text": "x" * (tts.MAX_TTS_TEXT_LENGTH + 1),
               "language": "en-US"}, 400, "Teks TTS terlalu panjang"),
-            ({"text": "hola", "language": "en-US", "voice": "missing.onnx"},
-             400, "Voice Kokoro tidak ditemukan"),
+            ({"text": "halo", "language": "en-US", "voice": "missing"},
+             400, "Suara Supertonic tidak ditemukan"),
             ({"text": "hola", "language": "fr-FR"}, 400,
-             "Bahasa TTS hanya mendukung bahasa Inggris (en-US)"),
+             "Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan "
+             "Inggris (en-US)"),
         ]
         for payload, code, message in cases:
             status, _, raw = self.post_raw(
@@ -572,53 +857,52 @@ class TTSApiTests(unittest.TestCase):
             self.assertEqual(status, code, payload)
             self.assertEqual(json.loads(raw)["error"], message, payload)
 
-        with patch.object(tts, "synthesize_for_language",
-                          side_effect=tts.TTSError(
-                              "Mesin Kokoro belum terpasang")):
-            status, _, raw = self.post_raw(
-                "/api/tts/synthesize",
-                json.dumps({"text": "hello"}).encode())
-        self.assertEqual(status, 503)
-        self.assertEqual(json.loads(raw)["error"],
-                         "Mesin Kokoro belum terpasang")
+        unavailable = [
+            "Mesin Supertonic belum terpasang",
+            "Model Supertonic belum tersedia",
+            "File suara Supertonic belum tersedia",
+            "Supertonic gagal membuat suara: boom",
+            "Supertonic tidak menghasilkan audio WAV yang valid",
+        ]
+        for message in unavailable:
+            with patch.object(tts, "synthesize_for_language",
+                              side_effect=tts.TTSError(message)):
+                status, _, raw = self.post_raw(
+                    "/api/tts/synthesize",
+                    json.dumps({"text": "hello"}).encode())
+            self.assertEqual(status, 503, message)
+            self.assertEqual(json.loads(raw)["error"], message)
 
         with patch.object(tts, "synthesize_for_language",
                           side_effect=tts.TTSError(
-                              "Kokoro gagal membuat suara: boom")):
+                              "Suara Supertonic tidak ditemukan")):
             status, _, raw = self.post_raw(
                 "/api/tts/synthesize",
                 json.dumps({"text": "hello"}).encode())
-        self.assertEqual(status, 503)
+        self.assertEqual(status, 400)
         self.assertEqual(json.loads(raw)["error"],
-                         "Kokoro gagal membuat suara: boom")
-
-        with patch.object(tts, "synthesize_for_language",
-                          side_effect=tts.TTSError(
-                              "Kokoro tidak menghasilkan audio WAV yang valid")):
-            status, _, raw = self.post_raw(
-                "/api/tts/synthesize",
-                json.dumps({"text": "hello"}).encode())
-        self.assertEqual(status, 503)
-        self.assertEqual(json.loads(raw)["error"],
-                         "Kokoro tidak menghasilkan audio WAV yang valid")
+                         "Suara Supertonic tidak ditemukan")
 
     def test_synth_endpoint_reports_missing_runtime_as_503(self):
         with patch.object(tts.importlib.util, "find_spec", return_value=None):
             status, _, raw = self.post_raw(
                 "/api/tts/synthesize",
-                json.dumps({"text": "hello", "language": "en-US"}).encode())
+                json.dumps({"text": "halo", "language": "id-ID"}).encode())
         self.assertEqual(status, 503)
         self.assertEqual(json.loads(raw)["error"],
-                         "Mesin Kokoro belum terpasang")
+                         "Mesin Supertonic belum terpasang")
 
-    def test_settings_validate_tts_voice_and_english_language(self):
-        status, saved = self.post("/api/settings", {"tts_voice": "af_bella"})
+    def test_settings_validate_supertonic_voice_language_and_rate(self):
+        status, saved = self.post("/api/settings", {"tts_voice": "F3"})
         self.assertEqual(status, 200, saved)
-        self.assertEqual(Config.load().tts_voice, "af_bella")
+        self.assertEqual(Config.load().tts_voice, "F3")
         status, saved = self.post("/api/settings", {"tts_language": "en-US"})
         self.assertEqual(status, 200, saved)
         self.assertEqual(Config.load().tts_language, "en-US")
-        status, saved = self.post("/api/settings", {"tts_language": "id-ID"})
+        status, saved = self.post("/api/settings", {"tts_language": "id"})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(Config.load().tts_language, "id-ID")
+        status, saved = self.post("/api/settings", {"tts_language": "en"})
         self.assertEqual(status, 200, saved)
         self.assertEqual(Config.load().tts_language, "en-US")
 
@@ -629,23 +913,36 @@ class TTSApiTests(unittest.TestCase):
 
         status, rejected = self.post("/api/settings", {"tts_voice": "missing"})
         self.assertEqual(status, 400)
-        self.assertEqual(rejected["error"], "Voice Kokoro tidak ditemukan")
-        self.assertEqual(Config.load().tts_voice, "af_bella")
+        self.assertEqual(rejected["error"], "Suara Supertonic tidak ditemukan")
+        self.assertEqual(Config.load().tts_voice, "F3")
+
+        for bad_rate in (0.69, 2.01):
+            status, rejected = self.post("/api/settings", {"tts_rate": bad_rate})
+            self.assertEqual(status, 400, bad_rate)
+            self.assertEqual(rejected["error"],
+                             "tts_rate di luar batas yang diizinkan")
+            self.assertEqual(Config.load().tts_rate, 1.0)
+        for good_rate in (0.7, 2):
+            status, saved = self.post("/api/settings", {"tts_rate": good_rate})
+            self.assertEqual(status, 200, (good_rate, saved))
+            self.assertEqual(Config.load().tts_rate, float(good_rate))
 
         status, ignored = self.post("/api/settings", {
-            "tts_voice_map": {"en-US": "af_heart"}})
+            "tts_voice_map": {"id-ID": "F1"}})
         self.assertEqual(status, 200, ignored)
-        self.assertEqual(Config.load().tts_voice, "af_bella")
+        self.assertEqual(Config.load().tts_voice, "F3")
         saved = json.loads(Config.path().read_text(encoding="utf-8"))
         self.assertNotIn("tts_voice_map", saved)
 
-    def test_sound_settings_payload_exposes_kokoro_voice_without_map(self):
-        self.cfg.tts_voice = "bm_george"
+    def test_sound_settings_payload_exposes_supertonic_voice_without_map(self):
+        self.cfg.tts_voice = "F5"
+        self.cfg.tts_language = "en-US"
         status, data = self.get("/api/sound/settings")
         self.assertEqual(status, 200, data)
         settings = data["settings"]
-        self.assertEqual(settings["tts_voice"], "bm_george")
+        self.assertEqual(settings["tts_voice"], "F5")
         self.assertEqual(settings["tts_language"], "en-US")
+        self.assertEqual(settings["tts_rate"], 1.0)
         self.assertNotIn("tts_voice_map", settings)
 
 

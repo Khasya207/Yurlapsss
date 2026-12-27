@@ -88,10 +88,10 @@ dipakai untuk menulis `latest.yml` dan `manifest.json`.
 
 1. Pastikan perubahan kode (termasuk `.github/workflows/build-windows.yml`)
    sudah di-push ke branch `v1.0`.
-2. Buat/mindahkan tag versi (mis. `v1.0.3`) ke commit terbaru, lalu push tag.
+2. Buat/mindahkan tag versi (mis. `v1.0.4`) ke commit terbaru, lalu push tag.
    Push tag memicu build Windows.
 3. Setelah build selesai dan diuji, jalankan **Actions → Build Windows → Run
-   workflow**, pilih branch/tag `v1.0.3`, centang **publish_release**, lalu
+   workflow**, pilih branch/tag `v1.0.4`, centang **publish_release**, lalu
    **Run workflow**.
 4. Job publish akan:
    - mengunggah `YurLaps-Setup-<versi>.exe` dan `.blockmap` ke R2;

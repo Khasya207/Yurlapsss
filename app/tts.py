@@ -1,10 +1,10 @@
-"""Local Kokoro TTS runtime, English voice catalog, and synthesized-audio cache.
+"""Local offline Supertonic 3 TTS runtime, voice catalog, and audio cache.
 
-Kokoro is the only cloud-free TTS provider in YurLaps.  TTS is English-only:
-English Kokoro voices and English announcement templates are used even when
-legacy Indonesian-style settings or content are passed (``id-ID`` maps to
-``en-US``).  The browser asks ``/api/tts/synthesize`` for a WAV and falls back
-to an English browser voice only when the local Kokoro runtime fails.
+Supertonic is the only cloud-free TTS provider in YurLaps.  It supports
+Indonesian (``id-ID``) and English (``en-US``) announcements with ten
+built-in voices (``F1``–``F5`` and ``M1``–``M5``).  The browser asks
+``/api/tts/synthesize`` for a WAV and falls back to a matching-locale
+browser voice only when the local Supertonic runtime fails.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import importlib.util
 import io
 import os
 import re
-import shutil
 import sys
 import threading
 import uuid
@@ -25,31 +24,54 @@ from typing import Any, Optional
 
 from .config import app_root, default_data_dir
 
-TTS_LANGUAGE = "en-US"
-SUPPORTED_LANGUAGES = (TTS_LANGUAGE,)
-LANGUAGE_NAMES = {TTS_LANGUAGE: "English"}
-DEFAULT_VOICE = "af_heart"
+TTS_LANGUAGE = "id-ID"
+SUPPORTED_LANGUAGES = ("id-ID", "en-US")
+LANGUAGE_NAMES = {
+    "id-ID": "Bahasa Indonesia",
+    "en-US": "English",
+}
+DEFAULT_VOICE = "M1"
 
-KOKORO_MODULE = "kokoro_onnx"
-KOKORO_MODEL_FILE = "kokoro-v1.0.int8.onnx"
-KOKORO_VOICES_FILE = "voices-v1.0.bin"
+SUPERTONIC_MODULE = "supertonic"
+SUPERTONIC_MODEL = "supertonic-3"
+SUPERTONIC_TOTAL_STEPS = 8
+
+# All files that must exist beside one another for Supertonic 3 to run.
+MODEL_ASSET_FILES = (
+    "LICENSE",
+    "onnx/duration_predictor.onnx",
+    "onnx/text_encoder.onnx",
+    "onnx/tts.json",
+    "onnx/unicode_indexer.json",
+    "onnx/vector_estimator.onnx",
+    "onnx/vocoder.onnx",
+)
+VOICE_ASSET_FILES = tuple(
+    f"voice_styles/{voice_id}.json"
+    for voice_id in ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
+)
+REQUIRED_ASSET_FILES = MODEL_ASSET_FILES + VOICE_ASSET_FILES
 
 MAX_TTS_TEXT_LENGTH = 600
 CACHE_MAX_FILES = 400
 CACHE_MAX_BYTES = 200 * 1024 * 1024
 
-_RATE_MIN = 0.5
+_RATE_MIN = 0.7
 _RATE_MAX = 2.0
 
-# Built-in Kokoro English voices.  The browser renders the catalog directly
+# Built-in Supertonic 3 voices.  The browser renders the catalog directly
 # and saves the chosen id in ``cfg.tts_voice``.
 VOICE_CATALOG = (
-    {"id": "af_heart", "name": "Heart", "gender": "female"},
-    {"id": "af_bella", "name": "Bella", "gender": "female"},
-    {"id": "am_michael", "name": "Michael", "gender": "male"},
-    {"id": "am_adam", "name": "Adam", "gender": "male"},
-    {"id": "bf_emma", "name": "Emma", "gender": "female"},
-    {"id": "bm_george", "name": "George", "gender": "male"},
+    {"id": "F1", "name": "Wanita 1", "gender": "female"},
+    {"id": "F2", "name": "Wanita 2", "gender": "female"},
+    {"id": "F3", "name": "Wanita 3", "gender": "female"},
+    {"id": "F4", "name": "Wanita 4", "gender": "female"},
+    {"id": "F5", "name": "Wanita 5", "gender": "female"},
+    {"id": "M1", "name": "Pria 1", "gender": "male"},
+    {"id": "M2", "name": "Pria 2", "gender": "male"},
+    {"id": "M3", "name": "Pria 3", "gender": "male"},
+    {"id": "M4", "name": "Pria 4", "gender": "male"},
+    {"id": "M5", "name": "Pria 5", "gender": "male"},
 )
 
 _SYNTH_LOCK = threading.Lock()
@@ -68,15 +90,18 @@ class TTSError(ValueError):
 # Language and folders
 # --------------------------------------------------------------------------
 def parse_tts_language(value: Any) -> str:
-    """Return the canonical TTS locale (always ``en-US``) or raise.
+    """Return the canonical TTS locale (``id-ID`` or ``en-US``) or raise.
 
-    Legacy Indonesian values (``id-ID``/``id``/``id_ID``) and English values
-    map to English; anything else is rejected.
+    Accepts ``id``/``id-ID`` and ``en``/``en-US`` (case-insensitive and with
+    underscores); anything else is rejected.
     """
     text = str(value or "").strip().lower().replace("_", "-")
-    if text.startswith("en") or text.startswith("id"):
-        return TTS_LANGUAGE
-    raise TTSError("Bahasa TTS hanya mendukung bahasa Inggris (en-US)")
+    if text in ("id", "id-id"):
+        return "id-ID"
+    if text in ("en", "en-us"):
+        return "en-US"
+    raise TTSError(
+        "Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan Inggris (en-US)")
 
 
 def normalize_tts_language(value: Any) -> str:
@@ -86,6 +111,12 @@ def normalize_tts_language(value: Any) -> str:
         return TTS_LANGUAGE
 
 
+def sdk_language(language: Any) -> str:
+    """Map a canonical YurLaps locale to the Supertonic SDK language code."""
+    canonical = parse_tts_language(language)
+    return "id" if canonical == "id-ID" else "en"
+
+
 def _tts_root() -> Path:
     override = (os.environ.get("YURLAPS_TTS_DIR") or "").strip()
     if override:
@@ -93,9 +124,46 @@ def _tts_root() -> Path:
     return default_data_dir() / "tts"
 
 
+def _assets_complete(folder: Path) -> bool:
+    try:
+        return all((folder / relative).is_file()
+                   for relative in REQUIRED_ASSET_FILES)
+    except OSError:
+        return False
+
+
+def _bundled_assets_candidates() -> list[Path]:
+    candidates = [Path(__file__).resolve().parent / "tts_voices"]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "app" / "tts_voices")
+    root = app_root()
+    candidates.extend([
+        root / "app" / "tts_voices",
+        root / "_internal" / "app" / "tts_voices",
+    ])
+    return candidates
+
+
+def bundled_assets_dir() -> Optional[Path]:
+    """Return the first complete bundled Supertonic asset folder, if any."""
+    for candidate in _bundled_assets_candidates():
+        if _assets_complete(candidate):
+            return candidate
+    return None
+
+
 def assets_dir() -> Path:
     override = (os.environ.get("YURLAPS_TTS_ASSETS") or "").strip()
-    return Path(override).expanduser() if override else _tts_root() / "kokoro"
+    if override:
+        return Path(override).expanduser()
+    bundled_override = (os.environ.get("YURLAPS_TTS_BUNDLED") or "").strip()
+    if bundled_override:
+        return Path(bundled_override).expanduser()
+    bundled = bundled_assets_dir()
+    if bundled is not None:
+        return bundled
+    return _tts_root() / "supertonic"
 
 
 def cache_dir() -> Path:
@@ -105,65 +173,12 @@ def cache_dir() -> Path:
 
 def model_path(directory: Optional[Path] = None) -> Path:
     folder = Path(directory) if directory is not None else assets_dir()
-    return folder / KOKORO_MODEL_FILE
+    return folder / "onnx" / "vector_estimator.onnx"
 
 
 def voices_path(directory: Optional[Path] = None) -> Path:
     folder = Path(directory) if directory is not None else assets_dir()
-    return folder / KOKORO_VOICES_FILE
-
-
-def bundled_assets_dir() -> Path:
-    """Folder aset Kokoro bawaan yang ikut paket aplikasi."""
-    override = (os.environ.get("YURLAPS_TTS_BUNDLED") or "").strip()
-    if override:
-        return Path(override).expanduser()
-    candidates = [Path(__file__).resolve().parent / "tts_voices"]
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        candidates.append(Path(meipass) / "app" / "tts_voices")
-    root = app_root()
-    candidates.extend([root / "app" / "tts_voices",
-                       root / "_internal" / "app" / "tts_voices"])
-    for candidate in candidates:
-        if candidate.is_dir():
-            return candidate
-    return candidates[0]
-
-
-def ensure_bundled_assets(target_dir: Optional[Path] = None) -> list[str]:
-    """Salin aset Kokoro bawaan yang belum ada ke folder data pengguna.
-
-    File pengguna dengan nama sama tidak pernah ditimpa.  Fungsi ini idempoten;
-    daftar nama file yang baru disalin dikembalikan untuk diagnosis/test.
-    """
-    source_dir = bundled_assets_dir()
-    if not source_dir.is_dir():
-        return []
-    destination = Path(target_dir) if target_dir is not None else assets_dir()
-    destination.mkdir(parents=True, exist_ok=True)
-    copied: list[str] = []
-    for filename in (KOKORO_MODEL_FILE, KOKORO_VOICES_FILE):
-        source = source_dir / filename
-        target = destination / filename
-        if not source.is_file() or target.exists():
-            continue
-        temp = target.with_name(
-            target.name + "." + uuid.uuid4().hex[:8] + ".tmp")
-        try:
-            shutil.copyfile(source, temp)
-            if target.exists():
-                temp.unlink(missing_ok=True)
-                continue
-            temp.replace(target)
-            copied.append(target.name)
-        except OSError:
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
-    return copied
+    return folder / "voice_styles" / "M1.json"
 
 
 # --------------------------------------------------------------------------
@@ -174,8 +189,6 @@ def voice_catalog() -> list[dict]:
         "id": item["id"],
         "name": item["name"],
         "gender": item["gender"],
-        "language": TTS_LANGUAGE,
-        "language_name": LANGUAGE_NAMES[TTS_LANGUAGE],
         "default": item["id"] == DEFAULT_VOICE,
     } for item in VOICE_CATALOG]
 
@@ -186,7 +199,7 @@ def get_voice(voice_id: str) -> dict:
         for voice in voice_catalog():
             if voice["id"] == wanted:
                 return voice
-    raise TTSError("Voice Kokoro tidak ditemukan")
+    raise TTSError("Suara Supertonic tidak ditemukan")
 
 
 def selected_voice_id(cfg: Any = None) -> str:
@@ -208,13 +221,21 @@ def _clamp_rate(value: Any) -> float:
 
 
 # --------------------------------------------------------------------------
-# Kokoro runtime
+# Supertonic runtime
 # --------------------------------------------------------------------------
 def _module_installed() -> bool:
     try:
-        return importlib.util.find_spec(KOKORO_MODULE) is not None
+        return importlib.util.find_spec(SUPERTONIC_MODULE) is not None
     except Exception:
         return False
+
+
+def _assets_present(folder: Path) -> tuple[bool, bool]:
+    model_ok = all((folder / relative).is_file()
+                   for relative in MODEL_ASSET_FILES)
+    voices_ok = all((folder / relative).is_file()
+                    for relative in VOICE_ASSET_FILES)
+    return model_ok, voices_ok
 
 
 def runtime_info(refresh: bool = False) -> dict:
@@ -223,17 +244,16 @@ def runtime_info(refresh: bool = False) -> dict:
         if _RUNTIME_CACHE is not None and not refresh:
             return dict(_RUNTIME_CACHE)
         module = _module_installed()
-        model_ok = model_path().is_file()
-        voices_ok = voices_path().is_file()
+        model_ok, voices_ok = _assets_present(assets_dir())
         available = bool(module and model_ok and voices_ok)
         if not module:
-            detail = "Mesin Kokoro belum terpasang"
+            detail = "Mesin Supertonic belum terpasang"
         elif not model_ok:
-            detail = "Model Kokoro belum tersedia"
+            detail = "Model Supertonic belum tersedia"
         elif not voices_ok:
-            detail = "File voice Kokoro belum tersedia"
+            detail = "File suara Supertonic belum tersedia"
         else:
-            detail = "Kokoro siap dipakai"
+            detail = "Supertonic siap dipakai"
         info = {
             "available": available,
             "module": module,
@@ -256,56 +276,68 @@ def _reset_runtime_for_tests() -> None:
 
 
 def _load_engine() -> Any:
-    """Import ``kokoro_onnx`` and lazily construct ``Kokoro(model, voices)``."""
+    """Import ``supertonic`` and lazily construct ``TTS(model_dir=...)``."""
     global _ENGINE, _ENGINE_KEY
     with _ENGINE_LOCK:
-        module_file = model_path()
-        voices_file = voices_path()
+        folder = assets_dir()
         if not _module_installed():
-            raise TTSError("Mesin Kokoro belum terpasang")
-        if not module_file.is_file():
-            raise TTSError("Model Kokoro belum tersedia")
-        if not voices_file.is_file():
-            raise TTSError("File voice Kokoro belum tersedia")
+            raise TTSError("Mesin Supertonic belum terpasang")
+        model_ok, voices_ok = _assets_present(folder)
+        if not model_ok:
+            raise TTSError("Model Supertonic belum tersedia")
+        if not voices_ok:
+            raise TTSError("File suara Supertonic belum tersedia")
         try:
-            key = (str(module_file.resolve()), module_file.stat().st_mtime_ns,
-                   str(voices_file.resolve()), voices_file.stat().st_mtime_ns)
+            resolved = folder.resolve()
+            key = (str(resolved),) + tuple(
+                (relative, (folder / relative).stat().st_mtime_ns)
+                for relative in REQUIRED_ASSET_FILES)
         except OSError:
-            raise TTSError("Model Kokoro belum tersedia")
+            raise TTSError("Model Supertonic belum tersedia")
         if _ENGINE is not None and _ENGINE_KEY == key:
             return _ENGINE
         try:
-            module = importlib.import_module(KOKORO_MODULE)
-            engine_cls = getattr(module, "Kokoro", None)
+            module = importlib.import_module(SUPERTONIC_MODULE)
+            engine_cls = getattr(module, "TTS", None)
             if engine_cls is None:
-                raise TTSError("Mesin Kokoro belum terpasang")
-            engine = engine_cls(str(module_file), str(voices_file))
+                raise TTSError("Mesin Supertonic belum terpasang")
+            engine = engine_cls(model=SUPERTONIC_MODEL, model_dir=str(folder),
+                                auto_download=False)
         except TTSError:
             raise
         except Exception as exc:
-            raise TTSError("Kokoro gagal dimuat: " + str(exc)[:200])
+            raise TTSError("Supertonic gagal dimuat: " + str(exc)[:200])
         _ENGINE = engine
         _ENGINE_KEY = key
         return engine
 
 
 def _samples_to_wav(samples: Any, sample_rate: Any) -> bytes:
-    """Convert Kokoro float samples into mono 16-bit PCM WAV bytes."""
+    """Convert Supertonic float samples into mono 16-bit PCM WAV bytes."""
     try:
         rate = int(sample_rate)
     except (TypeError, ValueError):
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     if not 8000 <= rate <= 192000:
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     if samples is None:
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     try:
-        # Kokoro returns a numpy float array; iterating avoids a hard numpy
-        # import here and works with plain lists/generators in tests too.
+        shape = getattr(samples, "shape", None)
+        if shape is not None:
+            dims = tuple(shape)
+            if len(dims) != 2 or dims[0] != 1 or dims[1] <= 0:
+                raise TTSError(
+                    "Supertonic tidak menghasilkan audio WAV yang valid")
+            row = samples[0]
+        else:
+            row = samples
+        # Supertonic returns a numpy float array shaped (1, N); iterating
+        # avoids a hard numpy import and also works with plain lists in tests.
         pcm = array.array("h")
         append = pcm.append
         count = 0
-        for sample in samples:
+        for sample in row:
             value = float(sample)
             if value != value:             # NaN → silence
                 value = 0.0
@@ -318,9 +350,9 @@ def _samples_to_wav(samples: Any, sample_rate: Any) -> bytes:
     except TTSError:
         raise
     except Exception:
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     if count <= 0:
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     if sys.byteorder == "big":
         pcm.byteswap()
     buffer = io.BytesIO()
@@ -331,29 +363,35 @@ def _samples_to_wav(samples: Any, sample_rate: Any) -> bytes:
         wav_file.writeframes(pcm.tobytes())
     data = buffer.getvalue()
     if len(data) <= 44 or data[:4] != b"RIFF":
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
     return data
 
 
-def _synthesize_uncached(text: str, voice_id: str, rate: float) -> bytes:
+def _synthesize_uncached(text: str, voice_id: str, rate: float,
+                         language: str = TTS_LANGUAGE) -> bytes:
     engine = _load_engine()
     speed = _clamp_rate(rate)
+    lang = sdk_language(language)
     try:
-        result = engine.create(text, voice=voice_id, speed=speed, lang="en-us")
+        style = engine.get_voice_style(voice_id)
+        result = engine.synthesize(
+            text, voice_style=style, total_steps=SUPERTONIC_TOTAL_STEPS,
+            speed=speed, lang=lang)
     except Exception as exc:
-        raise TTSError("Kokoro gagal membuat suara: " + str(exc)[:200])
+        raise TTSError("Supertonic gagal membuat suara: " + str(exc)[:200])
     if not isinstance(result, (tuple, list)) or len(result) < 2:
-        raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
-    samples, sample_rate = result[0], result[1]
-    return _samples_to_wav(samples, sample_rate)
+        raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
+    return _samples_to_wav(result[0], getattr(engine, "sample_rate", None))
 
 
 # --------------------------------------------------------------------------
 # Cache and synthesis
 # --------------------------------------------------------------------------
-def _cache_filename(voice_id: str, rate: float, text: str) -> str:
+def _cache_filename(voice_id: str, rate: float, text: str,
+                    language: str = TTS_LANGUAGE) -> str:
+    canonical = normalize_tts_language(language)
     voice_hash = hashlib.sha256(voice_id.encode("utf-8")).hexdigest()[:12]
-    payload = f"{rate:.2f}\n{text}".encode("utf-8")
+    payload = f"{canonical}\n{rate:.2f}\n{text}".encode("utf-8")
     return voice_hash + "-" + hashlib.sha256(payload).hexdigest()[:32] + ".wav"
 
 
@@ -391,17 +429,19 @@ def _valid_wav(data: Any) -> bool:
 
 
 def synthesize(text: str, voice_id: Optional[str] = None,
-               rate: float = 1.0) -> bytes:
+               rate: float = 1.0,
+               language: str = TTS_LANGUAGE) -> bytes:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     if not text:
         raise TTSError("Teks TTS kosong")
     if len(text) > MAX_TTS_TEXT_LENGTH:
         raise TTSError("Teks TTS terlalu panjang")
+    canonical = parse_tts_language(language)
     voice = get_voice(voice_id or DEFAULT_VOICE)
     rate_value = _clamp_rate(rate)
     cache = cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
-    target = cache / _cache_filename(voice["id"], rate_value, text)
+    target = cache / _cache_filename(voice["id"], rate_value, text, canonical)
     if target.is_file():
         try:
             data = target.read_bytes()
@@ -417,9 +457,9 @@ def synthesize(text: str, voice_id: Optional[str] = None,
                     return data
             except OSError:
                 pass
-        data = _synthesize_uncached(text, voice["id"], rate_value)
+        data = _synthesize_uncached(text, voice["id"], rate_value, canonical)
         if not _valid_wav(data):
-            raise TTSError("Kokoro tidak menghasilkan audio WAV yang valid")
+            raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
         tmp = target.with_name(target.name + "." + uuid.uuid4().hex[:8] + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(target)
@@ -427,21 +467,23 @@ def synthesize(text: str, voice_id: Optional[str] = None,
         return data
 
 
-def synthesize_for_language(text: str, cfg: Any, language: Any = TTS_LANGUAGE,
+def synthesize_for_language(text: str, cfg: Any,
+                            language: Any = TTS_LANGUAGE,
                             voice_id: Optional[str] = None) -> tuple[bytes, dict]:
-    parse_tts_language(language)
+    canonical = parse_tts_language(language)
     chosen = voice_id or selected_voice_id(cfg)
     voice = get_voice(chosen)
     rate = _clamp_rate(getattr(cfg, "tts_rate", 1.0))
-    data = synthesize(text, voice["id"], rate)
+    data = synthesize(text, voice["id"], rate, canonical)
     return data, voice
 
 
 def status(cfg: Any = None) -> dict:
     runtime = runtime_info(refresh=True)
     voices = voice_catalog()
+    configured = getattr(cfg, "tts_language", TTS_LANGUAGE) if cfg is not None else TTS_LANGUAGE
     return {
-        "language": TTS_LANGUAGE,
+        "language": normalize_tts_language(configured),
         "runtime": runtime,
         "voices": voices,
         "default_voice": DEFAULT_VOICE,

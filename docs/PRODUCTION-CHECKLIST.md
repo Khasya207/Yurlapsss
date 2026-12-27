@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.3
+# Checklist produksi YurLaps 1.0.4
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -41,7 +41,8 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Driver WinUSB | Kartu status di halaman Decoder mendeteksi otomatis dua ID decoder yang didukung (`0BDA:2838` dan `0BDA:2832`), memakai VID/PID dan interface yang benar-benar terdeteksi, lalu menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** menjalankan seluruh proses `wdi-simple.exe` elevated lewat UAC (dari aplikasi per-user biasa) dengan `--dest` folder sementara unik yang absolut dan `--log 0`, menjeda decoder lalu memeriksa ulang; stdout/stderr dan hasilnya disimpan di `%APPDATA%\YurLaps\driver-install.log`. Pesan dibedakan per kode (UAC batal/timeout/perlu admin, akses folder, katalog hilang/tidak valid `-19` vs katalog valid ditolak, INF, perangkat sibuk, dll). Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
-| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Build Windows menyertakan runtime Kokoro dan aset model/voice terpin SHA-256; non-Windows memakai fallback suara browser berbahasa Inggris | app/static/sounds.js, app/static/quickrace.html, app/tts.py, tools/fetch_tts_assets.py, .github/workflows/build-windows.yml |
+| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang sama. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime dan 17 aset model/voice terpin ukuran + SHA-256; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/config.py, tools/fetch_tts_assets.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
+| Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 10 suara Supertonic (default `M1`), `tts_rate` 0.7–2.0; `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, tests/test_tts.py |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
 | Announce | Posisi live hanya untuk Grid dan dapat dimatikan; pada Bergiliran posisi live tidak diumumkan dan klasemen akhir tetap diumumkan. Lap/last/finish dan best lap global mengikuti setelan | app/static/sounds.js |
 | Waktu suara | Suara waktu habis dan sisa waktu 5 menit, 1 menit, 30 detik, 10 detik. Cakupan sisa waktu: tidak ada, driver pertama, atau semua driver; pada Bergiliran "driver pertama" berarti driver yang paling awal start | app/race.py, app/static/sounds.js, app/static/quickrace.html |
@@ -50,6 +51,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | PDF | Download PDF asli, leaderboard/data yang sama, header/tabel tidak terpotong, total memakai total waktu race | app/race_report.py |
 | Website | Community publik tanpa login, card dapat dibuka, foto club, personal dashboard, top 10 race-only per track, baris hasil Event dapat diperluas untuk detail lap/statistik | repository website |
 | Update | Download via website, unduh di aplikasi, larang install saat race aktif/belum disimpan, data dipertahankan; `publish.url` harus `https://www.yurlaps.com/releases/`, bukan URL deployment Vercel | desktop/src/main/updates.js, desktop/package.json |
+| Hosting rilis R2 | Installer + blockmap diunggah ke Cloudflare R2; `latest.yml` dan `manifest.json` tetap di `https://www.yurlaps.com/releases/` dan URL installer menunjuk R2, tanpa tautan GitHub | tools/publish_release.mjs, .github/workflows/build-windows.yml, docs/DEPLOY-CLOUDFLARE-R2.md |
 
 ## Gerbang tes otomatis
 
@@ -121,13 +123,23 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Uji dua transponder lewat hampir bersamaan, passing terlalu cepat, driver
   bukan peserta, dan driver yang sudah finish: masing-masing bunyi beep; TTS
   tidak saling menimpa. Pada installer Windows, uji lima tombol tes suara
-  terpisah dan pastikan Kokoro TTS bawaan benar-benar menghasilkan suara tanpa
-  fallback browser; uji juga fallback suara browser berbahasa Inggris saat
-  runtime dimatikan. Tidak boleh ada pengumuman berbahasa Indonesia.
+  terpisah dan pastikan Supertonic 3 bawaan benar-benar menghasilkan suara
+  untuk pengumuman Indonesia (`id-ID`) dan Inggris (`en-US`) tanpa fallback
+  browser; ganti suara `F1`–`F5`/`M1`–`M5` dan pastikan pilihan suara tetap
+  berlaku saat bahasa TTS diganti. Uji pengumuman yang mengikuti bahasa TTS
+  (bukan hanya label UI). Matikan runtime/aset Supertonic untuk memastikan
+  fallback hanya memakai suara browser berlocale sama (`id-ID`/`en-US`), tidak
+  pernah locale lain.
 - Pasang installer pada Windows 10/11 x64 bersih (tanpa Python/Node/VC++
   runtime terpasang sebelumnya, dan dalam kondisi offline untuk TTS): mesin
-  YurLapsEngine.exe harus start, UI memuat `auth.js`/`i18n.js`, dan Kokoro
-  bersintesis lokal. Ini belum diverifikasi hanya dari tes macOS/Linux.
+  YurLapsEngine.exe harus start, UI memuat `auth.js`/`i18n.js`, 17 aset
+  Supertonic terpin ada di bundel, dan Supertonic bersintesis lokal untuk
+  `M1`/`id-ID` serta `F1`/`en-US`. Ini belum diverifikasi hanya dari tes
+  macOS/Linux.
+- Uji migrasi konfigurasi v1.0.3/lebih lama: konfigurasi `en-US` tetap
+  berbahasa Inggris; `tts_voice_map` hilang; ID suara Piper/Kokoro/asing
+  menjadi `M1`; bahasa tidak valid menjadi `id-ID`; `tts_rate` di luar
+  0.7–2.0 dijepit dan nilai tersimpan bertipe float.
 - Uji login lokal: buka UI dengan token di fragmen `#t=` (token hilang dari
   address bar setelah sesi dibuat), periksa cookie `yurlaps_token` HttpOnly +
   SameSite=Lax, tolak Host/Origin asing dan `Sec-Fetch-Site: cross-site`,
@@ -182,9 +194,13 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.3 memakai
-skema 21. Token Windows memakai DPAPI. Installer tidak boleh menghapus folder
-data untuk melakukan update.
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.4 tetap
+memakai skema 21 seperti v1.0.3. Token Windows memakai DPAPI. Installer tidak
+boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
+dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
+atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
+(tidak valid menjadi `id-ID`), dan `tts_rate` dijepit ke 0.7–2.0; konfigurasi
+v1.0.3 dengan `en-US` tetap berbahasa Inggris.
 
 v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
 sinkronisasi preset tetap memakai kontrak website lama. v1.0.0 menambahkan
@@ -193,16 +209,22 @@ ada migration Supabase baru yang diwajibkan oleh rilis desktop ini. Migration we
 sudah ada hanya diterapkan jika release website terkait memang memerlukannya;
 file source bukan bukti SQL sudah diterapkan. Jangan mereset database lama.
 
-Website v1.0.3 memerlukan migrasi `20261226090000_event_lap_details_backfill.sql`
-(atau bundle `supabase/APPLY-EVENT-LAP-BACKFILL.sql`) untuk RPC backfill dan
-tabel audit. Backfill Event final lama — termasuk GS Autowork — tidak berjalan
-otomatis: ekspor patch dari database lokal yang berisi Event tersebut memakai
+Rilis website yang menyertakan backfill Event (sejak v1.0.3) memerlukan migrasi
+`20261226090000_event_lap_details_backfill.sql` (atau bundle
+`supabase/APPLY-EVENT-LAP-BACKFILL.sql`) untuk RPC backfill dan tabel audit.
+Backfill Event final lama — termasuk GS Autowork — tidak berjalan otomatis: ekspor patch dari database lokal yang berisi Event tersebut memakai
 `tools/export_event_lap_backfill.py` (SQLite dibuka hanya-baca), lalu terapkan
 dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
 `DEPLOY-EVENT-LAP-BACKFILL.md` di repository website. Service-role key tidak
 boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
 diklaim dari tes lokal.
 
-Release website memerlukan installer hasil build Windows, secrets CI yang benar,
-bucket release, dan deploy website. ZIP source bukan installer dan belum menjadi
+Desktop v1.0.4 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
+website baru; perubahan TTS hanya di runtime dan migrasi konfigurasi lokal.
+
+Release website memerlukan installer hasil build Windows, secrets CI yang benar
+(termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
+release, dan deploy website. `latest.yml` dan `manifest.json` tetap berada di
+`https://www.yurlaps.com/releases/` dan harus menunjuk URL installer di
+Cloudflare R2, tanpa tautan GitHub. ZIP source bukan installer dan belum menjadi
 release hanya dengan disalin ke folder lokal.

@@ -40,7 +40,7 @@ CHECKS = [
     ("desktop/src/main/updates.js", "prepare", "pembaruan menunggu penyimpanan"),
     ("desktop/src/preload/index.js", "contextBridge", "preload terisolasi"),
     ("tools/engine.spec", "app/static", "UI dibundel bersama mesin"),
-    ("tools/engine.spec", "app/tts_voices", "folder aset Kokoro bawaan ikut dibundel"),
+    ("tools/engine.spec", "app/tts_voices", "folder aset Supertonic bawaan ikut dibundel"),
     ("tools/engine.spec", "vendor/decoder", "decoder ikut installer"),
     ("run_stintlab.py", '"--app-window"', "launcher menggunakan UI lengkap"),
     (".github/workflows/build-windows.yml", "DECODER_RELEASE_TAG", "decoder release terpin"),
@@ -53,22 +53,28 @@ CHECKS = [
     ("decoder/native/CMakeLists.txt", "YurLapsDecoder", "build native decoder"),
     ("app/static/assets/yurlaps-logo.png", None, "logo aplikasi"),
     ("assets/yurlaps.ico", None, "ikon installer"),
-    # v1.0.3: Kokoro TTS bundel Windows, login hardening, detail lap Event.
+    # v1.0.4: Supertonic 3 bundel Windows, R2, login hardening, detail lap Event.
     (".github/workflows/build-windows.yml", "tools/fetch_tts_assets.py",
-     "aset Kokoro diunduh sebelum PyInstaller"),
-    (".github/workflows/build-windows.yml", "tools/smoke_kokoro.py",
-     "smoke test TTS Kokoro di mesin Windows"),
+     "aset Supertonic diunduh sebelum PyInstaller"),
+    (".github/workflows/build-windows.yml", "tools/smoke_supertonic.py",
+     "smoke test TTS Supertonic di mesin Windows"),
     (".github/workflows/build-windows.yml", "node --check app/static/auth.js",
      "cek sintaks auth.js di CI"),
-    ("tools/fetch_tts_assets.py", "kokoro-v1.0.int8.onnx",
-     "pin model Kokoro"),
-    ("tools/fetch_tts_assets.py", "voices-v1.0.bin",
-     "pin voices Kokoro"),
+    (".github/workflows/build-windows.yml", "node tools/publish_release.mjs",
+     "publikasi rilis ke Cloudflare R2"),
+    ("tools/fetch_tts_assets.py", "vector_estimator.onnx",
+     "pin model Supertonic 3"),
+    ("tools/fetch_tts_assets.py", "voice_styles/F1.json",
+     "pin 10 suara Supertonic 3"),
     ("tools/fetch_tts_assets.py",
-     "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
-     "SHA-256 model Kokoro"),
-    ("tools/engine.spec", "KOKORO_ASSET_FILES",
-     "aset Kokoro ikut PyInstaller"),
+     "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+     "SHA-256 model Supertonic 3"),
+    ("tools/engine.spec", "SUPERTONIC_ASSET_FILES",
+     "aset Supertonic ikut PyInstaller"),
+    ("tools/publish_release.mjs", "r2.cloudflarestorage.com",
+     "unggah installer ke Cloudflare R2"),
+    ("tools/publish_release.mjs", "latest.yml",
+     "manifest domain YurLaps menunjuk URL R2"),
     ("app/static/auth.js", "window.YurLapsAuth",
      "bootstrap token sesi browser"),
     ("app/webapp.py", "_hostname_allowed", "validasi Host/Origin"),
@@ -155,7 +161,8 @@ REQUIRED = [
     "app/tts.py", "app/signal_quality.py", "app/events.py", "app/event_laps.py",
     "app/event_lap_backfill.py",
     "app/tts_voices/README.md",
-    "tools/fetch_tts_assets.py", "tools/smoke_kokoro.py",
+    "tools/fetch_tts_assets.py", "tools/smoke_supertonic.py",
+    "tools/publish_release.mjs",
     "tools/export_event_lap_backfill.py",
     "docs/PRODUCTION-CHECKLIST.md",
     "app/static/assets/yurlaps-logo.png", "app/static/assets/yurlaps.ico",
@@ -770,7 +777,7 @@ def check_update_url() -> bool:
     return ok
 
 def check_v103_features() -> bool:
-    """Guard v1.0.3 behavior that a single file marker cannot prove."""
+    """Guard perilaku rilis v1.0.4 (termasuk kontrak v1.0.3) yang tidak cukup dibuktikan satu penanda file."""
     ok = True
 
     def fail(message: str):
@@ -800,19 +807,19 @@ def check_v103_features() -> bool:
     if 'id="soundTestAll"' in html or ">Tes suara<" in html:
         fail("quickrace.html masih memuat tombol Tes suara gabungan")
 
-    # Kokoro runtime + pinned assets actually ship in the Windows build.
+    # Supertonic 3 runtime + pinned assets actually ship in the Windows build.
     workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
         encoding="utf-8", errors="replace")
     if "DECODER_RELEASE_TAG: decoder-v0.2.1" not in workflow:
         fail("workflow tidak memin decoder-v0.2.1")
     positions = [workflow.find(marker) for marker in (
         "tools/fetch_tts_assets.py", "pyinstaller --noconfirm --clean tools/engine.spec",
-        "tools/smoke_kokoro.py --engine")]
+        "tools/smoke_supertonic.py --engine")]
     if not all(position >= 0 for position in positions) or positions != sorted(positions):
-        fail("urutan workflow harus unduh aset Kokoro -> PyInstaller -> smoke TTS")
+        fail("urutan workflow harus unduh aset Supertonic -> PyInstaller -> smoke TTS")
     requirements = (ROOT / "requirements.txt").read_text(
         encoding="utf-8", errors="replace")
-    for package in ("kokoro-onnx", "onnxruntime", "espeakng-loader"):
+    for package in ("supertonic", "onnxruntime", "soundfile"):
         if not re.search(
                 rf'^{re.escape(package)}==\S+ ; sys_platform == "win32"',
                 requirements, re.MULTILINE):
@@ -861,7 +868,7 @@ def check_v103_features() -> bool:
             fail(f"terjemahan Inggris detail lap belum lengkap ({marker})")
 
     if ok:
-        print("  ok       fitur rilis: sinyal dB, tes suara terpisah, Kokoro, login aman, detail lap Event")
+        print("  ok       fitur rilis: sinyal dB, tes suara terpisah, Supertonic, login aman, detail lap Event")
     return ok
 
 

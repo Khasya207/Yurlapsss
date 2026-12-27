@@ -161,34 +161,78 @@ class TranslationTests(unittest.TestCase):
             self.assertEqual(translate(source, "en"), expected, source)
             self.assertEqual(translate(source, "id"), source, source)
 
-    def test_kokoro_and_shared_sound_messages_translate(self):
+    def test_supertonic_and_shared_sound_messages_translate(self):
         cases = {
-            "Status Kokoro tidak tersedia": "Kokoro status is unavailable",
-            "Kokoro belum siap": "Kokoro is not ready yet",
-            "Kokoro siap dipakai": "Kokoro is ready to use",
-            "Kokoro siap · 1 voice": "Kokoro ready · 1 voice",
-            "Kokoro siap · 2 voice": "Kokoro ready · 2 voices",
-            "Kokoro siap · 6 voice": "Kokoro ready · 6 voices",
-            "Belum ada voice Kokoro": "No Kokoro voices yet",
-            "Bahasa TTS hanya mendukung bahasa Inggris (en-US)":
-                "TTS language only supports English (en-US)",
-            "Voice Kokoro tidak ditemukan": "Kokoro voice not found",
-            "Kokoro tidak menghasilkan audio WAV yang valid":
-                "Kokoro did not produce valid WAV audio",
-            "Mesin Kokoro belum terpasang":
-                "The Kokoro engine is not installed yet",
-            "Model Kokoro belum tersedia": "Kokoro model is not available yet",
-            "File voice Kokoro belum tersedia":
-                "Kokoro voice file is not available yet",
-            "Kokoro gagal": "Kokoro failed",
-            "Kokoro audio kosong": "Kokoro audio is empty",
-            "Kokoro gagal dimuat: boom": "Kokoro failed to load: boom",
-            "Kokoro gagal membuat suara: boom":
-                "Kokoro failed to generate speech: boom",
-            "Gagal: Kokoro gagal dimuat: boom":
-                "Failed: Kokoro failed to load: boom",
-            "Gagal menyiapkan aset Kokoro bawaan: disk penuh":
-                "Failed to prepare bundled Kokoro assets: disk penuh",
+            "Status Supertonic tidak tersedia":
+                "Supertonic status is unavailable",
+            "Supertonic belum siap": "Supertonic is not ready yet",
+            "Supertonic siap dipakai": "Supertonic is ready to use",
+            "Supertonic siap": "Supertonic ready",
+            "Supertonic siap · 1 suara": "Supertonic ready · 1 voice",
+            "Supertonic siap · 2 suara": "Supertonic ready · 2 voices",
+            "Supertonic siap · 10 suara": "Supertonic ready · 10 voices",
+            "Belum ada suara Supertonic": "No Supertonic voices yet",
+            "Suara Supertonic": "Supertonic voice",
+            "Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan "
+            "Inggris (en-US)":
+                "TTS language only supports Indonesian (id-ID) and "
+                "English (en-US)",
+            "Suara Supertonic tidak ditemukan": "Supertonic voice not found",
+            "Supertonic tidak menghasilkan audio WAV yang valid":
+                "Supertonic did not produce valid WAV audio",
+            "Mesin Supertonic belum terpasang":
+                "The Supertonic engine is not installed yet",
+            "Model Supertonic belum tersedia":
+                "Supertonic model is not available yet",
+            "File suara Supertonic belum tersedia":
+                "Supertonic voice file is not available yet",
+            "Supertonic gagal": "Supertonic failed",
+            "Supertonic gagal dimuat": "Supertonic failed to load",
+            "Supertonic gagal membuat suara":
+                "Supertonic failed to generate speech",
+            "Supertonic audio kosong": "Supertonic audio is empty",
+            "Supertonic gagal dimuat: boom": "Supertonic failed to load: boom",
+            "Supertonic gagal membuat suara: boom":
+                "Supertonic failed to generate speech: boom",
+            "Gagal: Supertonic gagal dimuat: boom":
+                "Failed: Supertonic failed to load: boom",
+            "Gagal: Mesin Supertonic belum terpasang":
+                "Failed: The Supertonic engine is not installed yet",
+            "TTS mendukung bahasa Indonesia (id-ID) dan Inggris (en-US) "
+            "untuk semua pengumuman. Bahasa antarmuka dan pengaturan suara "
+            "tetap terpisah.":
+                "TTS supports Indonesian (id-ID) and English (en-US) for "
+                "all announcements. The interface language and sound "
+                "settings stay separate.",
+            "Supertonic 3 TTS lokal": "Local Supertonic 3 TTS",
+            "Supertonic 3 adalah mesin TTS lokal dan offline untuk bahasa "
+            "Indonesia dan Inggris. Tidak ada teks atau suara yang dikirim "
+            "ke internet. Pengumuman mengikuti bahasa TTS yang dipilih.":
+                "Supertonic 3 is a local, offline TTS engine for Indonesian "
+                "and English. No text or voice data is sent to the internet. "
+                "Announcements follow the selected TTS language.",
+            "Memuat status Supertonic…": "Loading Supertonic status…",
+            "Indonesia (id-ID)": "Indonesian (id-ID)",
+            "English (en-US)": "English (en-US)",
+            "Wanita 1": "Female 1",
+            "Wanita 2": "Female 2",
+            "Wanita 3": "Female 3",
+            "Wanita 4": "Female 4",
+            "Wanita 5": "Female 5",
+            "Pria 1": "Male 1",
+            "Pria 2": "Male 2",
+            "Pria 3": "Male 3",
+            "Pria 4": "Male 4",
+            "Pria 5": "Male 5",
+            "Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan "
+            "browser.":
+                "Test sentence in the TTS language through Supertonic or "
+                "the browser fallback.",
+            "Katalog suara bawaan: 10 suara Supertonic 3 (F1–F5 wanita, "
+            "M1–M5 pria). Pengujian TTS ada di kartu Bahasa & Audio di atas.":
+                "Built-in voice catalog: 10 Supertonic 3 voices (F1–F5 "
+                "female, M1–M5 male). TTS tests are in the Language & Audio "
+                "card above.",
             "Teks TTS kosong": "TTS text is empty",
             "Teks TTS terlalu panjang": "TTS text is too long",
             "Tes": "Test",
@@ -567,9 +611,16 @@ class TranslationTests(unittest.TestCase):
             "Kelas 2: Jumlah final maksimal 26",
             "Kelas 2: Nama Event maksimal 120 karakter",
             "Budi: stint #1 ditutup (sesi baru) · 10 lap",
-            "Kokoro siap · 2 voice",
-            "Gagal: Kokoro gagal dimuat: boom",
-            "Gagal menyiapkan aset Kokoro bawaan: disk penuh",
+            "Supertonic siap · 10 suara",
+            "Gagal: Supertonic gagal dimuat: boom",
+            "Status Supertonic tidak tersedia",
+            "Suara Supertonic",
+            "Wanita 2",
+            "Pria 4",
+            "Indonesia (id-ID)",
+            "Supertonic 3 TTS lokal",
+            "Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan "
+            "browser.",
             "Gagal: Layanan lokal tidak tersedia",
             "Menerima data passing (5 terbaca)",
             "Lap tersimpan · Budi",

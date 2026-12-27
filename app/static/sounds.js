@@ -1,32 +1,37 @@
-/* Passing beeps are immediate. Kokoro TTS uses a separate FIFO queue.
-   Every announcement is English-only (en-US), matching the English Kokoro
-   voice catalog. Browser English speech is a last-resort fallback when the
-   local Kokoro runtime fails. */
+/* Passing beeps are immediate. Supertonic TTS uses a separate FIFO queue.
+   Announcements use the configured TTS language (Indonesian id-ID or
+   English en-US). Browser speech in the same locale is a last-resort
+   fallback when the local Supertonic runtime fails. */
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
 const API_BASE=(window.__YURLAPS_CFG__&&window.__YURLAPS_CFG__.base)||'';
-const TTS_LANGUAGE='en-US';
-const DEFAULT_VOICE='af_heart';
+const TTS_LANGUAGE='id-ID';
+const SUPPORTED_LANGUAGES=['id-ID','en-US'];
+const DEFAULT_VOICE='M1';
 const FALLBACK_VOICES=[
-  {id:'af_heart',name:'Heart',gender:'female',language:'en-US',language_name:'English',default:true},
-  {id:'af_bella',name:'Bella',gender:'female',language:'en-US',language_name:'English',default:false},
-  {id:'am_michael',name:'Michael',gender:'male',language:'en-US',language_name:'English',default:false},
-  {id:'am_adam',name:'Adam',gender:'male',language:'en-US',language_name:'English',default:false},
-  {id:'bf_emma',name:'Emma',gender:'female',language:'en-US',language_name:'English',default:false},
-  {id:'bm_george',name:'George',gender:'male',language:'en-US',language_name:'English',default:false}
+  {id:'F1',name:'Wanita 1',gender:'female',default:false},
+  {id:'F2',name:'Wanita 2',gender:'female',default:false},
+  {id:'F3',name:'Wanita 3',gender:'female',default:false},
+  {id:'F4',name:'Wanita 4',gender:'female',default:false},
+  {id:'F5',name:'Wanita 5',gender:'female',default:false},
+  {id:'M1',name:'Pria 1',gender:'male',default:true},
+  {id:'M2',name:'Pria 2',gender:'male',default:false},
+  {id:'M3',name:'Pria 3',gender:'male',default:false},
+  {id:'M4',name:'Pria 4',gender:'male',default:false},
+  {id:'M5',name:'Pria 5',gender:'male',default:false}
 ];
 const queue=[];
 const MAX_QUEUE=60;
-const KOKORO_FETCH_TIMEOUT_MS=12000;
-const KOKORO_AUDIO_TIMEOUT_MS=30000;
+const SUPERTONIC_FETCH_TIMEOUT_MS=12000;
+const SUPERTONIC_AUDIO_TIMEOUT_MS=30000;
 const TTS_CACHE_LIMIT=120;
 const ttsCache=new Map();
 let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={},raceActive=false;
 let speechToken=0,speechLimit=0,speechStartedAt=0,speechFinish=null,speechGuard=null,speechEndTimer=null;
 let currentJob=null,activeAudioUrl=null,activeAudio=null;
 let ttsGeneration=0;
-let kokoroStatus=null;
+let supertonicStatus=null;
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
@@ -48,8 +53,19 @@ function whenAuth(){
 function ttsUrl(path){
   return API_BASE+path;
 }
-function canonicalTtsLanguage(){
+function canonicalTtsLanguage(value){
+  const text=String(value||'').trim().toLowerCase().replace(/_/g,'-');
+  if(text==='en'||text==='en-us')return 'en-US';
+  if(text==='id'||text==='id-id')return 'id-ID';
   return TTS_LANGUAGE;
+}
+function currentTtsLanguage(){
+  return canonicalTtsLanguage(settings.tts_language);
+}
+function clampRate(value){
+  const rate=Number(value);
+  if(!Number.isFinite(rate))return 1;
+  return Math.max(.7,Math.min(2,rate));
 }
 function setText(id,text){
   const el=$(id);if(el)el.textContent=text;
@@ -104,44 +120,81 @@ function playHorn(){
   }catch(_){horn();}
 }
 
-/* ---------- English announcement phrases ----------------------------- */
+/* ---------- localized announcement phrases ---------------------------- */
 function ttsName(e){return String(e.tts_name||'').trim();}
 function timeSeconds(lapMs){
   return (Number(lapMs)/1000).toFixed(3);
 }
-function practiceLapText(name,lapMs){
-  return `${name} lap ${timeSeconds(lapMs)} seconds`;
+function isEnglish(language){
+  return canonicalTtsLanguage(language)==='en-US';
 }
-function bestLapText(name,lapMs){
-  return `${name} best lap ${timeSeconds(lapMs)} seconds`;
+function practiceLapText(name,lapMs,language=currentTtsLanguage()){
+  return isEnglish(language)
+    ?`${name} lap ${timeSeconds(lapMs)} seconds`
+    :`${name} lap ${timeSeconds(lapMs)} detik`;
 }
-function remainingWords(threshold){
+function bestLapText(name,lapMs,language=currentTtsLanguage()){
+  return isEnglish(language)
+    ?`${name} best lap ${timeSeconds(lapMs)} seconds`
+    :`${name} lap terbaik ${timeSeconds(lapMs)} detik`;
+}
+function remainingWords(threshold,language=currentTtsLanguage()){
   const ms=Number(threshold);
   if(ms>=60000){
     const count=Math.round(ms/60000);
-    return count+(count===1?' minute':' minutes');
+    return isEnglish(language)
+      ?count+(count===1?' minute':' minutes')+' remaining'
+      :`sisa waktu ${count} menit`;
   }
   const count=Math.round(ms/1000);
-  return count+(count===1?' second':' seconds');
+  return isEnglish(language)
+    ?count+(count===1?' second':' seconds')+' remaining'
+    :`sisa waktu ${count} detik`;
 }
-function countdownWords(value){
-  const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten',
-    'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];
+function countdownWords(value,language=currentTtsLanguage()){
   const index=Number(value);
+  if(isEnglish(language)){
+    const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten',
+      'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];
+    if(Number.isInteger(index)&&index>=0&&index<words.length)return words[index];
+    return String(value);
+  }
+  const words=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh',
+    'sebelas','dua belas','tiga belas','empat belas','lima belas','enam belas','tujuh belas',
+    'delapan belas','sembilan belas','dua puluh'];
   if(Number.isInteger(index)&&index>=0&&index<words.length)return words[index];
   return String(value);
 }
-function testPhrase(){
-  return 'YurLaps sound test';
+function positionPhrase(name,position,language=currentTtsLanguage()){
+  return isEnglish(language)
+    ?`${name} position ${position}`
+    :`${name} posisi ${position}`;
 }
-function practiceEndPhrase(){
-  return 'Practice time is up';
+function lastLapPhrase(name,position,language=currentTtsLanguage()){
+  if(isEnglish(language))return `${name}${position?' position '+position:''} last lap`;
+  return `${name}${position?' posisi '+position:''} lap terakhir`;
+}
+function finishPhrase(name,language=currentTtsLanguage()){
+  return isEnglish(language)?`${name} finished`:`${name} selesai`;
+}
+function timeUpPhrase(name,language=currentTtsLanguage()){
+  if(isEnglish(language))return name?`${name} time is up`:'Time is up';
+  return name?`${name} waktu habis`:'Waktu habis';
+}
+function raceFinishPhrase(language=currentTtsLanguage()){
+  return isEnglish(language)?'Race finished':'Balapan selesai';
+}
+function testPhrase(language=currentTtsLanguage()){
+  return isEnglish(language)?'YurLaps sound test':'Tes suara YurLaps';
+}
+function practiceEndPhrase(language=currentTtsLanguage()){
+  return isEnglish(language)?'Practice time is up':'Waktu latihan habis';
 }
 
-/* ---------- Kokoro audio cache and playback -------------------------- */
+/* ---------- Supertonic audio cache and playback ----------------------- */
 function invalidateTtsCache(){ttsGeneration++;ttsCache.clear();}
 function ttsCacheKey(job){
-  return ttsGeneration+'|'+TTS_LANGUAGE+'|'+String(job.voice||'')+'|'+Number(job.rate).toFixed(2)+'|'+job.text;
+  return ttsGeneration+'|'+canonicalTtsLanguage(job.language)+'|'+String(job.voice||'')+'|'+Number(job.rate).toFixed(2)+'|'+job.text;
 }
 function cachePut(key,blob){
   ttsCache.set(key,blob);
@@ -150,17 +203,17 @@ function cachePut(key,blob){
     ttsCache.delete(first);
   }
 }
-function fetchKokoroBlob(job,voiceId){
+function fetchSupertonicBlob(job,voiceId){
   if(typeof window.fetch!=='function')return Promise.reject(new Error('fetch unavailable'));
-  const body={text:job.text,language:TTS_LANGUAGE};
+  const body={text:job.text,language:canonicalTtsLanguage(job.language)};
   if(voiceId)body.voice=voiceId;
   const run=()=>window.fetch(ttsUrl('/api/tts/synthesize'),{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   }).then(res=>{
-    if(!res||!res.ok)throw new Error('Kokoro HTTP '+(res?res.status:'error'));
+    if(!res||!res.ok)throw new Error('Supertonic HTTP '+(res?res.status:'error'));
     return res.blob();
   }).then(blob=>{
-    if(!blob||!(Number(blob.size)>44))throw new Error('Kokoro audio kosong');
+    if(!blob||!(Number(blob.size)>44))throw new Error('Supertonic audio kosong');
     return blob;
   });
   const pending=whenAuth();
@@ -177,23 +230,28 @@ function stopCurrentAudio(){
   activeAudioUrl=null;
 }
 
-/* ---------- English browser speech fallback -------------------------- */
+/* ---------- matching-locale browser speech fallback ------------------- */
 function speechMs(text,rate){
-  const speed=Math.max(.5,Math.min(2,Number(rate)||1));
+  const speed=clampRate(rate);
   return Math.max(5000,Math.min(60000,4000+String(text||'').length*240/speed));
 }
 function clearSpeechTimers(){
   clearTimeout(speechGuard);speechGuard=null;
   clearTimeout(speechEndTimer);speechEndTimer=null;
 }
-function pickBrowserVoice(){
+function pickBrowserVoice(language){
   const synth=window.speechSynthesis;
   if(!synth||typeof synth.getVoices!=='function')return null;
   let voices=[];
   try{voices=synth.getVoices()||[];}catch(_){voices=[];}
+  const target=canonicalTtsLanguage(language).toLowerCase();
+  const prefix=target.startsWith('en')?'en':'id';
   const langOf=voice=>String(voice&&voice.lang||'').trim().toLowerCase().replace(/_/g,'-');
-  const english=voices.filter(voice=>langOf(voice).startsWith('en'));
-  return english.find(voice=>langOf(voice).startsWith('en-us'))||english[0]||null;
+  const matches=voices.filter(voice=>{
+    const lang=langOf(voice);
+    return lang===target||lang===prefix||lang.startsWith(prefix+'-');
+  });
+  return matches.find(voice=>langOf(voice)===target)||matches[0]||null;
 }
 function clearFetchTimer(session){
   if(session&&session.fetchTimer){clearTimeout(session.fetchTimer);session.fetchTimer=null;}
@@ -242,9 +300,9 @@ function startBrowserSpeech(session){
   speechLimit=limit;speechStartedAt=Date.now();
   let finished=false,started=false,retried=false;
   const utterance=new Utterance(job.text);
-  utterance.lang=TTS_LANGUAGE;utterance.rate=job.rate;
+  utterance.lang=canonicalTtsLanguage(job.language);utterance.rate=clampRate(job.rate);
   try{
-    const voice=pickBrowserVoice();
+    const voice=pickBrowserVoice(job.language);
     if(voice)utterance.voice=voice;
   }catch(_){}
   const finish=reason=>{
@@ -285,7 +343,7 @@ function startBrowserSpeech(session){
     finish('timeout');
   },limit);
 }
-function startKokoroAudio(session,blob){
+function startSupertonicAudio(session,blob){
   if(!session||session.done||currentJob!==session)return;
   clearFetchTimer(session);
   clearAudioTimer(session);
@@ -310,7 +368,7 @@ function startKokoroAudio(session,blob){
     session.audioTimer=setTimeout(()=>{
       if(session.done||currentJob!==session||session.mode!=='audio')return;
       startBrowserSpeech(session);
-    },KOKORO_AUDIO_TIMEOUT_MS);
+    },SUPERTONIC_AUDIO_TIMEOUT_MS);
     const played=player.play();
     if(played&&typeof played.catch==='function'){
       played.catch(()=>{
@@ -324,7 +382,7 @@ function startKokoroAudio(session,blob){
     startBrowserSpeech(session);
   }
 }
-function startKokoroFetch(session,key){
+function startSupertonicFetch(session,key){
   if(!session||session.done||currentJob!==session)return;
   session.mode='fetch';
   speechFinish=null;
@@ -332,12 +390,12 @@ function startKokoroFetch(session,key){
   session.fetchTimer=setTimeout(()=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
     startBrowserSpeech(session);
-  },KOKORO_FETCH_TIMEOUT_MS);
-  fetchKokoroBlob(job,job.voice).then(blob=>{
+  },SUPERTONIC_FETCH_TIMEOUT_MS);
+  fetchSupertonicBlob(job,job.voice).then(blob=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
     clearFetchTimer(session);
     cachePut(key,blob);
-    startKokoroAudio(session,blob);
+    startSupertonicAudio(session,blob);
   }).catch(()=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
     clearFetchTimer(session);
@@ -347,8 +405,8 @@ function startKokoroFetch(session,key){
 function drain(){
   if(speaking||!queue.length)return;
   const job=queue.shift();
-  job.language=TTS_LANGUAGE;
-  job.rate=Math.max(.5,Math.min(2,Number(job.rate)||1));
+  job.language=canonicalTtsLanguage(job.language);
+  job.rate=clampRate(job.rate);
   speaking=true;
   const session={token:++speechToken,job,done:false,mode:'speech',fetchTimer:null,audioTimer:null,audio:null,audioUrl:null};
   currentJob=session;
@@ -359,8 +417,8 @@ function drain(){
   }
   const key=ttsCacheKey(job);
   const cached=ttsCache.get(key);
-  if(cached){startKokoroAudio(session,cached);return;}
-  startKokoroFetch(session,key);
+  if(cached){startSupertonicAudio(session,cached);return;}
+  startSupertonicFetch(session,key);
 }
 function speechWatchdog(){
   const synth=window.speechSynthesis;
@@ -376,41 +434,46 @@ function speechWatchdog(){
   }else if(!speaking&&queue.length)drain();
 }
 setInterval(speechWatchdog,1000);
-function say(text){
+function say(text,language){
   if(!text)return;
   const message=String(text);
   if(!message)return;
-  const job={text:message,language:TTS_LANGUAGE,voice:selectedVoiceId(),
-    rate:Math.max(.5,Math.min(2,Number(settings.tts_rate)||1))};
+  const job={text:message,
+    language:canonicalTtsLanguage(language===undefined?settings.tts_language:language),
+    voice:selectedVoiceId(),
+    rate:clampRate(settings.tts_rate)};
   while(queue.length>=MAX_QUEUE)queue.shift();
   queue.push(job);
   drain();
 }
 function testPassingBeep(){beep(false);}
 function testIgnoredBeep(){beep(true);}
-function testCountdown(){countdownTone(3);say(countdownWords(3));}
+function testCountdown(){countdownTone(3);say(countdownWords(3,currentTtsLanguage()),currentTtsLanguage());}
 function testHorn(){playHorn();}
-function testSpeech(){say(testPhrase());}
+function testSpeech(){say(testPhrase(currentTtsLanguage()),currentTtsLanguage());}
 function enqueue(job){
   if(job?.type==='beep')beep(!!job.ignore);
   else if(job?.type==='horn')playHorn();
-  else if(job?.type==='tts')say(job.text);
+  else if(job?.type==='tts')say(job.text,job.language);
 }
 
 /* ---------- event announcements ------------------------------------- */
 function practiceAnnouncement(e){
-  if(!settings.announce_practice_lap||e.source!=='practice'||!e.result?.accepted||e.result.origin)return;
+  const language=currentTtsLanguage();
+  if(!settings.announce_practice_lap||e.source!=='practice'||!e.result?.accepted||e.result?.origin)return;
   const lap=Number(e.result.lap_ms);
   if(!Number.isFinite(lap)||lap<=0)return;
   const name=String(e.result.driver?.tts_name||'').trim()||'Transponder '+String(e.transponder_id);
-  say(practiceLapText(name,lap));
+  say(practiceLapText(name,lap,language),language);
 }
-function bestAnnouncement(e){
+function bestAnnouncement(e,language=currentTtsLanguage()){
   const name=ttsName(e);
   if(!name)return;
-  say(bestLapText(name,e.lap_ms));
+  const lang=canonicalTtsLanguage(language);
+  say(bestLapText(name,e.lap_ms,lang),lang);
 }
 function processEvents(race,activeEvent){
+  const language=currentTtsLanguage();
   const sid=race.session_id;
   if(sid!==sessionId){sessionId=sid;pendingBest=null;}
   raceCfg=race.cfg||raceCfg||{};
@@ -426,93 +489,93 @@ function processEvents(race,activeEvent){
     const livePosition=!staggered&&pos!=='off';
     if(e.kind==='countdown'&&settings.sound_countdown){
       countdownTone(e.value);
-      say(countdownWords(e.value));
+      say(countdownWords(e.value,language),language);
     }else if(e.kind==='go'&&settings.sound_countdown&&e.horn!==false)playHorn();
-    else if(e.kind==='stagger_call'&&settings.announce_driver&&name)say(name);
+    else if(e.kind==='stagger_call'&&settings.announce_driver&&name)say(name,language);
     else if(e.kind==='driver_passing'&&name){
       if(e.origin){
-        if(staggered&&raceCfg.stagger_mode!=='auto')say(name);
+        if(staggered&&raceCfg.stagger_mode!=='auto')say(name,language);
         continue;
       }
       if(e.finished||e.last_lap)continue;
       const parts=[];
-      if(e.position&&pos==='passing'&&livePosition)parts.push('position '+e.position);
+      if(e.position&&pos==='passing'&&livePosition)parts.push((isEnglish(language)?'position ':'posisi ')+e.position);
       if(settings.announce_lap&&!e.origin)parts.push('lap '+e.lap);
-      if(parts.length)say(name+' '+parts.join(' '));
+      if(parts.length)say(name+' '+parts.join(' '),language);
     }
     else if(e.kind==='position_change'&&livePosition&&pos==='changed'&&name){
-      say(`${name} position ${e.position}`);
+      say(positionPhrase(name,e.position,language),language);
     }
     else if(e.kind==='best_lap'){
-      if(best==='immediate')bestAnnouncement(e);
+      if(best==='immediate')bestAnnouncement(e,language);
       else if(best==='interval')pendingBest=e;
     }else if(e.kind==='lap'){
       if(pendingBest&&best==='interval'&&e.global_lap>0&&e.global_lap%settings.announce_best_lap_every===0){
-        bestAnnouncement(pendingBest);pendingBest=null;
+        bestAnnouncement(pendingBest,language);pendingBest=null;
       }
     }else if(e.kind==='last_lap'&&settings.announce_last_lap&&name){
-      const where=livePosition&&e.position?' position '+e.position:'';
-      say(`${name}${where} last lap`);
+      say(lastLapPhrase(name,livePosition&&e.position?e.position:'',language),language);
     }else if(e.kind==='driver_finish'&&settings.announce_finish&&name){
-      say(`${name} finished`);
+      say(finishPhrase(name,language),language);
     }else if(e.kind==='time_up'&&settings.announce_time_up){
-      say(name?`${name} time is up`:'Time is up');
+      say(timeUpPhrase(name,language),language);
     }else if(e.kind==='time_remaining'&&settings.announce_remaining_scope!=='off'){
       if(staggered&&settings.announce_remaining_scope==='first'&&!e.first_started)continue;
-      const words=remainingWords(e.threshold_ms??e.remaining_ms);
-      say(`${name?name+' ':''}${words} remaining`);
+      const words=remainingWords(e.threshold_ms??e.remaining_ms,language);
+      say(`${name?name+' ':''}${words}`,language);
     }else if(e.kind==='finish'&&settings.announce_finish){
-      say('Race finished');
+      say(raceFinishPhrase(language),language);
       for(const row of e.results||[]){
         if(ttsName(row)&&row.position){
-          say(`${ttsName(row)} position ${row.position}`);
+          say(positionPhrase(ttsName(row),row.position,language),language);
         }
       }
     }
   }
 }
 
-/* ---------- settings UI and Kokoro voices --------------------------- */
+/* ---------- settings UI and Supertonic voices ------------------------ */
 function catalogVoices(){
-  const list=kokoroStatus&&Array.isArray(kokoroStatus.voices)?kokoroStatus.voices:[];
-  if(!list.length)return FALLBACK_VOICES;
-  return list.map(voice=>({
-    id:String(voice.id||''),
-    name:String(voice.name||voice.id||''),
-    gender:String(voice.gender||''),
-    language:TTS_LANGUAGE,
-    language_name:String(voice.language_name||'English'),
-    default:!!voice.default
-  })).filter(voice=>voice.id);
+  if(supertonicStatus){
+    const list=Array.isArray(supertonicStatus.voices)?supertonicStatus.voices:[];
+    return list.map(voice=>({
+      id:String(voice.id||''),
+      name:String(voice.name||voice.id||''),
+      gender:String(voice.gender||''),
+      default:!!voice.default
+    })).filter(voice=>voice.id);
+  }
+  return FALLBACK_VOICES.map(voice=>Object.assign({},voice));
 }
 function selectedVoiceId(){
   const voices=catalogVoices();
+  if(!voices.length)return '';
   const wanted=String(settings.tts_voice||'').trim();
   if(wanted&&voices.some(voice=>voice.id===wanted))return wanted;
-  const statusSelected=String(kokoroStatus&&kokoroStatus.selected||'').trim();
+  const statusSelected=String(supertonicStatus&&supertonicStatus.selected||'').trim();
   if(statusSelected&&voices.some(voice=>voice.id===statusSelected))return statusSelected;
-  const statusDefault=String(kokoroStatus&&kokoroStatus.default_voice||'').trim();
+  const statusDefault=String(supertonicStatus&&supertonicStatus.default_voice||'').trim();
   if(statusDefault&&voices.some(voice=>voice.id===statusDefault))return statusDefault;
   const fallback=voices.find(voice=>voice.default);
   if(fallback)return fallback.id;
   if(voices.some(voice=>voice.id===DEFAULT_VOICE))return DEFAULT_VOICE;
   return voices[0]?voices[0].id:'';
 }
-function renderKokoroStatus(){
-  const status=$('kokoroStatus');if(!status)return;
-  if(!kokoroStatus){
-    status.textContent='Status Kokoro tidak tersedia';
+function renderSupertonicStatus(){
+  const status=$('supertonicStatus');if(!status)return;
+  if(!supertonicStatus){
+    status.textContent='Status Supertonic tidak tersedia';
     return;
   }
-  const runtime=kokoroStatus.runtime||{};
+  const runtime=supertonicStatus.runtime||{};
   if(!runtime.available){
-    status.textContent=String(runtime.detail||'Kokoro belum siap');
+    status.textContent=String(runtime.detail||'Supertonic belum siap');
     return;
   }
   const count=catalogVoices().length;
-  status.textContent='Kokoro siap · '+count+' voice';
+  status.textContent='Supertonic siap · '+count+' suara';
 }
-function renderKokoroVoices(){
+function renderSupertonicVoices(){
   const select=$('soundVoice');
   if(select){
     const voices=catalogVoices();
@@ -522,23 +585,23 @@ function renderKokoroVoices(){
       option.value=value;option.textContent=label;
       if(typeof select.appendChild==='function')select.appendChild(option);
     };
-    if(!voices.length)add('','Belum ada voice Kokoro');
-    else voices.forEach(voice=>add(voice.id,voice.name+' · '+voice.id+' · '+voice.language));
+    if(!voices.length)add('','Belum ada suara Supertonic');
+    else voices.forEach(voice=>add(voice.id,voice.name+' · '+voice.id));
     const chosen=selectedVoiceId();
     select.value=chosen;
     select.disabled=!voices.length;
     if(chosen)settings.tts_voice=chosen;
   }
-  renderKokoroStatus();
+  renderSupertonicStatus();
 }
-async function refreshKokoroStatus(){
+async function refreshSupertonicStatus(){
   try{
     const status=await api('/api/tts/status');
-    kokoroStatus=(status&&Array.isArray(status.voices))?status:null;
+    supertonicStatus=(status&&Array.isArray(status.voices))?status:null;
   }catch(_){
-    kokoroStatus=null;
+    supertonicStatus=null;
   }
-  renderKokoroVoices();
+  renderSupertonicVoices();
 }
 function renderSettings(){
   const checks={soundCountdown:'sound_countdown',soundDriver:'announce_driver',soundPracticeLap:'announce_practice_lap',soundLap:'announce_lap',soundLastLap:'announce_last_lap',soundFinish:'announce_finish',soundTimeUp:'announce_time_up'};
@@ -548,12 +611,12 @@ function renderSettings(){
   if($('soundBestEvery'))$('soundBestEvery').value=settings.announce_best_lap_every;
   if($('soundRemainingScope'))$('soundRemainingScope').value=settings.announce_remaining_scope;
   if($('soundRate'))$('soundRate').value=settings.tts_rate;
-  if($('soundLanguage'))$('soundLanguage').value='English (en-US)';
+  if($('soundLanguage'))$('soundLanguage').value=canonicalTtsLanguage(settings.tts_language);
   if($('soundVolume'))$('soundVolume').value=settings.beep_volume;
   if($('soundBeepMs'))$('soundBeepMs').value=settings.beep_duration_ms||80;
   if($('hornEnabled'))$('hornEnabled').checked=!!settings.horn_enabled;
   if($('hornFileName'))$('hornFileName').textContent=settings.horn_file==='custom'?'Horn MP3 kustom tersimpan':'Horn bawaan YurLaps';
-  renderKokoroVoices();
+  renderSupertonicVoices();
   formState();
 }
 async function load(){
@@ -563,13 +626,14 @@ async function load(){
     if(!saved.announce_position_mode)settings.announce_position_mode=saved.announce_position_change?'changed':'off';
     if(!saved.announce_best_lap_mode)settings.announce_best_lap_mode=saved.announce_best_lap?'interval':'off';
     delete settings.tts_voice_map;
-    settings.tts_language=TTS_LANGUAGE;
+    settings.tts_language=canonicalTtsLanguage(settings.tts_language);
     if(!settings.tts_voice)settings.tts_voice=DEFAULT_VOICE;
+    settings.tts_rate=clampRate(settings.tts_rate);
     invalidateTtsCache();
   }catch(e){
     setText('soundSaved','Gagal memuat pengaturan');
   }
-  await refreshKokoroStatus();
+  await refreshSupertonicStatus();
   renderSettings();
   setText('soundSaved','tersimpan');
 }
@@ -577,9 +641,10 @@ let saveChain=Promise.resolve();
 function save(){
   formState();
   const n=Number($('soundBestEvery')?.value),rate=Number($('soundRate')?.value),volume=Number($('soundVolume')?.value),beepMs=Number($('soundBeepMs')?.value);
-  if(!Number.isInteger(n)||n<1||n>999||!Number.isFinite(rate)||rate<.5||rate>2||!Number.isInteger(beepMs)||beepMs<20||beepMs>300){
+  if(!Number.isInteger(n)||n<1||n>999||!Number.isFinite(rate)||rate<.7||rate>2||!Number.isInteger(beepMs)||beepMs<20||beepMs>300){
     setText('soundSaved','Periksa interval, durasi beep, dan kecepatan suara');return;
   }
+  const language=canonicalTtsLanguage($('soundLanguage')?.value||settings.tts_language);
   const voiceId=selectedVoiceId()||DEFAULT_VOICE;
   const body={sound_passing:true,sound_ignore:true,sound_countdown:$('soundCountdown')?.checked,
     horn_enabled:$('hornEnabled')?.checked,horn_file:settings.horn_file,
@@ -589,7 +654,7 @@ function save(){
     announce_best_lap_mode:$('soundBestMode')?.value,announce_best_lap:$('soundBestMode')?.value!=='off',
     announce_best_lap_every:n,announce_last_lap:$('soundLastLap')?.checked,announce_finish:$('soundFinish')?.checked,
     announce_time_up:$('soundTimeUp')?.checked,announce_remaining_scope:$('soundRemainingScope')?.value,
-    tts_rate:rate,tts_voice:voiceId,tts_language:TTS_LANGUAGE,
+    tts_rate:rate,tts_voice:voiceId,tts_language:language,
     beep_volume:volume,beep_duration_ms:beepMs};
   setText('soundSaved','menyimpan…');
   saveChain=saveChain.then(async()=>{
@@ -598,7 +663,7 @@ function save(){
       settings={...settings,...body};
       invalidateTtsCache();
       setText('soundSaved','tersimpan');
-      renderKokoroVoices();
+      renderSupertonicVoices();
     }catch(e){
       setText('soundSaved','Gagal: '+e.message);
     }
@@ -618,14 +683,14 @@ async function saveSelectedVoice(){
     settings.tts_voice=voiceId;
     invalidateTtsCache();
     setText('soundSaved','tersimpan');
-    renderKokoroVoices();
+    renderSupertonicVoices();
   }catch(e){
     setText('soundSaved','Gagal: '+e.message);
   }
 }
 
-renderKokoroVoices();
-['soundCountdown','hornEnabled','soundDriver','soundPracticeLap','soundPositionMode','soundLap','soundBestMode','soundLastLap','soundFinish','soundBestEvery','soundTimeUp','soundRemainingScope','soundRate','soundVolume','soundBeepMs'].forEach(id=>{
+renderSupertonicVoices();
+['soundCountdown','hornEnabled','soundDriver','soundPracticeLap','soundPositionMode','soundLap','soundBestMode','soundLastLap','soundFinish','soundBestEvery','soundTimeUp','soundRemainingScope','soundRate','soundLanguage','soundVolume','soundBeepMs'].forEach(id=>{
   const el=$(id);if(el&&el.addEventListener)el.addEventListener('change',save);
 });
 const soundVoiceSelect=$('soundVoice');
@@ -681,7 +746,8 @@ function connectEvents(){
     practiceAnnouncement(e);
   }else if(e.kind==='event_practice_end'){
     if(e.auto!==false&&settings.announce_time_up){
-      say(practiceEndPhrase());
+      const language=currentTtsLanguage();
+      say(practiceEndPhrase(language),language);
     }
   }}catch(_){}};
 }
@@ -694,7 +760,7 @@ const poll=async()=>{
     else processEvents(race,r.active_event);
   }catch(_){}finally{pollBusy=false;}
 };
-window.YurLapsSound={enqueue,say,testPassingBeep,testIgnoredBeep,testCountdown,testHorn,testSpeech,load,processEvents,refreshKokoroStatus};
+window.YurLapsSound={enqueue,say,testPassingBeep,testIgnoredBeep,testCountdown,testHorn,testSpeech,load,processEvents,refreshSupertonicStatus};
 window.YurLapsEvents={race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);}};
 const startSounds=()=>{connectEvents();load().then(poll);setInterval(poll,250);};
 const pendingAuth=whenAuth();

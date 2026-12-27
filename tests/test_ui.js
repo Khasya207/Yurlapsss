@@ -101,26 +101,26 @@ test('TTS FIFO does not delay simultaneous passing beeps; raw event never double
  assert.deepEqual(h.drain(),['Irul lap 1','Budi lap 1']);
 });
 test('repeated snapshots do not replay countdown, laps or finish',async()=>{
- const h=harness({announce_lap:true});await settle();
+ const h=harness({tts_language:'en-US',announce_lap:true});await settle();
  const race={session_id:'one',events:[{id:1,kind:'countdown',value:5},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1},{id:3,kind:'driver_finish',tts_name:'Irul',position:1}]};
  h.sound.processEvents(race);h.sound.processEvents(race);h.sound.processEvents(race);
  assert.deepEqual(h.drain(),['five','Irul lap 1','Irul finished']);
  h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='three').length,1);
 });
 test('new global record is retained until Nth global lap even when that lap is not best',async()=>{
- const h=harness({announce_best_lap_mode:'interval',announce_best_lap_every:3});await settle();
+ const h=harness({tts_language:'en-US',announce_best_lap_mode:'interval',announce_best_lap_every:3});await settle();
  const events=[{id:1,kind:'best_lap',tts_name:'Irul',lap_ms:10500,global_lap:1},{id:2,kind:'lap',global_lap:1},{id:3,kind:'lap',global_lap:2}];
  h.sound.processEvents({session_id:'one',events});assert.equal(h.spoken.length,0);
  events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul best lap 10.500 seconds']);
  events.push({id:5,kind:'lap',global_lap:6});h.sound.processEvents({session_id:'one',events});assert.equal(h.drain().length,1);
 });
 test('last lap and finish suppress normal lap speech and GO sounds a horn',async()=>{
- const h=harness({announce_lap:true,announce_last_lap:true});await settle();
+ const h=harness({tts_language:'en-US',announce_lap:true,announce_last_lap:true});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'go'},{id:2,kind:'last_lap',tts_name:'Irul'},{id:3,kind:'lap',tts_name:'Irul',lap:9,last_lap:true},{id:4,kind:'driver_finish',tts_name:'Irul'},{id:5,kind:'lap',tts_name:'Irul',lap:10,finished:true}]});
  assert.equal(h.tones.length,3);assert.deepEqual(h.drain(),['Irul last lap','Irul finished']);
 });
 test('position mode uses only crossing driver; missing TTS is never fabricated',async()=>{
- const h=harness({announce_position_mode:'passing'});await settle();
+ const h=harness({tts_language:'en-US',announce_position_mode:'passing'});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'driver_passing',tts_name:'Irul',position:2},{id:2,kind:'position_change',tts_name:'Budi',position:3},{id:3,kind:'driver_finish',name:'Account without TTS',position:1}]});
  assert.deepEqual(h.drain(),['Irul position 2']);
 });
@@ -147,7 +147,7 @@ test('per-preset sound switch mutes race speech and live passing beeps',async()=
  send({kind:'race_passing',result:{diterima:false}});assert.equal(h.tones.length,1);
 });
 test('time up and remaining scope respect first-started filter and disabled state',async()=>{
- const h=harness({announce_time_up:true,announce_remaining_scope:'first'});await settle();
+ const h=harness({tts_language:'en-US',announce_time_up:true,announce_remaining_scope:'first'});await settle();
  h.sound.processEvents({session_id:'one',cfg:{start_mode:'staggered'},events:[
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:60000,first_started:true},
   {id:2,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000,first_started:false},
@@ -214,7 +214,7 @@ test('TTS resumes a paused speech engine on drain and from the watchdog',async()
  assert.equal(h.synth.paused,false);
 });
 const settleLong=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
-test('legacy Indonesian TTS setting still speaks English only with no mixed Indonesian phrases',async()=>{
+test('Indonesian TTS mode localizes all announcements with no mixed English phrases',async()=>{
  const h=harness({tts_language:'id-ID',announce_lap:true,announce_position_mode:'passing',
   announce_best_lap_mode:'immediate',announce_last_lap:true,announce_finish:true,
   announce_time_up:true,announce_remaining_scope:'all',announce_practice_lap:true});await settle();
@@ -229,17 +229,17 @@ test('legacy Indonesian TTS setting still speaks English only with no mixed Indo
   {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
  ]});
  const lines=h.drain();
- assert.deepEqual(lines,['five','Budi position 2 lap 1','Budi best lap 10.500 seconds',
-  'Budi position 1 last lap','Budi finished','Budi time is up','Budi 1 minute remaining',
-  'Race finished','Budi position 1','Irul position 2']);
- for(const line of lines)assert.doesNotMatch(line,/\b(detik|tercepat|posisi|finis|selesai|habis|sisa|menit|nol|satu|dua|tiga|empat|lima)\b/i,line);
+ assert.deepEqual(lines,['lima','Budi posisi 2 lap 1','Budi lap terbaik 10.500 detik',
+  'Budi posisi 1 lap terakhir','Budi selesai','Budi waktu habis','Budi sisa waktu 1 menit',
+  'Balapan selesai','Budi posisi 1','Irul posisi 2']);
+ for(const line of lines)assert.doesNotMatch(line,/\b(five|position|finished|time is up|minute|remaining|Race finished|best lap|seconds)\b/,line);
  const changed=harness({tts_language:'id-ID',announce_position_mode:'changed'});await settle();
  changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
- assert.deepEqual(changed.drain(),['Budi position 3']);
+ assert.deepEqual(changed.drain(),['Budi posisi 3']);
  const practice=harness({tts_language:'id-ID'});await settle();
  practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
- assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
+ assert.deepEqual(practice.drain(),['Budi lap 10.500 detik','Waktu latihan habis']);
 });
 test('English TTS mode stays fully English with no mixed Indonesian phrases',async()=>{
  const h=harness({tts_language:'en-US',announce_lap:true,announce_position_mode:'passing',
@@ -268,7 +268,40 @@ test('English TTS mode stays fully English with no mixed Indonesian phrases',asy
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
  assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
 });
-function kokoroHarness(options={}){
+test('localized TTS phrases cover countdown, remaining, time up and finish boundaries',async()=>{
+ const id=harness({tts_language:'id-ID',announce_time_up:true,announce_remaining_scope:'all',announce_finish:true});await settle();
+ id.sound.processEvents({session_id:'b',cfg:{start_mode:'grid'},events:[
+  {id:1,kind:'countdown',value:0},
+  {id:2,kind:'countdown',value:11},
+  {id:3,kind:'countdown',value:20},
+  {id:4,kind:'time_remaining',tts_name:'Budi',threshold_ms:1000},
+  {id:5,kind:'time_remaining',tts_name:'Budi',threshold_ms:2000},
+  {id:6,kind:'time_remaining',tts_name:'Budi',threshold_ms:120000},
+  {id:7,kind:'time_up'},
+  {id:8,kind:'finish',results:[]}
+ ]});
+ assert.deepEqual(id.drain(),['nol','sebelas','dua puluh','Budi sisa waktu 1 detik',
+  'Budi sisa waktu 2 detik','Budi sisa waktu 2 menit','Waktu habis','Balapan selesai']);
+ const en=harness({tts_language:'en-US',announce_time_up:true,announce_remaining_scope:'all',announce_finish:true});await settle();
+ en.sound.processEvents({session_id:'b',cfg:{start_mode:'grid'},events:[
+  {id:1,kind:'countdown',value:0},
+  {id:2,kind:'countdown',value:11},
+  {id:3,kind:'countdown',value:20},
+  {id:4,kind:'time_remaining',tts_name:'Budi',threshold_ms:1000},
+  {id:5,kind:'time_remaining',tts_name:'Budi',threshold_ms:2000},
+  {id:6,kind:'time_remaining',tts_name:'Budi',threshold_ms:120000},
+  {id:7,kind:'time_up'},
+  {id:8,kind:'finish',results:[]}
+ ]});
+ assert.deepEqual(en.drain(),['zero','eleven','twenty','Budi 1 second remaining',
+  'Budi 2 seconds remaining','Budi 2 minutes remaining','Time is up','Race finished']);
+});
+function supertonicVoices(){
+ const ids=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'];
+ return ids.map((id,index)=>({id,name:(index<5?'Wanita ':'Pria ')+String((index%5)+1),
+  gender:index<5?'female':'male',default:id==='M1'}));
+}
+function supertonicHarness(options={}){
  const nodes=new Map(),spoken=[],tones=[],ttsRequests=[],audioCreated=[],apiCalls=[],intervals=[],revoked=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
  class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
@@ -276,16 +309,12 @@ function kokoroHarness(options={}){
  const settings=Object.assign({sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
-  tts_rate:1,tts_voice:'af_heart',tts_language:'en-US',beep_volume:.6,beep_duration_ms:80,
+  tts_rate:1,tts_voice:'M1',tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
   horn_enabled:true,horn_file:'builtin'},options.settings||{});
- const voices=options.voicesList||[
-  {id:'af_heart',name:'Heart',gender:'female',language:'en-US',language_name:'English',default:true},
-  {id:'af_bella',name:'Bella',gender:'female',language:'en-US',language_name:'English',default:false},
-  {id:'am_michael',name:'Michael',gender:'male',language:'en-US',language_name:'English',default:false}
- ];
- const status=options.status||{language:'en-US',
-  runtime:{available:true,module:'kokoro_onnx',model:'kokoro-v1.0.int8.onnx',voices:'voices-v1.0.bin',detail:''},
-  voices,default_voice:'af_heart',selected:settings.tts_voice||'af_heart'};
+ const voices=options.voicesList||supertonicVoices();
+ const status=options.status||{language:'id-ID',
+  runtime:{available:true,detail:'Supertonic siap dipakai'},
+  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1'};
  const browserVoices=options.browserVoices||[];
  const synth={speaking:false,pending:false,paused:false,getVoices:()=>browserVoices,
   speak(u){spoken.push(u);this.speaking=true;},cancel(){this.speaking=false;},resume(){this.paused=false;}};
@@ -296,7 +325,7 @@ function kokoroHarness(options={}){
  const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/synthesize'))return fetchImpl(url,init);throw new Error('unexpected fetch '+url);};
  class FakeAudio{constructor(src){this.src=String(src);this.volume=1;this.played=0;audioCreated.push(this);}
   play(){this.played++;return Promise.resolve();}pause(){}}
- const URLStub={createObjectURL(){return 'blob:kokoro-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
+ const URLStub={createObjectURL(){return 'blob:supertonic-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
  const context={console,URLSearchParams,Map,Set,Promise,Number,Math,Error,String,Date,Array,Object,
   SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
   document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},
@@ -305,7 +334,7 @@ function kokoroHarness(options={}){
   speechSynthesis:synth,Audio:FakeAudio,URL:URLStub,fetch:realFetch,
   YurLapsUI:{api:async(url,body)=>{apiCalls.push([url,body]);
    if(url==='/api/sound/settings')return {settings};
-   if(url==='/api/tts/status')return status;
+   if(url==='/api/tts/status'){if(options.statusError)throw new Error('status offline');return status;}
    if(url==='/api/settings')return {ok:true};
    return {race:{session_id:'warmup',events:[]}};
   }}};
@@ -313,25 +342,26 @@ function kokoroHarness(options={}){
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
  return {context,nodes,get,ttsRequests,audioCreated,apiCalls,spoken,tones,status,revoked,intervals,sound:context.window.YurLapsSound};
 }
-test('Kokoro TTS renders English voices, plays cached WAVs, and switches the saved voice',async()=>{
- const h=kokoroHarness({settings:{tts_voice:'af_bella'}});await settleLong();
- assert.equal(h.nodes.get('kokoroStatus').textContent,'Kokoro siap · 3 voice');
- assert.equal(h.nodes.get('soundLanguage').value,'English (en-US)');
+test('Supertonic TTS renders built-in voices, plays cached WAVs, and saves voice and language',async()=>{
+ const h=supertonicHarness({settings:{tts_voice:'F3'}});await settleLong();
+ assert.equal(h.nodes.get('supertonicStatus').textContent,'Supertonic siap · 10 suara');
+ assert.equal(h.nodes.get('soundLanguage').value,'id-ID');
  const voiceSelect=h.nodes.get('soundVoice');
- assert.equal(voiceSelect.value,'af_bella');
- assert.deepEqual(voiceSelect.__children.map(o=>o.value),['af_heart','af_bella','am_michael']);
- assert.match(voiceSelect.__children[0].textContent,/Heart · af_heart · en-US/);
- voiceSelect.value='am_michael';
+ assert.equal(voiceSelect.value,'F3');
+ assert.deepEqual(voiceSelect.__children.map(o=>o.value),['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5']);
+ assert.equal(voiceSelect.__children[0].textContent,'Wanita 1 · F1');
+ assert.equal(voiceSelect.__children[5].textContent,'Pria 1 · M1');
+ voiceSelect.value='M3';
  await voiceSelect.handlers.change();
  assert.deepEqual(h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>JSON.parse(JSON.stringify(body))),
-  [{tts_voice:'am_michael'}]);
- assert.equal(voiceSelect.value,'am_michael');
+  [{tts_voice:'M3'}]);
+ assert.equal(voiceSelect.value,'M3');
  h.sound.say('Budi lap 1');
  await settleLong();
  assert.equal(h.ttsRequests.length,1);
  assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
  assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),
-  {text:'Budi lap 1',language:'en-US',voice:'am_michael'});
+  {text:'Budi lap 1',language:'id-ID',voice:'M3'});
  assert.equal(h.audioCreated.length,1);
  assert.equal(h.audioCreated[0].played,1);
  h.sound.say('Budi lap 1');
@@ -341,8 +371,8 @@ test('Kokoro TTS renders English voices, plays cached WAVs, and switches the sav
  h.audioCreated[0].onended();
  await settleLong();
  assert.equal(h.audioCreated.length,2);
- assert.equal(h.ttsRequests.length,1,'cached Kokoro WAV avoids a second request');
- assert.equal(h.spoken.length,0,'Kokoro playback never uses browser speech');
+ assert.equal(h.ttsRequests.length,1,'cached Supertonic WAV avoids a second request');
+ assert.equal(h.spoken.length,0,'Supertonic playback never uses browser speech');
  h.audioCreated[1].onended();
  await settleLong();
  assert.ok(h.revoked.length>=2);
@@ -350,10 +380,24 @@ test('Kokoro TTS renders English voices, plays cached WAVs, and switches the sav
  await settleLong();
  assert.equal(h.ttsRequests.length,2);
  assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),
-  {text:'YurLaps sound test',language:'en-US',voice:'am_michael'});
+  {text:'Tes suara YurLaps',language:'id-ID',voice:'M3'});
+ h.audioCreated[2].onended();
+ await settleLong();
+ h.nodes.get('soundLanguage').value='en-US';
+ await h.nodes.get('soundLanguage').handlers.change();
+ const languages=h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>JSON.parse(JSON.stringify(body)));
+ assert.equal(languages.length,2);
+ assert.equal(languages[1].tts_language,'en-US');
+ assert.equal(languages[1].tts_voice,'M3');
+ assert.equal(languages[1].tts_rate,1);
+ h.nodes.get('soundTestTts').handlers.click();
+ await settleLong();
+ assert.equal(h.ttsRequests.length,3);
+ assert.deepEqual(JSON.parse(h.ttsRequests[2].init.body),
+  {text:'YurLaps sound test',language:'en-US',voice:'M3'});
 });
 test('sound tests are separate: passing beep, ignored beep, countdown, horn, and TTS',async()=>{
- const h=kokoroHarness();await settleLong();
+ const h=supertonicHarness();await settleLong();
  const runs=()=>h.audioCreated.length;
  h.nodes.get('soundTestPassing').handlers.click();
  assert.equal(h.tones.length,1);assert.equal(h.tones[0].frequency.value,1450);
@@ -367,7 +411,7 @@ test('sound tests are separate: passing beep, ignored beep, countdown, horn, and
  h.nodes.get('soundTestTts').handlers.click();
  await settleLong();
  assert.equal(h.ttsRequests.length,1);assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
- assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'YurLaps sound test',language:'en-US',voice:'af_heart'});
+ assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'Tes suara YurLaps',language:'id-ID',voice:'M1'});
  assert.equal(runs(),2);assert.equal(h.tones.length,2);
  h.audioCreated[1].onended();
  await settleLong();
@@ -375,62 +419,89 @@ test('sound tests are separate: passing beep, ignored beep, countdown, horn, and
  await settleLong();
  assert.equal(h.tones.length,3);assert.equal(h.tones[2].frequency.value,650+3*28);
  assert.equal(h.ttsRequests.length,2);
- assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),{text:'three',language:'en-US',voice:'af_heart'});
+ assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),{text:'tiga',language:'id-ID',voice:'M1'});
 });
-test('Kokoro failure falls back to English browser speech and legacy settings stay English',async()=>{
+test('Supertonic failure falls back to matching-locale browser speech only',async()=>{
  let calls=0;
- const h=kokoroHarness({browserVoices:[{name:'Indo ID',lang:'id-ID'},{name:'English US',lang:'en_US'},{name:'English UK',lang:'en-GB'}],
-  settings:{tts_voice:'',tts_language:'id-ID',tts_voice_map:{'id-ID':'legacy'}},
+ const h=supertonicHarness({browserVoices:[{name:'Indo ID',lang:'id-ID'},{name:'Indo generic',lang:'id'},{name:'English US',lang:'en_US'},{name:'English UK',lang:'en-GB'}],
+  settings:{tts_voice:'',tts_language:'id-ID',tts_voice_map:{'id-ID':'legacy'},tts_rate:5},
   fetchImpl:async()=>{calls++;throw new Error('offline');}});
  await settleLong();
- assert.equal(h.nodes.get('soundVoice').value,'af_heart');
+ assert.equal(h.nodes.get('soundVoice').value,'M1');
+ assert.equal(h.nodes.get('soundLanguage').value,'id-ID');
  h.sound.say('halo');
  await settleLong();
  assert.equal(calls,1);
  assert.equal(h.spoken.length,1);
  assert.equal(h.spoken[0].text,'halo');
- assert.equal(h.spoken[0].lang,'en-US');
- assert.equal(h.spoken[0].voice.name,'English US');
+ assert.equal(h.spoken[0].lang,'id-ID');
+ assert.equal(h.spoken[0].voice.name,'Indo ID');
  h.nodes.get('soundRate').value='1.2';
  await h.nodes.get('soundRate').handlers.change();
  const saved=h.apiCalls.filter(([url])=>url==='/api/settings');
  assert.equal(saved.length,1);
- assert.equal(saved[0][1].tts_language,'en-US');
- assert.equal(saved[0][1].tts_voice,'af_heart');
+ assert.equal(saved[0][1].tts_language,'id-ID');
+ assert.equal(saved[0][1].tts_voice,'M1');
+ assert.equal(saved[0][1].tts_rate,1.2);
  assert.equal('tts_voice_map' in saved[0][1],false);
- const onlyId=kokoroHarness({browserVoices:[{name:'Indo ID',lang:'id-ID'}],
-  fetchImpl:async()=>{throw new Error('down');}});
+ const wrongLocale=supertonicHarness({browserVoices:[{name:'English UK',lang:'en-GB'}],
+  settings:{tts_language:'id-ID'},fetchImpl:async()=>{throw new Error('down');}});
  await settleLong();
- onlyId.sound.say('halo');
+ wrongLocale.sound.say('halo');
  await settleLong();
- assert.equal(onlyId.spoken.length,1);
- assert.equal(onlyId.spoken[0].lang,'en-US');
- assert.equal(onlyId.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
+ assert.equal(wrongLocale.spoken.length,1);
+ assert.equal(wrongLocale.spoken[0].lang,'id-ID');
+ assert.equal(wrongLocale.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
+ const english=supertonicHarness({browserVoices:[{name:'English UK',lang:'en-GB'},{name:'English US',lang:'en_US'}],
+  settings:{tts_language:'en-US'},fetchImpl:async()=>{throw new Error('down');}});
+ await settleLong();
+ english.sound.say('hello');
+ await settleLong();
+ assert.equal(english.spoken.length,1);
+ assert.equal(english.spoken[0].lang,'en-US');
+ assert.equal(english.spoken[0].voice.name,'English US');
 });
-test('Kokoro unavailable status is plain and never unlocks another TTS language',async()=>{
- const h=kokoroHarness({status:{language:'en-US',
-  runtime:{available:false,detail:'Kokoro belum terpasang'},voices:[],default_voice:'',selected:''}});
+test('Supertonic unavailable status is plain and keeps Indonesian browser fallback',async()=>{
+ const voices=supertonicVoices();
+ const h=supertonicHarness({status:{language:'id-ID',
+  runtime:{available:false,detail:'Mesin Supertonic belum terpasang'},
+  voices,default_voice:'M1',selected:'M1'}});
  await settleLong();
- assert.equal(h.nodes.get('kokoroStatus').textContent,'Kokoro belum terpasang');
- assert.equal(h.nodes.get('soundLanguage').value,'English (en-US)');
- assert.equal(h.nodes.get('soundVoice').value,'af_heart');
+ assert.equal(h.nodes.get('supertonicStatus').textContent,'Mesin Supertonic belum terpasang');
+ assert.equal(h.nodes.get('soundLanguage').value,'id-ID');
+ assert.equal(h.nodes.get('soundVoice').value,'M1');
  assert.equal(h.nodes.get('soundVoice').disabled,false);
+ const missing=supertonicHarness({statusError:true});
+ await settleLong();
+ assert.equal(missing.nodes.get('supertonicStatus').textContent,'Status Supertonic tidak tersedia');
+ assert.equal(missing.nodes.get('soundVoice').value,'M1');
+ assert.deepEqual(missing.nodes.get('soundVoice').__children.map(o=>o.value),
+  ['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5']);
+ const notReady=supertonicHarness({status:{language:'id-ID',
+  runtime:{available:false,detail:''},voices,default_voice:'M1',selected:'M1'}});
+ await settleLong();
+ assert.equal(notReady.nodes.get('supertonicStatus').textContent,'Supertonic belum siap');
 });
-test('sound page exposes separate sound tests and Kokoro voice controls without Piper management',()=>{
+test('sound page exposes separate sound tests and Supertonic voice controls without legacy voice management',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const id of ['kokoroStatus','soundVoice','soundLanguage','soundTestPassing','soundTestIgnore',
-   'soundTestCountdown','soundTestHorn','soundTestTts','soundAudioState','soundSaved'])
+ for(const id of ['supertonicStatus','soundVoice','soundLanguage','soundTestPassing','soundTestIgnore',
+  'soundTestCountdown','soundTestHorn','soundTestTts','soundAudioState','soundSaved'])
   assert.match(html,new RegExp(`id="${id}"`));
  assert.doesNotMatch(html,/id="soundTest"/);
  assert.match(html,/Beep passing/);
  assert.match(html,/Beep diabaikan/);
  assert.match(html,/Horn GO/);
- assert.match(html,/Voice Kokoro/);
- assert.match(html,/Kokoro TTS lokal/);
- assert.match(html,/id="soundLanguage"[^>]*readonly/);
+ assert.match(html,/Bahasa TTS/);
+ assert.match(html,/Suara Supertonic/);
+ assert.match(html,/Supertonic 3 TTS lokal/);
+ assert.match(html,/id="soundLanguage"[^>]*>[\s\S]*?<option value="id-ID">Indonesia \(id-ID\)<\/option><option value="en-US">English \(en-US\)<\/option>/);
+ assert.doesNotMatch(html,/id="soundLanguage"[^>]*readonly/);
+ assert.match(html,/id="soundRate"[^>]*min="0\.7"/);
+ assert.match(html,/Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan browser\./);
+ assert.match(html,/10 suara Supertonic 3 \(F1–F5 wanita, M1–M5 pria\)/);
  for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage'])
   assert.doesNotMatch(html,new RegExp(`id="${id}"`));
- assert.doesNotMatch(html,/Voice Piper|Piper adalah mesin TTS|voice Piper/);
+ assert.doesNotMatch(html,/Kokoro|Piper|af_heart|am_michael|espeak/i);
 });
 function functionText(source,name){let start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);if(start>=6&&source.slice(start-6,start)==='async ')start-=6;const body=source.indexOf('{',start);let depth=1,index=body+1;for(;depth&&index<source.length;index++){if(source[index]==='{')depth++;else if(source[index]==='}')depth--;}return source.slice(start,index);}
 const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
@@ -1935,9 +2006,9 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
   'Poin ronde terbaik':'Best round points',
   'Jumlah kemenangan':'Wins',
   'Layanan lokal tidak tersedia':'Local service is unavailable',
-  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
-  'Kokoro siap dipakai':'Kokoro is ready to use',
-  'Belum ada voice Kokoro':'No Kokoro voices yet',
+  'Status Supertonic tidak tersedia':'Supertonic status is unavailable',
+  'Supertonic siap dipakai':'Supertonic is ready to use',
+  'Belum ada suara Supertonic':'No Supertonic voices yet',
   'Decoder siap dipakai':'Decoder is ready to use',
   'Driver decoder belum terpasang':'Decoder driver is not installed yet',
   'Decoder belum terhubung':'Decoder not connected',
@@ -1956,13 +2027,12 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
  const patterns=[
   ['^Kualifikasi ([0-9]+)$','Qualifying {1}'],
   ['^Kelas ([0-9]+)$','Class {1}'],
-  ['^Kokoro siap · 1 voice$','Kokoro ready · 1 voice'],
-  ['^Kokoro siap · ([0-9]+) voice$','Kokoro ready · {1} voices'],
+  ['^Supertonic siap · 1 suara$','Supertonic ready · 1 voice'],
+  ['^Supertonic siap · ([0-9]+) suara$','Supertonic ready · {1} voices'],
   ['^Menerima data passing \\(([0-9]+) terbaca\\)$','Receiving passing data ({1} read)'],
   ['^Lap tersimpan · (.+)$','Saved laps · {1}'],
   ['^Gagal: (.+)$','Failed: {?1}'],
-  ['^Kokoro gagal dimuat: (.+)$','Kokoro failed to load: {1}'],
-  ['^Gagal menyiapkan aset Kokoro bawaan: (.+)$','Failed to prepare bundled Kokoro assets: {1}'],
+  ['^Supertonic gagal dimuat: (.+)$','Supertonic failed to load: {1}'],
   ['^([0-9]+) sesi$','{1} sessions'],
   ['^([0-9]+) tersimpan$','{1} saved'],
   ['^([0-9]+ sesi) · ([0-9]+ tersimpan)$','{?1} · {?2}'],
@@ -2005,10 +2075,9 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
   '12 Okt 2026':'12 Oct 2026',
   '25 Des 2026':'25 Dec 2026',
   '17 Agustus 2026':'17 Agustus 2026',
-  'Kokoro siap · 2 voice':'Kokoro ready · 2 voices',
+  'Supertonic siap · 2 suara':'Supertonic ready · 2 voices',
   'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
-  'Gagal: Kokoro gagal dimuat: boom':'Failed: Kokoro failed to load: boom',
-  'Gagal menyiapkan aset Kokoro bawaan: disk penuh':'Failed to prepare bundled Kokoro assets: disk penuh',
+  'Gagal: Supertonic gagal dimuat: boom':'Failed: Supertonic failed to load: boom',
   'Menerima data passing (5 terbaca)':'Receiving passing data (5 read)',
   'Lap tersimpan · Budi':'Saved laps · Budi',
   '3 sesi · 1 tersimpan':'3 sessions · 1 saved',
@@ -2035,21 +2104,29 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
  assert.equal(h.i18n.translate('Kelas 2: Nama Event maksimal 120 karakter'),'Kelas 2: Nama Event maksimal 120 karakter');
  assert.equal(h.i18n.translate('17 Agu 2026'),'17 Agu 2026');
 });
-test('i18n translates Kokoro and shared sound status and error strings',()=>{
+test('i18n translates Supertonic and shared sound status and error strings',()=>{
  const h=i18nHarness();
  h.i18n.setTables('en',{
-  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
-  'Kokoro belum siap':'Kokoro is not ready yet',
-  'Kokoro siap dipakai':'Kokoro is ready to use',
-  'Belum ada voice Kokoro':'No Kokoro voices yet',
-  'Bahasa TTS hanya mendukung bahasa Inggris (en-US)':'TTS language only supports English (en-US)',
-  'Voice Kokoro tidak ditemukan':'Kokoro voice not found',
-  'Kokoro tidak menghasilkan audio WAV yang valid':'Kokoro did not produce valid WAV audio',
-  'Mesin Kokoro belum terpasang':'The Kokoro engine is not installed yet',
-  'Model Kokoro belum tersedia':'Kokoro model is not available yet',
-  'File voice Kokoro belum tersedia':'Kokoro voice file is not available yet',
-  'Kokoro gagal':'Kokoro failed',
-  'Kokoro audio kosong':'Kokoro audio is empty',
+  'Status Supertonic tidak tersedia':'Supertonic status is unavailable',
+  'Supertonic belum siap':'Supertonic is not ready yet',
+  'Supertonic siap dipakai':'Supertonic is ready to use',
+  'Belum ada suara Supertonic':'No Supertonic voices yet',
+  'Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan Inggris (en-US)':'TTS language only supports Indonesian (id-ID) and English (en-US)',
+  'Suara Supertonic tidak ditemukan':'Supertonic voice not found',
+  'Supertonic tidak menghasilkan audio WAV yang valid':'Supertonic did not produce valid WAV audio',
+  'Mesin Supertonic belum terpasang':'The Supertonic engine is not installed yet',
+  'Model Supertonic belum tersedia':'Supertonic model is not available yet',
+  'File suara Supertonic belum tersedia':'Supertonic voice file is not available yet',
+  'Supertonic gagal':'Supertonic failed',
+  'Supertonic gagal dimuat':'Supertonic failed to load',
+  'Supertonic gagal membuat suara':'Supertonic failed to generate speech',
+  'Supertonic audio kosong':'Supertonic audio is empty',
+  'Indonesia (id-ID)':'Indonesian (id-ID)',
+  'English (en-US)':'English (en-US)',
+  'Wanita 1':'Female 1',
+  'Wanita 5':'Female 5',
+  'Pria 1':'Male 1',
+  'Pria 5':'Male 5',
   'Teks TTS kosong':'TTS text is empty',
   'Teks TTS terlalu panjang':'TTS text is too long',
   'Tes':'Test',
@@ -2060,27 +2137,34 @@ test('i18n translates Kokoro and shared sound status and error strings',()=>{
   'Waktu latihan habis':'Practice time is up',
   'Nilai pengaturan tidak valid':'Invalid settings value'
  },[
-  ['^Kokoro siap · 1 voice$','Kokoro ready · 1 voice'],
-  ['^Kokoro siap · ([0-9]+) voice$','Kokoro ready · {1} voices'],
+  ['^Supertonic siap · 1 suara$','Supertonic ready · 1 voice'],
+  ['^Supertonic siap · ([0-9]+) suara$','Supertonic ready · {1} voices'],
   ['^Gagal: (.+)$','Failed: {?1}'],
-  ['^Kokoro gagal dimuat: (.+)$','Kokoro failed to load: {1}'],
-  ['^Kokoro gagal membuat suara: (.+)$','Kokoro failed to generate speech: {1}'],
-  ['^Gagal menyiapkan aset Kokoro bawaan: (.+)$','Failed to prepare bundled Kokoro assets: {1}'],
+  ['^Supertonic gagal dimuat: (.+)$','Supertonic failed to load: {1}'],
+  ['^Supertonic gagal membuat suara: (.+)$','Supertonic failed to generate speech: {1}'],
   ['^Unggah gagal \\(([0-9]+)\\)$','Upload failed ({1})']
  ]);
  const expected={
-  'Status Kokoro tidak tersedia':'Kokoro status is unavailable',
-  'Kokoro belum siap':'Kokoro is not ready yet',
-  'Kokoro siap dipakai':'Kokoro is ready to use',
-  'Belum ada voice Kokoro':'No Kokoro voices yet',
-  'Bahasa TTS hanya mendukung bahasa Inggris (en-US)':'TTS language only supports English (en-US)',
-  'Voice Kokoro tidak ditemukan':'Kokoro voice not found',
-  'Kokoro tidak menghasilkan audio WAV yang valid':'Kokoro did not produce valid WAV audio',
-  'Mesin Kokoro belum terpasang':'The Kokoro engine is not installed yet',
-  'Model Kokoro belum tersedia':'Kokoro model is not available yet',
-  'File voice Kokoro belum tersedia':'Kokoro voice file is not available yet',
-  'Kokoro gagal':'Kokoro failed',
-  'Kokoro audio kosong':'Kokoro audio is empty',
+  'Status Supertonic tidak tersedia':'Supertonic status is unavailable',
+  'Supertonic belum siap':'Supertonic is not ready yet',
+  'Supertonic siap dipakai':'Supertonic is ready to use',
+  'Belum ada suara Supertonic':'No Supertonic voices yet',
+  'Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan Inggris (en-US)':'TTS language only supports Indonesian (id-ID) and English (en-US)',
+  'Suara Supertonic tidak ditemukan':'Supertonic voice not found',
+  'Supertonic tidak menghasilkan audio WAV yang valid':'Supertonic did not produce valid WAV audio',
+  'Mesin Supertonic belum terpasang':'The Supertonic engine is not installed yet',
+  'Model Supertonic belum tersedia':'Supertonic model is not available yet',
+  'File suara Supertonic belum tersedia':'Supertonic voice file is not available yet',
+  'Supertonic gagal':'Supertonic failed',
+  'Supertonic gagal dimuat':'Supertonic failed to load',
+  'Supertonic gagal membuat suara':'Supertonic failed to generate speech',
+  'Supertonic audio kosong':'Supertonic audio is empty',
+  'Indonesia (id-ID)':'Indonesian (id-ID)',
+  'English (en-US)':'English (en-US)',
+  'Wanita 1':'Female 1',
+  'Wanita 5':'Female 5',
+  'Pria 1':'Male 1',
+  'Pria 5':'Male 5',
   'Teks TTS kosong':'TTS text is empty',
   'Teks TTS terlalu panjang':'TTS text is too long',
   'Tes':'Test',
@@ -2090,20 +2174,19 @@ test('i18n translates Kokoro and shared sound status and error strings',()=>{
   'Tes suara YurLaps':'YurLaps sound test',
   'Waktu latihan habis':'Practice time is up',
   'Nilai pengaturan tidak valid':'Invalid settings value',
-  'Kokoro siap · 1 voice':'Kokoro ready · 1 voice',
-  'Kokoro siap · 2 voice':'Kokoro ready · 2 voices',
-  'Kokoro siap · 6 voice':'Kokoro ready · 6 voices',
-  'Kokoro gagal dimuat: boom':'Kokoro failed to load: boom',
-  'Kokoro gagal membuat suara: boom':'Kokoro failed to generate speech: boom',
-  'Gagal: Kokoro gagal dimuat: boom':'Failed: Kokoro failed to load: boom',
-  'Gagal: Mesin Kokoro belum terpasang':'Failed: The Kokoro engine is not installed yet',
+  'Supertonic siap · 1 suara':'Supertonic ready · 1 voice',
+  'Supertonic siap · 2 suara':'Supertonic ready · 2 voices',
+  'Supertonic siap · 10 suara':'Supertonic ready · 10 voices',
+  'Supertonic gagal dimuat: boom':'Supertonic failed to load: boom',
+  'Supertonic gagal membuat suara: boom':'Supertonic failed to generate speech: boom',
+  'Gagal: Supertonic gagal dimuat: boom':'Failed: Supertonic failed to load: boom',
+  'Gagal: Mesin Supertonic belum terpasang':'Failed: The Supertonic engine is not installed yet',
   'Gagal: Layanan lokal tidak tersedia':'Failed: Local service is unavailable',
-  'Gagal menyiapkan aset Kokoro bawaan: disk penuh':'Failed to prepare bundled Kokoro assets: disk penuh',
   'Unggah gagal (500)':'Upload failed (500)'
  };
  for(const [source,translated] of Object.entries(expected)){
   assert.equal(h.i18n.translate(source),translated,source);
-  assert.doesNotMatch(translated,/\b(Gagal|Unggah|Layanan|Kokoro siap|Belum ada|Teks TTS|Mesin Kokoro|Model Kokoro|File voice|Nilai pengaturan|tidak valid|harus)\b/,source);
+  assert.doesNotMatch(translated,/\b(Gagal|Unggah|Layanan|Supertonic siap|Belum ada|Teks TTS|Mesin Supertonic|Model Supertonic|File suara|Nilai pengaturan|tidak valid|harus)\b/,source);
  }
 });
 test('i18n translates Decoder and Event Sesi drilldown and stage strings',()=>{

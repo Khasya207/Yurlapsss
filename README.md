@@ -1,12 +1,13 @@
-# YurLaps 1.0.3
+# YurLaps 1.0.4
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
 menyinkronkannya ke website YurLaps.
 Target installer: Windows 10/11 x64. Source Python juga dapat dijalankan sebagai
 server web lokal; dukungan hardware ARM memerlukan build dan pengujian tersendiri.
-Panduan appliance offline Orange Pi 4 Pro (backend + Chromium kiosk + Kokoro TTS
-English-only): [docs/ORANGE-PI-4-PRO.md](docs/ORANGE-PI-4-PRO.md).
+Panduan appliance offline Orange Pi 4 Pro (backend + Chromium kiosk + Supertonic 3
+TTS Indonesia/Inggris) ada di [docs/ORANGE-PI-4-PRO.md](docs/ORANGE-PI-4-PRO.md);
+dukungan ARM64 masih ditunda dan belum diverifikasi.
 
 ## Paket yang benar
 
@@ -16,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.3.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.4.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -44,14 +45,16 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   status gain, diagnostik perangkat, status koneksi yang jujur (aktif hanya
   setelah decoder benar-benar mengirim data), dan passing log.
 - **Suara**: lima tombol tes terpisah (beep passing, beep diabaikan, countdown,
-  horn, pengumuman TTS); Kokoro TTS lokal offline berbahasa Inggris (`en-US`)
-  dengan enam voice bawaan (Heart, Bella, Michael, Adam, Emma, George), posisi
-  Grid, lap, last lap, finish, best lap global, waktu habis, dan sisa waktu
-  5 menit/1 menit/30 detik/10 detik. Build Windows menyertakan runtime Kokoro
-  dan aset model/voice bawaan; bila runtime gagal atau tidak tersedia (mis.
-  source non-Windows tanpa Kokoro), aplikasi memakai suara browser berbahasa
-  Inggris sebagai cadangan terakhir. Bahasa antarmuka dan pengaturan TTS tetap
-  terpisah.
+  horn, pengumuman TTS); Supertonic 3 TTS lokal offline untuk bahasa Indonesia
+  (`id-ID`) dan Inggris (`en-US`) dengan sepuluh suara bawaan (`F1`–`F5` wanita
+  dan `M1`–`M5` pria). Pilihan suara tidak bergantung pada bahasa TTS dan
+  seluruh pengumuman (termasuk countdown, lap, best lap, posisi, sisa waktu,
+  finish, dan hasil) mengikuti bahasa TTS yang dipilih. Build Windows
+  menyertakan runtime Supertonic 3 dan 17 aset model/suara terpin; bila runtime
+  atau aset tidak tersedia/gagal (mis. source non-Windows tanpa Supertonic),
+  aplikasi hanya memakai cadangan suara browser dengan locale yang sama.
+  Bahasa antarmuka dan pengaturan TTS tetap terpisah, dan tidak ada teks atau
+  suara yang dikirim ke internet.
 
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
@@ -207,10 +210,14 @@ untuk kontrak sinkronisasi, dan
 final. File tersebut harus diterapkan pada proyek Supabase yang digunakan;
 keberadaan file dalam paket tidak berarti migration sudah dijalankan di server.
 
-Installer Electron membaca rilis dari `https://www.yurlaps.com/releases/`.
-Pembaruan diunduh dari domain website, lalu dipasang dengan restart tanpa
-uninstall. Gunakan menu Pembaruan. Source/browser mode tidak memasang update
-Windows. Rilis baru baru tersedia setelah build dan publikasi berhasil.
+Installer Electron membaca rilis dari `https://www.yurlaps.com/releases/`
+(`latest.yml`/`manifest.json` tetap di domain website). Berkas installer dan
+blockmap diunggah ke Cloudflare R2 sehingga URL unduhan di manifest menunjuk ke
+R2, bukan GitHub; lihat [docs/DEPLOY-CLOUDFLARE-R2.md](docs/DEPLOY-CLOUDFLARE-R2.md).
+Pembaruan diunduh dari tautan rilis tersebut lalu dipasang dengan restart tanpa
+uninstall. Diperlukan secrets CI Cloudflare R2 dan Supabase service-role.
+Gunakan menu Pembaruan. Source/browser mode tidak memasang update Windows.
+Rilis baru baru tersedia setelah build dan publikasi berhasil.
 
 ## Menjalankan source
 
@@ -224,15 +231,18 @@ python3 -m venv .venv
 .venv/bin/python -m app --web --host 0.0.0.0 --port 8080 --no-browser
 ```
 
-Build Windows menyertakan runtime `kokoro-onnx` (dipin di `requirements.txt`
-dengan marker `sys_platform == "win32"`) dan aset `kokoro-v1.0.int8.onnx` serta
-`voices-v1.0.bin` yang diunduh dan diverifikasi SHA-256 oleh
-`tools/fetch_tts_assets.py` sebelum PyInstaller. Kedua berkas aset tidak
-disimpan di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
+Build Windows menyertakan runtime Supertonic 3 (`supertonic==1.3.1` beserta
+`onnxruntime`, `numpy`, `soundfile`, `huggingface-hub`, dan dependensi
+transitifnya yang dipin di `requirements.txt` dengan marker
+`sys_platform == "win32"` untuk Python ≥3.12) serta 17 aset model/suara
+(`LICENSE`, enam berkas `onnx/`, dan sepuluh `voice_styles/*.json`) yang diunduh
+dan diverifikasi ukuran + SHA-256 dari revisi Hugging Face terpin oleh
+`tools/fetch_tts_assets.py` sebelum PyInstaller. Aset tersebut tidak disimpan
+di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
 Untuk source non-Windows (mis. appliance Orange Pi), pasang runtime dan aset
-Kokoro secara manual; tanpa runtime/aset tersebut pengumuman memakai fallback
-suara browser berbahasa Inggris dan tidak ada teks atau suara yang dikirim ke
-internet.
+Supertonic secara manual; tanpa runtime/aset tersebut pengumuman hanya memakai
+fallback suara browser dengan locale yang sama (`id-ID`/`en-US`) dan tidak ada
+teks atau suara yang dikirim ke internet.
 
 Buka `http://IP-KOMPUTER:8080` dari LAN. Untuk desktop source di Windows,
 `python run_stintlab.py` membuka UI melalui Edge/Chrome mode aplikasi. Argumen

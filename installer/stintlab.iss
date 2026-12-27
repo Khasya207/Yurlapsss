@@ -22,7 +22,7 @@
 ; ===========================================================================
 
 #define AppName "YurLaps"
-#define AppVersion "1.0.3"
+#define AppVersion "1.0.4"
 #define AppPublisher "YurLaps"
 #define AppExeName "YurLaps.exe"
 

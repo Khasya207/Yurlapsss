@@ -1490,13 +1490,13 @@ def make_handler(ctx: AppContext):
                 cfg.save()
                 return self._json({"ok": True, "file": "custom", "url": "/api/sound/horn"})
 
-            # ---------------- Kokoro TTS (local, offline, English) ----------------
+            # ---------------- Supertonic TTS (local, offline) ----------------
             if path.startswith("/api/tts/"):
                 from . import tts
                 if path == "/api/tts/synthesize":
                     text_value = str(data.get("text") or "")
                     language = data.get("language") or getattr(
-                        cfg, "tts_language", "en-US")
+                        cfg, "tts_language", "id-ID")
                     voice_id = str(data.get("voice") or "").strip() or None
                     try:
                         canonical = tts.parse_tts_language(language)
@@ -1510,7 +1510,7 @@ def make_handler(ctx: AppContext):
                         message = str(exc)
                         unavailable = ("belum terpasang" in message
                                        or "belum tersedia" in message
-                                       or "Kokoro gagal" in message
+                                       or "Supertonic gagal" in message
                                        or "tidak menghasilkan audio" in message)
                         return self._err(503 if unavailable else 400, message)
                     return self._send(200, wav, "audio/wav",
@@ -3479,7 +3479,7 @@ def make_handler(ctx: AppContext):
                 import math
                 updates = {}
                 ranges = {"idle_split_seconds": (1, 86400), "beep_volume": (0, 1), "beep_duration_ms": (20, 300),
-                          "tts_rate": (.5, 2), "announce_best_lap_every": (1, 10000),
+                          "tts_rate": (.7, 2), "announce_best_lap_every": (1, 10000),
                           "decoder_gain": (0, 49.6)}
                 modes = {"announce_position_mode": ("off", "passing", "changed"),
                          "announce_best_lap_mode": ("off", "interval", "immediate"),
@@ -3494,7 +3494,7 @@ def make_handler(ctx: AppContext):
                             try:
                                 value = tts_engine.get_voice(str(value or ""))["id"]
                             except tts_engine.TTSError:
-                                raise ValueError("Voice Kokoro tidak ditemukan")
+                                raise ValueError("Suara Supertonic tidak ditemukan")
                             updates[key] = value
                             continue
                         if key == "tts_language":

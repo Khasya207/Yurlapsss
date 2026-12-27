@@ -9,7 +9,7 @@
 #   YURLAPS_DATA_DIR=/var/lib/yurlaps
 #   YURLAPS_VENV_DIR=/opt/yurlaps/.venv
 #   YURLAPS_PORT=8080
-# Aset Kokoro tidak diunduh otomatis; lihat ORANGE-PI-4-PRO.md
+# Aset Supertonic 3 tidak diunduh otomatis; lihat ORANGE-PI-4-PRO.md
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -83,7 +83,7 @@ mkdir -p "$APP_DIR/bin"
 
 echo "[4/8] Folder data, suara, dan konfigurasi offline awal"
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 \
-  "$DATA_DIR" "$DATA_DIR/tts" "$DATA_DIR/tts/kokoro" "$DATA_DIR/tts/cache" \
+  "$DATA_DIR" "$DATA_DIR/tts" "$DATA_DIR/tts/supertonic" "$DATA_DIR/tts/cache" \
   "$DATA_DIR/bin" "$DATA_DIR/sounds"
 chown -R "$SERVICE_USER:$SERVICE_GROUP" "$APP_DIR" "$DATA_DIR"
 if [[ ! -f "$DATA_DIR/config.json" ]]; then

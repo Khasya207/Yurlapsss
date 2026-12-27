@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.3 (Electron)
-DIBUAT      : 2026-12-26
+PAKET       : 1.0.4 (Electron)
+DIBUAT      : 2026-12-27
 PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
@@ -13,6 +13,33 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.4
+---------------------
+* Mesin TTS lokal diganti ke Supertonic 3 (paket resmi `supertonic==1.3.1`
+  + ONNX Runtime) untuk bahasa Indonesia (`id-ID`) dan Inggris (`en-US`).
+  Bahasa lain ditolak; `tts_language` lama yang valid tetap dipertahankan,
+  nilai tidak valid menjadi `id-ID`.
+* Sepuluh suara bawaan Supertonic 3 (F1–F5 wanita, M1–M5 pria) dapat dipilih
+  bebas dari bahasa TTS. Katalog, default `M1`, dan `tts_rate` dibatasi
+  0.7–2.0. Konfigurasi lama dimigrasi sekali: `tts_voice_map` dihapus dan ID
+  suara Piper/Kokoro/asing jatuh ke `M1`; konfigurasi v1.0.3 berbahasa
+  `en-US` tetap berbahasa Inggris.
+* Semua pengumuman suara (countdown, lap, best lap, posisi, sisa waktu,
+  finish, hasil) dilokalkan mengikuti bahasa TTS, bukan hanya label menu.
+  Bila runtime/aset Supertonic gagal atau tidak tersedia, UI hanya memakai
+  cadangan suara browser dengan locale yang sama.
+* Build Windows mengunduh dan memeriksa ukuran + SHA-256 atas 17 aset
+  Supertonic 3 yang dipin ke revisi Hugging Face
+  `724fb5abbf5502583fb520898d45929e62f02c0b` lewat
+  `tools/fetch_tts_assets.py`, membundelnya ke `YurLapsEngine.exe`, lalu
+  menjalankan `tools/smoke_supertonic.py` di mesin hasil build. Aset model
+  tidak disimpan di repo. Smoke test Kokoro lama diganti smoke Supertonic.
+* Publikasi rilis mengunggah installer dan blockmap ke Cloudflare R2;
+  `latest.yml` dan `manifest.json` tetap di `https://www.yurlaps.com/releases/`
+  dan menunjuk URL R2, bukan GitHub. Perilaku v1.0.3 tetap dipertahankan:
+  sinyal fisik dB, login lokal aman, detail lap Event, `decoder-v0.2.1`, dan
+  lima tombol tes suara terpisah.
 
 Yang berubah di 1.0.3
 ---------------------
@@ -109,19 +136,19 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.3-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.4-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.3-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.4-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.3-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-1.0.4-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.3-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.4-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.3-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-1.0.4-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

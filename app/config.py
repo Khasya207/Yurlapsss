@@ -13,7 +13,7 @@ from pathlib import Path
 
 APP_NAME = "YurLaps"
 LEGACY_APP_NAME = "StintLab"   # folder data lama (0.2.x) → dimigrasikan otomatis
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 
 
 def default_data_dir() -> Path:
@@ -144,8 +144,8 @@ class Config:
     announce_time_up: bool = True
     announce_remaining_scope: str = "off"  # off / first / all
     tts_rate: float = 1.0
-    tts_voice: str = "af_heart"
-    tts_language: str = "en-US"
+    tts_voice: str = "M1"
+    tts_language: str = "id-ID"
 
     # --- antarmuka ---------------------------------------------------------
     ui_language: str = "id"          # id | en (TTS language stays separate)
@@ -294,13 +294,15 @@ class Config:
         return cfg
 
     def _migrate_tts(self, raw: dict) -> None:
-        """Migrate legacy Piper TTS settings to English-only Kokoro.
+        """Migrate legacy Piper/Kokoro TTS settings to Supertonic 3.
 
-        Old configs may contain ``tts_voice_map``, Piper voice file names in
-        ``tts_voice``, and ``id-ID`` in ``tts_language``.  Normalise them and
-        persist once so the removed keys disappear from ``config.json``.
+        Old configs may contain ``tts_voice_map``, Piper/Kokoro voice ids in
+        ``tts_voice``, invalid ``tts_language`` values, and an out-of-range
+        ``tts_rate``.  Normalise them and persist once so the removed keys
+        disappear from ``config.json``.
         """
-        from .tts import DEFAULT_VOICE, TTSError, get_voice, normalize_tts_language
+        from .tts import (DEFAULT_VOICE, TTSError, _clamp_rate, get_voice,
+                          normalize_tts_language)
         changed = False
         if "tts_voice_map" in raw:
             changed = True
@@ -315,6 +317,10 @@ class Config:
             voice_id = DEFAULT_VOICE
         if self.tts_voice != voice_id:
             self.tts_voice = voice_id
+            changed = True
+        rate = float(_clamp_rate(self.tts_rate))
+        if not isinstance(self.tts_rate, float) or self.tts_rate != rate:
+            self.tts_rate = rate
             changed = True
         if changed:
             self.save()
