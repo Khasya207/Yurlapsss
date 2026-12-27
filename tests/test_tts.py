@@ -1,6 +1,7 @@
 """Local offline Supertonic 3 TTS runtime, catalog, settings, and HTTP API."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -330,6 +331,41 @@ class TTSCoreTests(unittest.TestCase):
                          "vector_estimator.onnx")
         self.assertEqual(tts.voices_path(), tts.assets_dir() / "voice_styles" /
                          "M1.json")
+
+    def test_runtime_trace_is_opt_in_and_reports_engine_and_synthesis_stages(self):
+        write_assets(tts.assets_dir())
+        module = type("FakeModule", (), {"TTS": FakeSupertonic})
+        FakeSupertonic.result = ([0.0, 0.5, -0.5], 0.25)
+
+        def synthesize_once():
+            with patch.object(tts.importlib.util, "find_spec",
+                              return_value=object()), \
+                    patch.object(tts.importlib, "import_module",
+                                 return_value=module):
+                return tts._synthesize_uncached("Halo", "M1", 1.0, "id-ID")
+
+        trace = io.StringIO()
+        with patch.dict(os.environ, {"YURLAPS_TTS_TRACE": "1"}):
+            with contextlib.redirect_stderr(trace):
+                data = synthesize_once()
+        self.assertEqual(data[:4], b"RIFF")
+        lines = trace.getvalue()
+        for stage in ("sintesis mulai", "impor supertonic mulai",
+                      "impor supertonic selesai", "inisialisasi TTS mulai",
+                      "inisialisasi TTS selesai", "gaya suara mulai",
+                      "gaya suara siap", "engine.synthesize mulai",
+                      "engine.synthesize selesai", "konversi WAV mulai",
+                      "konversi WAV selesai"):
+            self.assertIn(stage, lines)
+        self.assertIn("voice=M1", lines)
+        self.assertIn("lang=id-ID", lines)
+
+        tts._reset_runtime_for_tests()
+        quiet = io.StringIO()
+        with patch.dict(os.environ, {"YURLAPS_TTS_TRACE": "0"}):
+            with contextlib.redirect_stderr(quiet):
+                synthesize_once()
+        self.assertEqual(quiet.getvalue(), "")
 
     def test_engine_reloads_when_asset_mtime_changes(self):
         write_assets(tts.assets_dir())

@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import threading
+import time
 import uuid
 import wave
 from pathlib import Path
@@ -80,10 +81,53 @@ _RUNTIME_CACHE: Optional[dict] = None
 _ENGINE_LOCK = threading.Lock()
 _ENGINE: Any = None
 _ENGINE_KEY: Optional[tuple] = None
+_TRACE_STARTED = time.monotonic()
 
 
 class TTSError(ValueError):
     """Safe, operator-facing TTS error (translated by the API layer)."""
+
+
+# --------------------------------------------------------------------------
+# Optional runtime trace (hidden behind YURLAPS_TTS_TRACE=1 for CI/debugging)
+# --------------------------------------------------------------------------
+def _trace_enabled() -> bool:
+    return (os.environ.get("YURLAPS_TTS_TRACE") or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _trace(stage: str, detail: str = "") -> None:
+    """Write one gated progress line to stderr without changing behavior."""
+    if not _trace_enabled():
+        return
+    try:
+        elapsed = time.monotonic() - _TRACE_STARTED
+        line = f"[tts +{elapsed:.2f}s] {stage}"
+        if detail:
+            line += ": " + detail
+        print(line, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def _engine_versions(module: Any) -> str:
+    """Describe loaded SDK/ORT versions for trace output (no extra imports)."""
+    try:
+        parts = ["supertonic=" + str(getattr(module, "__version__", "?"))]
+        onnxruntime = sys.modules.get("onnxruntime")
+        if onnxruntime is None:
+            parts.append("onnxruntime=tidak termuat")
+        else:
+            parts.append("onnxruntime=" +
+                         str(getattr(onnxruntime, "__version__", "?")))
+            try:
+                providers = ",".join(onnxruntime.get_available_providers())
+            except Exception:
+                providers = "?"
+            parts.append("providers=[" + providers + "]")
+        return " ".join(parts)
+    except Exception:
+        return "versi tidak diketahui"
 
 
 # --------------------------------------------------------------------------
@@ -278,6 +322,7 @@ def _reset_runtime_for_tests() -> None:
 def _load_engine() -> Any:
     """Import ``supertonic`` and lazily construct ``TTS(model_dir=...)``."""
     global _ENGINE, _ENGINE_KEY
+    _trace("memuat engine")
     with _ENGINE_LOCK:
         folder = assets_dir()
         if not _module_installed():
@@ -295,17 +340,25 @@ def _load_engine() -> Any:
         except OSError:
             raise TTSError("Model Supertonic belum tersedia")
         if _ENGINE is not None and _ENGINE_KEY == key:
+            _trace("engine memakai cache", str(folder))
             return _ENGINE
         try:
+            _trace("impor supertonic mulai")
             module = importlib.import_module(SUPERTONIC_MODULE)
+            _trace("impor supertonic selesai", _engine_versions(module))
             engine_cls = getattr(module, "TTS", None)
             if engine_cls is None:
                 raise TTSError("Mesin Supertonic belum terpasang")
+            _trace("inisialisasi TTS mulai",
+                   f"model={SUPERTONIC_MODEL} dir={folder}")
             engine = engine_cls(model=SUPERTONIC_MODEL, model_dir=str(folder),
                                 auto_download=False)
+            _trace("inisialisasi TTS selesai")
         except TTSError:
             raise
         except Exception as exc:
+            _trace("engine gagal dimuat",
+                   f"{type(exc).__name__}: {str(exc)[:200]}")
             raise TTSError("Supertonic gagal dimuat: " + str(exc)[:200])
         _ENGINE = engine
         _ENGINE_KEY = key
@@ -369,19 +422,35 @@ def _samples_to_wav(samples: Any, sample_rate: Any) -> bytes:
 
 def _synthesize_uncached(text: str, voice_id: str, rate: float,
                          language: str = TTS_LANGUAGE) -> bytes:
+    _trace("sintesis mulai",
+           f"voice={voice_id} lang={language} rate={rate} "
+           f"chars={len(text) if isinstance(text, str) else '?'}")
     engine = _load_engine()
     speed = _clamp_rate(rate)
     lang = sdk_language(language)
     try:
+        _trace("gaya suara mulai", voice_id)
         style = engine.get_voice_style(voice_id)
+        _trace("gaya suara siap", voice_id)
+        _trace("engine.synthesize mulai",
+               f"lang={lang} steps={SUPERTONIC_TOTAL_STEPS} speed={speed:.2f}")
         result = engine.synthesize(
             text, voice_style=style, total_steps=SUPERTONIC_TOTAL_STEPS,
             speed=speed, lang=lang)
+        _trace("engine.synthesize selesai",
+               f"hasil={type(result).__name__}")
     except Exception as exc:
+        _trace("sintesis gagal",
+               f"{type(exc).__name__}: {str(exc)[:200]}")
         raise TTSError("Supertonic gagal membuat suara: " + str(exc)[:200])
     if not isinstance(result, (tuple, list)) or len(result) < 2:
+        _trace("hasil sintesis tidak valid")
         raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
-    return _samples_to_wav(result[0], getattr(engine, "sample_rate", None))
+    _trace("konversi WAV mulai",
+           f"sample_rate={getattr(engine, 'sample_rate', None)!r}")
+    data = _samples_to_wav(result[0], getattr(engine, "sample_rate", None))
+    _trace("konversi WAV selesai", f"bytes={len(data)}")
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -446,6 +515,7 @@ def synthesize(text: str, voice_id: Optional[str] = None,
         try:
             data = target.read_bytes()
             if _valid_wav(data):
+                _trace("cache WAV dipakai", target.name)
                 return data
         except OSError:
             pass
@@ -454,9 +524,12 @@ def synthesize(text: str, voice_id: Optional[str] = None,
             try:
                 data = target.read_bytes()
                 if _valid_wav(data):
+                    _trace("cache WAV dipakai", target.name)
                     return data
             except OSError:
                 pass
+        _trace("menyiapkan sintesis",
+               f"voice={voice['id']} lang={canonical} rate={rate_value:.2f}")
         data = _synthesize_uncached(text, voice["id"], rate_value, canonical)
         if not _valid_wav(data):
             raise TTSError("Supertonic tidak menghasilkan audio WAV yang valid")
@@ -464,6 +537,7 @@ def synthesize(text: str, voice_id: Optional[str] = None,
         tmp.write_bytes(data)
         tmp.replace(target)
         _prune_cache()
+        _trace("cache WAV disimpan", target.name)
         return data
 
 
@@ -474,6 +548,8 @@ def synthesize_for_language(text: str, cfg: Any,
     chosen = voice_id or selected_voice_id(cfg)
     voice = get_voice(chosen)
     rate = _clamp_rate(getattr(cfg, "tts_rate", 1.0))
+    _trace("permintaan sintesis",
+           f"voice={voice['id']} lang={canonical} rate={rate:.2f}")
     data = synthesize(text, voice["id"], rate, canonical)
     return data, voice
 

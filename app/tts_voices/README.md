@@ -65,8 +65,14 @@ menguji sintesis Supertonic nyata (Indonesia `M1` dan Inggris `F1`) di mesin
 hasil build.
 
 Paket Python dipin di `requirements.txt` dengan penanda platform Windows:
-`supertonic==1.3.1`, `onnxruntime==1.32.0`, `numpy==2.5.5`,
+`supertonic==1.3.1`, `onnxruntime==1.21.1`, `numpy==2.5.5`,
 `soundfile==0.14.0`, `huggingface-hub==2.8.0`, dan dependensi transitifnya.
+
+`onnxruntime` dipin ke `1.21.1`, rilis terakhir sebelum auto-EP 1.22
+memperkenalkan device discovery Windows (SETUPAPI/DXGI). Permintaan sintesis
+dengan `onnxruntime==1.32.0` tidak selesai sampai timeout di runner CI Windows
+tanpa layar; model Supertonic 3 sendiri memakai opset ONNX 19 yang didukung
+1.21.1.
 
 ## Lokasi saat aplikasi berjalan
 
@@ -79,6 +85,9 @@ pengguna. Untuk pengembangan, variabel lingkungan berikut tersedia:
 - `YURLAPS_TTS_DIR` — folder data TTS (default `tts/` di folder data
   aplikasi); aset cadangan di `tts/supertonic/`.
 - `YURLAPS_TTS_CACHE` — folder cache WAV (default `tts/cache/`).
+- `YURLAPS_TTS_TRACE` — isi `1` untuk menulis tahapan runtime TTS (impor,
+  inisialisasi, sintesis, konversi WAV) ke stderr; dipakai smoke test CI dan
+  nonaktif secara default.
 
 ## Lisensi dan atribusi
 

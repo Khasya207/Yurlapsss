@@ -6,8 +6,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
 from unittest.mock import patch
@@ -201,17 +203,29 @@ class TtsPackagingContractTests(unittest.TestCase):
                  if line.strip() and not line.strip().startswith("#")]
         wanted = {
             "supertonic": "1.3.1",
-            "onnxruntime": "1.32.0",
+            # ONNX Runtime 1.22+ enables Windows auto-EP device discovery
+            # (DXGI/SetupAPI); 1.32.0 hung inside /api/tts/synthesize on the
+            # headless CI runner. Keep the pre-1.22 stack that still runs
+            # Supertonic 3's opset-19 models.
+            "onnxruntime": "1.21.1",
             "numpy": "2.5.5",
             "soundfile": "0.14.0",
             "huggingface-hub": "2.8.0",
         }
-        for package, version in wanted.items():
+        transitive = {
+            "coloredlogs": "15.0.1",
+            "humanfriendly": "10.1",
+            "mpmath": "1.3.0",
+            "pyreadline3": "5.0.5",
+            "sympy": "1.14.0",
+        }
+        for package, version in {**wanted, **transitive}.items():
             match = [line for line in lines
                      if line.startswith(f"{package}=={version} ;")]
             self.assertEqual(len(match), 1, package)
             self.assertIn('sys_platform == "win32"', match[0])
             self.assertIn('python_version >= "3.12"', match[0])
+        self.assertNotIn("onnxruntime==1.32.0", text)
         for old in ("kokoro-onnx", "phonemizer", "espeakng-loader"):
             self.assertNotIn(old, text.lower())
         self.assertIn("pyzmq==27.2.0", lines)
@@ -276,6 +290,8 @@ class TtsPackagingContractTests(unittest.TestCase):
             "--verify-only",
             "tools/smoke_supertonic.py",
             "supertonic==1.3.1",
+            "onnxruntime==1.21.1",
+            "YURLAPS_TTS_TRACE",
             "BigScience Open RAIL-M",
             "YURLAPS_TTS_ASSETS",
         ):
@@ -340,6 +356,61 @@ class SmokeHelperTests(unittest.TestCase):
         if argv[0] == "/fake/python":
             self.assertEqual(argv[1:], ["-m", "app", "--electron"])
             self.assertEqual(cwd, str(ROOT))
+
+    def test_engine_env_strips_overrides_and_enables_trace(self):
+        with patch.dict(os.environ, {
+            "YURLAPS_TTS_ASSETS": "/override/assets",
+            "YURLAPS_TTS_BUNDLED": "/override/bundled",
+            "YURLAPS_TTS_DIR": "/override/dir",
+            "YURLAPS_TTS_CACHE": "/override/cache",
+            "YURLAPS_TTS_TRACE": "0",
+        }, clear=False):
+            env = smoke.engine_env("/tmp/yurlaps-smoke-data")
+        self.assertEqual(env["YURLAPS_DATA"], "/tmp/yurlaps-smoke-data")
+        self.assertEqual(env["PYTHONUNBUFFERED"], "1")
+        self.assertEqual(env["YURLAPS_ELECTRON"], "1")
+        self.assertEqual(env["YURLAPS_TTS_TRACE"], "1")
+        for key in ("YURLAPS_TTS_ASSETS", "YURLAPS_TTS_BUNDLED",
+                    "YURLAPS_TTS_DIR", "YURLAPS_TTS_CACHE"):
+            self.assertNotIn(key, env)
+
+    def test_http_timeout_reports_method_path_and_timeout(self):
+        class TimeoutOpener:
+            def __init__(self, error):
+                self.error = error
+
+            def open(self, request, timeout=None):
+                raise self.error
+
+        errors = (
+            TimeoutError("timed out"),
+            urllib.error.URLError(TimeoutError("timed out")),
+        )
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                with self.assertRaises(RuntimeError) as caught:
+                    smoke._http(
+                        TimeoutOpener(error),
+                        "http://127.0.0.1:9/api/tts/synthesize",
+                        method="POST", payload={"text": "halo"},
+                        timeout=1.5)
+                message = str(caught.exception)
+                self.assertIn("POST /api/tts/synthesize", message)
+                self.assertIn("timeout", message)
+                self.assertIn("1.5", message)
+
+    def test_http_connection_error_reports_method_path_and_reason(self):
+        class RefusedOpener:
+            def open(self, request, timeout=None):
+                raise urllib.error.URLError(ConnectionRefusedError("refused"))
+
+        with self.assertRaises(RuntimeError) as caught:
+            smoke._http(RefusedOpener(), "http://127.0.0.1:9/api/tts/status",
+                        timeout=2)
+        message = str(caught.exception)
+        self.assertIn("GET /api/tts/status", message)
+        self.assertIn("gagal", message)
+        self.assertIn("refused", message)
 
 
 if __name__ == "__main__":

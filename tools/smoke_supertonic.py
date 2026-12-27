@@ -14,6 +14,10 @@ Langkah:
 5. ``POST /api/tts/synthesize`` harus mengembalikan WAV RIFF valid untuk
    Indonesia (``M1``/``id-ID``) dan Inggris (``F1``/``en-US``).
 6. Tutup stdin agar mesin berhenti rapi.
+
+Uji ini menyalakan ``YURLAPS_TTS_TRACE=1`` pada mesin dan mencetak progres
+bertimestamp ke stdout/stderr (termasuk stderr mesin secara langsung) agar
+tahap yang menggantung di CI mudah dilacak.
 """
 from __future__ import annotations
 
@@ -23,19 +27,21 @@ import io
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
 
 try:
-    sys.stdout.reconfigure(errors="replace")
-    sys.stderr.reconfigure(errors="replace")
+    sys.stdout.reconfigure(errors="replace", line_buffering=True)
+    sys.stderr.reconfigure(errors="replace", line_buffering=True)
 except Exception:
     pass
 
@@ -47,6 +53,23 @@ SYNTH_CASES = (
     ("M1", "id-ID", "Halo, ini tes suara Supertonic YurLaps."),
     ("F1", "en-US", "Hello, this is the Supertonic sound test for YurLaps."),
 )
+SESSION_TIMEOUT = 30.0
+STATUS_TIMEOUT = 30.0
+SYNTH_TIMEOUT = 240.0
+READY_HEARTBEAT_SECONDS = 15.0
+_STARTED = time.monotonic()
+
+
+def _stamp() -> str:
+    return f"{time.monotonic() - _STARTED:7.2f}s"
+
+
+def _log(message: str) -> None:
+    print(f"[{_stamp()}] {message}", flush=True)
+
+
+def _log_err(message: str) -> None:
+    print(f"[{_stamp()}] {message}", file=sys.stderr, flush=True)
 
 
 def is_wav(blob: bytes) -> bool:
@@ -118,6 +141,12 @@ def _pump_stderr(stream, bucket):
     try:
         for line in iter(stream.readline, ""):
             bucket.append(line)
+            if len(bucket) > 200:
+                del bucket[:-100]
+            try:
+                _log_err("mesin: " + line.rstrip("\r\n"))
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -127,9 +156,12 @@ def read_ready(proc, timeout=90.0):
     lines: queue.Queue = queue.Queue()
     threading.Thread(target=_pump_lines, args=(proc.stdout, lines),
                      daemon=True).start()
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    last_note = started
     while True:
-        remaining = deadline - time.monotonic()
+        now = time.monotonic()
+        remaining = deadline - now
         if remaining <= 0:
             raise TimeoutError(f"mesin tidak mengirim ready dalam {timeout:g} detik")
         try:
@@ -137,12 +169,19 @@ def read_ready(proc, timeout=90.0):
         except queue.Empty:
             if proc.poll() is not None:
                 raise RuntimeError(f"mesin berhenti sebelum ready (kode {proc.returncode})")
+            now = time.monotonic()
+            if now - last_note >= READY_HEARTBEAT_SECONDS:
+                _log(f"menunggu ready ({now - started:.0f}/{timeout:g} dtk)")
+                last_note = now
             continue
         if line is None:
             raise RuntimeError(f"mesin berhenti sebelum ready (kode {proc.poll()})")
         payload = parse_ready(line)
         if payload is not None:
+            _log("menerima baris ready")
             return payload
+        if line.strip():
+            _log(f"stdout mesin: {line.rstrip()}")
 
 
 def _http(opener, url, *, method="GET", payload=None, timeout=180):
@@ -153,6 +192,7 @@ def _http(opener, url, *, method="GET", payload=None, timeout=180):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers,
                                      method=method)
+    path = urllib.parse.urlsplit(url).path or "/"
     try:
         with opener.open(request, timeout=timeout) as response:
             return response.status, response.headers, response.read()
@@ -160,6 +200,29 @@ def _http(opener, url, *, method="GET", payload=None, timeout=180):
         body = exc.read()
         raise RuntimeError(f"{method} {url} -> HTTP {exc.code}: "
                            f"{body[:500].decode('utf-8', 'replace')}") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+            raise RuntimeError(
+                f"{method} {path} timeout setelah {timeout:g} detik") from exc
+        raise RuntimeError(f"{method} {path} gagal: {exc.reason}") from exc
+    except (TimeoutError, socket.timeout) as exc:
+        raise RuntimeError(
+            f"{method} {path} timeout setelah {timeout:g} detik") from exc
+
+
+def engine_env(data_dir) -> dict[str, str]:
+    """Environment for the engine: temp data, no overrides, trace enabled."""
+    env = dict(os.environ)
+    env.update({
+        "YURLAPS_DATA": str(data_dir),
+        "PYTHONUNBUFFERED": "1",
+        "YURLAPS_ELECTRON": "1",
+        "YURLAPS_TTS_TRACE": "1",
+    })
+    for override in ("YURLAPS_TTS_ASSETS", "YURLAPS_TTS_BUNDLED",
+                     "YURLAPS_TTS_DIR", "YURLAPS_TTS_CACHE"):
+        env.pop(override, None)
+    return env
 
 
 def stop_engine(proc, timeout=20.0):
@@ -180,17 +243,9 @@ def stop_engine(proc, timeout=20.0):
 
 def run_smoke(engine=None, python=None, timeout=90.0) -> None:
     argv, cwd = engine_command(engine, python)
-    print(f"Menjalankan mesin: {' '.join(argv)}")
+    _log(f"Menjalankan mesin: {' '.join(argv)}")
     with tempfile.TemporaryDirectory(prefix="yurlaps-supertonic-smoke-") as data_dir:
-        env = dict(os.environ)
-        env.update({
-            "YURLAPS_DATA": data_dir,
-            "PYTHONUNBUFFERED": "1",
-            "YURLAPS_ELECTRON": "1",
-        })
-        for override in ("YURLAPS_TTS_ASSETS", "YURLAPS_TTS_BUNDLED",
-                         "YURLAPS_TTS_DIR", "YURLAPS_TTS_CACHE"):
-            env.pop(override, None)
+        env = engine_env(data_dir)
         proc = subprocess.Popen(
             argv, cwd=cwd, env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -212,16 +267,19 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
             opener = urllib.request.build_opener(
                 urllib.request.HTTPCookieProcessor(jar))
             if token:
+                _log("POST /api/session (menukar token sesi)")
                 status, _headers, body = _http(
                     opener, base + "/api/session", method="POST",
-                    payload={"token": token}, timeout=30)
+                    payload={"token": token}, timeout=SESSION_TIMEOUT)
                 if status != 200:
                     raise RuntimeError(f"/api/session -> HTTP {status}")
                 if not any(cookie.name == "yurlaps_token" for cookie in jar):
                     raise RuntimeError("cookie sesi yurlaps_token tidak tersimpan")
+                _log("sesi lokal siap")
 
+            _log("GET /api/tts/status")
             status, _headers, body = _http(
-                opener, base + "/api/tts/status", timeout=30)
+                opener, base + "/api/tts/status", timeout=STATUS_TIMEOUT)
             if status != 200:
                 raise RuntimeError(f"/api/tts/status -> HTTP {status}")
             info = json.loads(body.decode("utf-8"))
@@ -247,14 +305,16 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
                 raise RuntimeError(
                     "Urutan suara Supertonic tidak sesuai: "
                     + json.dumps(voice_ids))
-            print("OK: /api/tts/status melaporkan Supertonic siap dipakai "
-                  f"dengan {len(voices)} suara")
+            _log("OK: /api/tts/status melaporkan Supertonic siap dipakai "
+                 f"dengan {len(voices)} suara")
 
             for voice, language, text in SYNTH_CASES:
+                _log(f"POST /api/tts/synthesize {language}/{voice} "
+                     f"(timeout {SYNTH_TIMEOUT:g} dtk)")
                 status, headers, wav = _http(
                     opener, base + "/api/tts/synthesize", method="POST",
                     payload={"text": text, "language": language,
-                             "voice": voice}, timeout=240)
+                             "voice": voice}, timeout=SYNTH_TIMEOUT)
                 if status != 200:
                     raise RuntimeError(
                         f"/api/tts/synthesize ({language}/{voice}) -> "
@@ -269,13 +329,14 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
                     raise RuntimeError(
                         f"format WAV {language}/{voice} tidak sesuai "
                         f"(mono 16-bit 44100 Hz): {params}")
-                print(f"OK: /api/tts/synthesize {language}/{voice} "
-                      f"mengembalikan WAV {len(wav)} bytes, {params[3]} frame "
-                      f"({headers.get('Content-Type', '')})")
+                _log(f"OK: /api/tts/synthesize {language}/{voice} "
+                     f"mengembalikan WAV {len(wav)} bytes, {params[3]} frame "
+                     f"({headers.get('Content-Type', '')})")
         except Exception:
             tail = "".join(stderr_lines[-30:]).strip()
             if tail:
-                print("--- stderr mesin ---", file=sys.stderr)
+                print("--- stderr mesin (30 baris terakhir) ---",
+                      file=sys.stderr)
                 print(tail, file=sys.stderr)
             raise
         finally:
