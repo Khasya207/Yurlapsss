@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.4
+# Checklist produksi YurLaps 1.0.5
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -17,7 +17,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Preset | CRUD/duplikat; countdown 5–15 dengan jeda tetap 1,5 detik; GO acak; target jumlah lap/batas waktu; aturan finis lap berjalan atau semua lap; Panggilan driver manual/otomatis dan jeda panggilan; peringkat Total waktu/Lap tercepat/Rata-rata 3 lap tercepat/Rata-rata 5 lap tercepat/3 lap berurutan terbaik/5 lap berurutan terbaik dengan minimum lap nyata; bantuan singkat di balik tombol ? untuk setiap opsi | app/race_config.py, app/static/quickrace.js |
 | Preset lama | `rank=position`/`lapsTime`, `random_delay_min/max`, `finish_current_lap`, dan `countdown_step_ms` tetap dapat dibaca; preset baru tidak menawarkan Posisi lintasan | app/race_config.py, app/club.py |
 | Timing | Passing pertama baseline dan bukan lap 1; lap pertama adalah passing kedua; Grid memakai clock dan batas waktu global dari GO; Bergiliran memakai clock dan batas waktu pribadi dari passing pertama tanpa horn | app/race.py |
-| Countdown | Angka 5–15 berjarak 1,5 detik. Tanpa GO acak horn/clock mulai tepat 1,5 detik setelah angka 1; dengan GO acak 1,5–3 detik setelah angka 1 | app/race.py, app/static/quickrace.js |
+| Countdown | Angka 5–15 berjarak tetap 1,5 detik. Loop server memakai deadline `next_tick_delay()` agar cek countdown, GO, dan panggilan stagger otomatis bangun tepat waktu. Tanpa GO acak horn/clock mulai tepat 1,5 detik setelah angka 1; dengan GO acak 1,5–3 detik setelah angka 1. Klien melakukan prewarm 15 angka, memutar nada lalu angka dengan jeda 140 ms di kanal khusus yang memotong pengumuman biasa, menahan antrean sampai GO, dan fallback tetap menunggu sisa jeda nada | app/race.py, app/main.py, app/static/sounds.js, app/static/quickrace.js, tests/test_ui.js |
 | Target waktu | Tidak ada pilihan berhenti tepat pada batas waktu; waktu habis selalu menyelesaikan lap yang sedang berjalan. Grid dengan driver yang sudah start tetap LIVE sampai crossing terakhir; non-starter menjadi DNS saat waktu habis jika ada driver yang sudah start. Tanpa driver start, race tidak menutup otomatis; operator menekan Stop dan semua menjadi DNS. Bergiliran tidak men-DNS non-starter secara otomatis; Stop operator yang menutup sesi | app/race.py |
 | Target lap | Finis di lap berjalan hanya untuk Grid: driver pertama yang mencapai target memicu driver lain menyelesaikan lap mereka saat itu, dan non-starter menjadi DNS. Alternatif Selesaikan semua lap mewajibkan setiap driver mencapai jumlah lap target; non-starter menahan auto-end sampai Stop. Bergiliran dengan target lap selalu dipaksa Selesaikan semua lap; tidak ada pemicu finis lap berjalan | app/race.py, app/race_config.py, app/cloud_entities.py |
 | Preset | Nama, target, countdown 5–15, GO acak, aturan finis, format start, panggilan driver, jeda, peringkat, dan sakelar suara per preset. Preset aktif dikenali lewat id, bukan nama; preset yang dihapus dapat dihidupkan lagi oleh sinkronisasi. Pilihan preset belum disimpan setelah aplikasi ditutup | app/race_config.py, app/club.py, app/static/quickrace.js, app/cloud_entities.py |
@@ -41,8 +41,10 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Driver WinUSB | Kartu status di halaman Decoder mendeteksi otomatis dua ID decoder yang didukung (`0BDA:2838` dan `0BDA:2832`), memakai VID/PID dan interface yang benar-benar terdeteksi, lalu menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** menjalankan seluruh proses `wdi-simple.exe` elevated lewat UAC (dari aplikasi per-user biasa) dengan `--dest` folder sementara unik yang absolut dan `--log 0`, menjeda decoder lalu memeriksa ulang; stdout/stderr dan hasilnya disimpan di `%APPDATA%\YurLaps\driver-install.log`. Pesan dibedakan per kode (UAC batal/timeout/perlu admin, akses folder, katalog hilang/tidak valid `-19` vs katalog valid ditolak, INF, perangkat sibuk, dll). Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
-| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang sama. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime dan 17 aset model/voice terpin ukuran + SHA-256; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/config.py, tools/fetch_tts_assets.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
+| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Angka dan waktu lap dieja menjadi kata dalam bahasa tersebut; desimal memakai "koma"/"point" dengan digit pecahan satu per satu dan nama driver tidak diubah. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang sama. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime dan 17 aset model/voice terpin ukuran + SHA-256; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/config.py, tools/fetch_tts_assets.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
 | Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 10 suara Supertonic (default `M1`), `tts_rate` 0.7–2.0; `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, tests/test_tts.py |
+| Teks TTS | `sanitize_tts_text()` menormalisasi NFKD, mengganti simbol umum, membuang karakter kontrol, dan hanya meloloskan karakter yang didukung `unicode_indexer.json` model Supertonic (fallback kategori huruf/angka/tanda diakritik Unicode bila indexer tidak ada/tidak valid/kosong); teks bersih dipakai sebelum cek panjang dan kunci cache sintesis | app/tts.py, tests/test_tts.py |
+| Sinkron UI SSE | Server menyiarkan `race_event` (session_id, status, cfg, practice, event) lewat EventBus. Klien menerapkan event berurutan, buffer sebelum baseline polling pertama, memicu polling saat ada gap, mereset watermark/buffer/playback saat sesi baru, dan mengabaikan event basi. UI menerapkan countdown/status/cfg langsung dan merekonsiliasi snapshot HTTP basi (`snapshotMax < eventId`) tanpa memundurkan countdown; polling tetap cadangan; notifikasi selesai hanya sekali | app/race.py, app/webapp.py, app/static/sounds.js, app/static/quickrace.js, tests/test_ui.js |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
 | Announce | Posisi live hanya untuk Grid dan dapat dimatikan; pada Bergiliran posisi live tidak diumumkan dan klasemen akhir tetap diumumkan. Lap/last/finish dan best lap global mengikuti setelan | app/static/sounds.js |
 | Waktu suara | Suara waktu habis dan sisa waktu 5 menit, 1 menit, 30 detik, 10 detik. Cakupan sisa waktu: tidak ada, driver pertama, atau semua driver; pada Bergiliran "driver pertama" berarti driver yang paling awal start | app/race.py, app/static/sounds.js, app/static/quickrace.html |
@@ -182,6 +184,25 @@ tidak mengklaim pengujian yang belum dijalankan.
   tidak ada status baru dan hasil tersimpan tidak dapat dikoreksi lagi.
 - Uji suara waktu habis dan sisa waktu pada batas 5 menit, 1 menit, 30 detik,
   10 detik, serta cakupan driver pertama/semua driver pada Bergiliran.
+- Uji countdown nyata di Windows dengan audio aktif: angka 5–15 (termasuk cd=15
+  dan cd=5) berjarak tetap 1,5 detik; nada countdown lalu angka dengan jeda
+  ±140 ms; angka sudah tersedia dari prewarm/decode sehingga tidak terlambat;
+  pengumuman biasa yang sedang berjalan terpotong dan antrean ditahan sampai
+  GO; tanpa GO acak horn/clock mulai 1,5 detik setelah angka 1, dengan GO acak
+  1,5–3 detik; kegagalan fetch/fallback browser tetap menunggu sisa jeda nada.
+  Matikan TTS lokal untuk memastikan fallback yang sama tidak menghilangkan
+  jeda nada.
+- Uji sinkronisasi SSE di UI: perubahan countdown/status/config muncul tanpa
+  menunggu polling 250 ms; snapshot HTTP basi tidak memundurkan countdown atau
+  mengembalikan status lama; event replay/basi diabaikan; saat SSE terputus
+  polling mengambil alih; sesi baru mereset watermark dan audio; pemberitahuan
+  selesai hanya tampil sekali dan membuka ulang sesi done tetap tenang.
+- Uji ejaan angka dan waktu di kedua bahasa: countdown 10.500 -> "sepuluh koma
+  lima"/"ten point five", 10.505 -> "sepuluh koma lima nol lima"/"ten point
+  five zero five", detik bulat tanpa kata desimal; posisi, nomor lap, sisa
+  waktu, dan waktu lap dieja; nama driver dengan tanda baca/simbol tidak
+  menghasilkan suara aneh. Uji juga teks dengan simbol (mis. `#`, `+`, `×`,
+  tanda kutip/tanda hubung) agar tersanitasi sebelum sintesis.
 - Putus internet, simpan race/practice, sambungkan kembali, pastikan tidak ganda.
   Hapus hasil dan verifikasi hilang juga pada web setelah sinkronisasi.
 - Login sebagai pemilik akun untuk memeriksa dashboard pribadi dan privacy.
@@ -194,8 +215,8 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.4 tetap
-memakai skema 21 seperti v1.0.3. Token Windows memakai DPAPI. Installer tidak
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.5 tetap
+memakai skema 21 seperti v1.0.3/v1.0.4. Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
 atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
@@ -219,12 +240,16 @@ dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
 boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
 diklaim dari tes lokal.
 
-Desktop v1.0.4 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
-website baru; perubahan TTS hanya di runtime dan migrasi konfigurasi lokal.
+Desktop v1.0.5 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
+website baru; perubahan hanya di timing/SSE, klien audio, sanitasi teks TTS,
+dan migrasi konfigurasi lokal yang sudah ada.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar
 (termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
-release, dan deploy website. `latest.yml` dan `manifest.json` tetap berada di
+release, dan deploy website. Push tag `v1.0.5` hanya membangun artifact;
+publikasi ke R2 dan penulisan manifest dilakukan manual lewat workflow_dispatch
+dengan `publish_release=true` pada tag `v*` setelah artifact diuji.
+`latest.yml` dan `manifest.json` tetap berada di
 `https://www.yurlaps.com/releases/` dan harus menunjuk URL installer di
 Cloudflare R2, tanpa tautan GitHub. ZIP source bukan installer dan belum menjadi
 release hanya dengan disalin ke folder lokal.

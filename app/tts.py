@@ -13,12 +13,14 @@ import hashlib
 import importlib
 import importlib.util
 import io
+import json
 import os
 import re
 import sys
 import threading
 import time
 import traceback
+import unicodedata
 import uuid
 import wave
 from pathlib import Path
@@ -342,6 +344,97 @@ def model_path(directory: Optional[Path] = None) -> Path:
     return folder / "onnx" / "vector_estimator.onnx"
 
 
+# --------------------------------------------------------------------------
+# Text sanitizing for the model vocabulary
+# --------------------------------------------------------------------------
+_TTS_CHAR_REPLACEMENTS = {
+    "\u2013": "-", "\u2011": "-", "\u2014": "-", "\u00af": " ",
+    "_": " ", "\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'",
+    "\u00b4": "'", "`": "'", "[": " ", "]": " ", "|": " ", "/": " ",
+    "#": " ", "\u2192": " ", "\u2190": " ", "@": " ", "\\": " ",
+    "\u00a9": " ", "\u2665": " ", "\u2606": " ", "\u2661": " ",
+    "\u200b": "", "\u200c": "", "\u200d": "", "\u2060": "", "\ufeff": "",
+}
+_TTS_SAFE_PUNCTUATION = frozenset(".,;:!?'\"()-+=%&*<>^~{}")
+_VARIATION_SELECTORS = frozenset(
+    [chr(code) for code in range(0xFE00, 0xFE10)]
+    + [chr(code) for code in range(0xE0100, 0xE01F0)]
+)
+_INDEXER_SUPPORTED_LOCK = threading.Lock()
+_INDEXER_SUPPORTED_CACHE: dict[str, tuple[int, frozenset[str]]] = {}
+
+
+def _indexer_supported_chars() -> Optional[frozenset[str]]:
+    """Karakter yang benar-benar punya indeks di model, jika aset tersedia."""
+    path = assets_dir() / "onnx" / "unicode_indexer.json"
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = str(path)
+    with _INDEXER_SUPPORTED_LOCK:
+        cached = _INDEXER_SUPPORTED_CACHE.get(key)
+        if cached and cached[0] == stat.st_mtime_ns:
+            return cached[1]
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or len(raw) < 128:
+            return None
+        supported = frozenset(
+            chr(index) for index, mapped in enumerate(raw[:0x110000])
+            if isinstance(mapped, int) and not isinstance(mapped, bool)
+            and mapped >= 0
+        )
+    except (OSError, ValueError, TypeError):
+        return None
+    if not supported:
+        return None
+    with _INDEXER_SUPPORTED_LOCK:
+        _INDEXER_SUPPORTED_CACHE[key] = (stat.st_mtime_ns, supported)
+    return supported
+
+
+def _fallback_tts_char_allowed(ch: str) -> bool:
+    if ch in _TTS_SAFE_PUNCTUATION:
+        return True
+    category = unicodedata.category(ch)
+    return category.startswith(("L", "N")) or category in ("Mn", "Mc")
+
+
+def sanitize_tts_text(text: Any) -> str:
+    """Buang karakter yang tidak didukung model agar tidak jadi suara aneh.
+
+    Supertonic tidak menormalisasi angka; pembersihan ini hanya menyisakan
+    huruf, angka, tanda baca aman, dan tanda diakritik yang ada di kosakata
+    model. Spasi dirapikan agar kata tidak menempel setelah simbol dibuang.
+    """
+    raw = unicodedata.normalize("NFKD", str(text or ""))
+    supported = _indexer_supported_chars()
+    pieces: list[str] = []
+    for ch in raw:
+        if ch in _VARIATION_SELECTORS:
+            continue
+        replacement = _TTS_CHAR_REPLACEMENTS.get(ch)
+        if replacement is not None:
+            pieces.append(replacement)
+            continue
+        if ch.isspace():
+            pieces.append(" ")
+            continue
+        category = unicodedata.category(ch)
+        if category.startswith("C") or category in ("Zl", "Zp"):
+            continue
+        if supported is not None:
+            pieces.append(ch if ch in supported else " ")
+        elif _fallback_tts_char_allowed(ch):
+            pieces.append(ch)
+        else:
+            pieces.append(" ")
+    cleaned = re.sub(r"\s+", " ", "".join(pieces)).strip()
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
+    return cleaned
+
+
 def voices_path(directory: Optional[Path] = None) -> Path:
     folder = Path(directory) if directory is not None else assets_dir()
     return folder / "voice_styles" / "M1.json"
@@ -626,6 +719,9 @@ def synthesize(text: str, voice_id: Optional[str] = None,
                rate: float = 1.0,
                language: str = TTS_LANGUAGE) -> bytes:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        raise TTSError("Teks TTS kosong")
+    text = sanitize_tts_text(text)
     if not text:
         raise TTSError("Teks TTS kosong")
     if len(text) > MAX_TTS_TEXT_LENGTH:

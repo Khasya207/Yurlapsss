@@ -54,6 +54,7 @@ class RaceEngine:
         self.decoder_received_mono = 0.0
         self._event_id = 0
         self.events = []
+        self.on_event = None
         self._crossing_seq = 0
         self._global_laps = 0
         self._best_lap_ms = None
@@ -99,8 +100,17 @@ class RaceEngine:
 
     def _event(self, kind, **data):
         self._event_id += 1
-        self.events.append(dict(id=self._event_id, kind=kind, **data))
+        event = dict(id=self._event_id, kind=kind, **data)
+        self.events.append(event)
         self.events = self.events[-100:]
+        callback = self.on_event
+        if callback is not None:
+            try:
+                callback(dict(event))
+            except Exception:
+                # A live subscriber must never disturb timing or state.
+                pass
+        return event
 
     def _require_idle(self):
         if self.status != "idle":
@@ -589,6 +599,34 @@ class RaceEngine:
             self._selesai(reason)
             return True
         return False
+
+    def next_tick_delay(self, limit: float = 1.0, now: Optional[float] = None) -> float:
+        """Detik sampai deadline wall-clock berikutnya butuh ``cek_waktu``.
+
+        Countdown memakai pace tetap ``COUNTDOWN_STEP_S``; loop server tidak
+        perlu menebak-nebak atau menunggu interval satu detik penuh.  Saat
+        live, panggilan stagger otomatis juga mengikuti deadline-nya.
+        """
+        with self.lock:
+            current = time.monotonic() if now is None else float(now)
+            delay = max(0.0, float(limit))
+            if self.status == "countdown":
+                delay = min(delay, max(0.0, self._go_due - current))
+                cd = int(self.cfg.get("cd") or 0)
+                last = self._last_countdown
+                if cd and last and last > 1:
+                    boundary = self._countdown_started + (cd - last + 1) * COUNTDOWN_STEP_S
+                    delay = min(delay, max(0.0, boundary - current))
+            elif (self.status == "live"
+                  and self.cfg.get("start_mode") == "staggered"
+                  and self.cfg.get("stagger_mode") == "auto"):
+                participants = [p for p in self.peserta
+                                if p.get("transponder") is not None]
+                if self._next_call < len(participants):
+                    gap = self.cfg.get("stagger_gap_ms", 0) / 1000.0
+                    due = self.mulai_mono + self._next_call * gap
+                    delay = min(delay, max(0.0, due - current))
+            return max(0.0, delay)
 
     def cek_waktu(self):
         with self.lock:

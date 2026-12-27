@@ -240,15 +240,20 @@ class YurLaps:
 
     def _tick_loop(self) -> None:
         while not self._stop.is_set():
+            delay = 1.0
             try:
                 self.engine.tick()
                 self.ctx.tick()
-                if self.ctx._race is not None:
-                    self.ctx.race.cek_waktu()
+                race = self.ctx._race
+                if race is not None:
+                    race.cek_waktu()
                     self.ctx.sync_active_event_stage()
+                    delay = race.next_tick_delay(limit=delay)
             except Exception as exc:  # pragma: no cover
                 self.engine.log("error", f"tick: {exc}")
-            self._stop.wait(1.0)
+            # Deadline countdown/stagger bangunkan loop tepat waktu; saat idle
+            # tetap 1 detik. Minimal 5 ms mencegah putaran sibuk di batas jam.
+            self._stop.wait(max(0.005, delay))
 
     def stop(self) -> None:
         self._stop.set()

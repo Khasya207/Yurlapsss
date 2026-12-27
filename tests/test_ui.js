@@ -104,14 +104,14 @@ test('repeated snapshots do not replay countdown, laps or finish',async()=>{
  const h=harness({tts_language:'en-US',announce_lap:true});await settle();
  const race={session_id:'one',events:[{id:1,kind:'countdown',value:5},{id:2,kind:'driver_passing',tts_name:'Irul',lap:1},{id:3,kind:'driver_finish',tts_name:'Irul',position:1}]};
  h.sound.processEvents(race);h.sound.processEvents(race);h.sound.processEvents(race);
- assert.deepEqual(h.drain(),['five','Irul lap 1','Irul finished']);
+ assert.deepEqual(h.drain(),['five','Irul lap one','Irul finished']);
  h.sound.processEvents({session_id:'two',events:[{id:4,kind:'countdown',value:3}]});assert.equal(h.drain().filter(x=>x==='three').length,1);
 });
 test('new global record is retained until Nth global lap even when that lap is not best',async()=>{
  const h=harness({tts_language:'en-US',announce_best_lap_mode:'interval',announce_best_lap_every:3});await settle();
  const events=[{id:1,kind:'best_lap',tts_name:'Irul',lap_ms:10500,global_lap:1},{id:2,kind:'lap',global_lap:1},{id:3,kind:'lap',global_lap:2}];
  h.sound.processEvents({session_id:'one',events});assert.equal(h.spoken.length,0);
- events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul best lap 10.500 seconds']);
+ events.push({id:4,kind:'lap',global_lap:3});h.sound.processEvents({session_id:'one',events});assert.deepEqual(h.drain(),['Irul best lap ten point five seconds']);
  events.push({id:5,kind:'lap',global_lap:6});h.sound.processEvents({session_id:'one',events});assert.equal(h.drain().length,1);
 });
 test('last lap and finish suppress normal lap speech and GO sounds a horn',async()=>{
@@ -122,7 +122,7 @@ test('last lap and finish suppress normal lap speech and GO sounds a horn',async
 test('position mode uses only crossing driver; missing TTS is never fabricated',async()=>{
  const h=harness({tts_language:'en-US',announce_position_mode:'passing'});await settle();
  h.sound.processEvents({session_id:'one',events:[{id:1,kind:'driver_passing',tts_name:'Irul',position:2},{id:2,kind:'position_change',tts_name:'Budi',position:3},{id:3,kind:'driver_finish',name:'Account without TTS',position:1}]});
- assert.deepEqual(h.drain(),['Irul position 2']);
+ assert.deepEqual(h.drain(),['Irul position two']);
 });
 test('first passing announces only for staggered manual, never for grid or staggered auto',async()=>{
  const grid=harness();await settle();
@@ -152,7 +152,7 @@ test('time up and remaining scope respect first-started filter and disabled stat
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:60000,first_started:true},
   {id:2,kind:'time_remaining',tts_name:'Budi',threshold_ms:60000,first_started:false},
   {id:3,kind:'time_up',tts_name:'Budi'}]});
- assert.deepEqual(h.drain(),['Irul 1 minute remaining','Budi time is up']);
+ assert.deepEqual(h.drain(),['Irul one minute remaining','Budi time is up']);
  const off=harness({announce_time_up:false,announce_remaining_scope:'off'});await settle();
  off.sound.processEvents({session_id:'one',cfg:{start_mode:'grid'},events:[
   {id:1,kind:'time_remaining',tts_name:'Irul',threshold_ms:10000},{id:2,kind:'time_up'}]});
@@ -229,17 +229,17 @@ test('Indonesian TTS mode localizes all announcements with no mixed English phra
   {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
  ]});
  const lines=h.drain();
- assert.deepEqual(lines,['lima','Budi posisi 2 lap 1','Budi lap terbaik 10.500 detik',
-  'Budi posisi 1 lap terakhir','Budi selesai','Budi waktu habis','Budi sisa waktu 1 menit',
-  'Balapan selesai','Budi posisi 1','Irul posisi 2']);
+ assert.deepEqual(lines,['lima','Budi posisi dua lap satu','Budi lap terbaik sepuluh koma lima detik',
+  'Budi posisi satu lap terakhir','Budi selesai','Budi waktu habis','Budi sisa waktu satu menit',
+  'Balapan selesai','Budi posisi satu','Irul posisi dua']);
  for(const line of lines)assert.doesNotMatch(line,/\b(five|position|finished|time is up|minute|remaining|Race finished|best lap|seconds)\b/,line);
  const changed=harness({tts_language:'id-ID',announce_position_mode:'changed'});await settle();
  changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
- assert.deepEqual(changed.drain(),['Budi posisi 3']);
+ assert.deepEqual(changed.drain(),['Budi posisi tiga']);
  const practice=harness({tts_language:'id-ID'});await settle();
  practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
- assert.deepEqual(practice.drain(),['Budi lap 10.500 detik','Waktu latihan habis']);
+ assert.deepEqual(practice.drain(),['Budi lap sepuluh koma lima detik','Waktu latihan habis']);
 });
 test('English TTS mode stays fully English with no mixed Indonesian phrases',async()=>{
  const h=harness({tts_language:'en-US',announce_lap:true,announce_position_mode:'passing',
@@ -256,17 +256,17 @@ test('English TTS mode stays fully English with no mixed Indonesian phrases',asy
   {id:9,kind:'finish',results:[{tts_name:'Budi',position:1},{tts_name:'Irul',position:2}]}
  ]});
  const lines=h.drain();
- assert.deepEqual(lines,['five','Budi position 2 lap 1','Budi best lap 10.500 seconds',
-  'Budi position 1 last lap','Budi finished','Budi time is up','Budi 1 minute remaining',
-  'Race finished','Budi position 1','Irul position 2']);
+ assert.deepEqual(lines,['five','Budi position two lap one','Budi best lap ten point five seconds',
+  'Budi position one last lap','Budi finished','Budi time is up','Budi one minute remaining',
+  'Race finished','Budi position one','Irul position two']);
  const changed=harness({tts_language:'en-US',announce_position_mode:'changed'});await settle();
  changed.sound.processEvents({session_id:'c',cfg:{start_mode:'grid'},events:[{id:1,kind:'position_change',tts_name:'Budi',position:3}]});
- assert.deepEqual(changed.drain(),['Budi position 3']);
+ assert.deepEqual(changed.drain(),['Budi position three']);
  for(const line of lines)assert.doesNotMatch(line,/\b(detik|tercepat|posisi|finis|selesai|habis|sisa|menit|nol|satu|dua|tiga|empat|lima)\b/i,line);
  const practice=harness({tts_language:'en-US'});await settle();
  practice.sources[0].onmessage({data:JSON.stringify({kind:'race_passing',source:'practice',result:{accepted:true,lap_ms:10500,driver:{tts_name:'Budi'}}})});
  practice.sources[0].onmessage({data:JSON.stringify({kind:'event_practice_end',auto:true})});
- assert.deepEqual(practice.drain(),['Budi lap 10.500 seconds','Practice time is up']);
+ assert.deepEqual(practice.drain(),['Budi lap ten point five seconds','Practice time is up']);
 });
 test('localized TTS phrases cover countdown, remaining, time up and finish boundaries',async()=>{
  const id=harness({tts_language:'id-ID',announce_time_up:true,announce_remaining_scope:'all',announce_finish:true});await settle();
@@ -280,8 +280,8 @@ test('localized TTS phrases cover countdown, remaining, time up and finish bound
   {id:7,kind:'time_up'},
   {id:8,kind:'finish',results:[]}
  ]});
- assert.deepEqual(id.drain(),['nol','sebelas','dua puluh','Budi sisa waktu 1 detik',
-  'Budi sisa waktu 2 detik','Budi sisa waktu 2 menit','Waktu habis','Balapan selesai']);
+ assert.deepEqual(id.drain(),['nol','sebelas','dua puluh','Budi sisa waktu satu detik',
+  'Budi sisa waktu dua detik','Budi sisa waktu dua menit','Waktu habis','Balapan selesai']);
  const en=harness({tts_language:'en-US',announce_time_up:true,announce_remaining_scope:'all',announce_finish:true});await settle();
  en.sound.processEvents({session_id:'b',cfg:{start_mode:'grid'},events:[
   {id:1,kind:'countdown',value:0},
@@ -293,8 +293,8 @@ test('localized TTS phrases cover countdown, remaining, time up and finish bound
   {id:7,kind:'time_up'},
   {id:8,kind:'finish',results:[]}
  ]});
- assert.deepEqual(en.drain(),['zero','eleven','twenty','Budi 1 second remaining',
-  'Budi 2 seconds remaining','Budi 2 minutes remaining','Time is up','Race finished']);
+ assert.deepEqual(en.drain(),['zero','eleven','twenty','Budi one second remaining',
+  'Budi two seconds remaining','Budi two minutes remaining','Time is up','Race finished']);
 });
 function supertonicVoices(){
  const ids=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'];
@@ -628,6 +628,7 @@ function appHarness(overrides={},options={}){
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
  context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};
  if(options.auth)context.window.YurLapsAuth=options.auth;
+ if(options.events)context.window.YurLapsEvents=options.events;
  vm.createContext(context);vm.runInContext(options.source||quick,context);
  return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
 }
@@ -2617,4 +2618,556 @@ test('Electron passes the token in the fragment and header and blocks foreign na
  assert.match(smoke,/access_token: smokeToken/);
  assert.match(smoke,/#t=/);
  assert.match(smoke,/YurLapsAuth\.ready/);
+});
+
+const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
+const ID_COUNTDOWN_WORDS=['lima','empat','tiga','dua','satu','enam','tujuh','delapan','sembilan','sepuluh',
+ 'sebelas','dua belas','tiga belas','empat belas','lima belas'];
+const EN_COUNTDOWN_WORDS=['five','four','three','two','one','six','seven','eight','nine','ten',
+ 'eleven','twelve','thirteen','fourteen','fifteen'];
+function audioHarness(options={}){
+ let now=1000000,seq=0,timerId=0,urlSeq=0;
+ const timers=new Map(),intervals=new Map(),nodes=new Map(),spoken=[],tones=[],oscillators=[];
+ const sources=[],audioCreated=[],revoked=[],fetchCalls=[],apiCalls=[],decodeCalls=[],bufferSources=[],audioContexts=[];
+ const blobText=new WeakMap(),urlBlobs=new Map();
+ const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+ const makeBlob=text=>{
+  const value=String(text);
+  return {size:1000,type:'audio/wav',__text:value,
+   arrayBuffer:async()=>{const buffer=new ArrayBuffer(8);blobText.set(buffer,value);return buffer;}};
+ };
+ class AC{
+  constructor(){
+   this.state='running';this.destination={};
+   this.currentTime=options.audioTime!==undefined?options.audioTime:12.5;
+   audioContexts.push(this);
+  }
+  createOscillator(){
+   const osc={type:'sine',frequency:{value:0,setValueAtTime(v){this.value=v;},setValueAtTime(v){this.value=v;}},
+    connect(){},disconnect(){},start(when){this.startAt=when;tones.push(osc);},stop(when){this.stopAt=when;}};
+   return osc;
+  }
+  createGain(){return {gain:{value:1,setValueAtTime(v){this.value=v;},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+  createBufferSource(){
+   const source={buffer:null,connected:false,disconnected:false,stopped:false,startAt:null,onended:null,
+    connect(){source.connected=true;},disconnect(){source.disconnected=true;},
+    start(when){source.startAt=when;bufferSources.push(source);},stop(){source.stopped=true;}};
+   return source;
+  }
+ }
+ if(!options.noDecode){
+  AC.prototype.decodeAudioData=function(buffer,ok,fail){
+   decodeCalls.push(buffer);
+   const text=blobText.get(buffer)||'';
+   if(options.decodeFails){const error=new Error('decode');if(typeof fail==='function'){fail(error);return;}return Promise.reject(error);}
+   const decoded={__text:text,duration:0.6};
+   if(typeof ok==='function'){ok(decoded);return;}
+   return Promise.resolve(decoded);
+  };
+ }
+ const synth={speaking:false,pending:false,paused:false,cancelCalls:0,resumeCalls:0,
+  voices:options.browserVoices||[],getVoices(){return synth.voices;},
+  speak(u){spoken.push(u);synth.speaking=true;if(options.onSpeak)options.onSpeak(u);},
+  cancel(){synth.cancelCalls++;synth.speaking=false;synth.pending=false;},
+  resume(){synth.resumeCalls++;synth.paused=false;}};
+ class FakeAudio{
+  constructor(src){this.src=src===undefined?'':String(src);this.volume=1;this.played=0;this.paused=false;
+   this.currentTime=0;this.onended=null;this.onerror=null;audioCreated.push(this);}
+  play(){this.played++;return options.playReject?Promise.reject(new Error('play')):Promise.resolve();}
+  pause(){this.paused=true;}
+ }
+ const URLStub={
+  createObjectURL(blob){const url='blob:audio-'+(++urlSeq);urlBlobs.set(url,blob);return url;},
+  revokeObjectURL(url){revoked.push(url);}
+ };
+ class ES{constructor(url){this.url=url;sources.push(this);}}
+ const settings=Object.assign({sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
+  announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
+  announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
+  tts_rate:1,tts_voice:'M1',tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
+  horn_enabled:true,horn_file:'builtin'},options.settings||{});
+ const voices=options.voicesList||supertonicVoices();
+ const status=options.status||{language:'id-ID',runtime:{available:true,detail:'Supertonic siap dipakai'},
+  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1'};
+ let currentRace=options.race||{race:{session_id:'audio-warmup',status:'idle',cfg:{start_mode:'grid',cd:5},events:[]},active_event:null};
+ let raceQueue=Array.isArray(options.raceQueue)?options.raceQueue.slice():null;
+ const realFetch=(url,init)=>{
+  const body=init&&init.body?JSON.parse(init.body):{};
+  const record={url:String(url),body,at:now};
+  fetchCalls.push(record);
+  let out;
+  try{out=options.fetchImpl?options.fetchImpl(url,init,body,record):makeBlob(body.text);}
+  catch(error){out=Promise.reject(error);}
+  return Promise.resolve(out).then(value=>{
+   if(value&&typeof value.blob==='function'&&value.ok!==undefined)return value;
+   const blob=value||makeBlob(body.text);
+   return {ok:true,status:200,blob:async()=>blob};
+  });
+ };
+ const api=async(url,body)=>{
+  apiCalls.push([url,body]);
+  if(url==='/api/sound/settings')return {settings};
+  if(url==='/api/tts/status'){
+   if(options.statusError)throw new Error('status offline');
+   return status;
+  }
+  if(url==='/api/settings'){
+   if(options.saveError)throw new Error(options.saveError);
+   return {ok:true};
+  }
+  if(url==='/api/race/state'){
+   if(raceQueue&&raceQueue.length)return raceQueue.shift();
+   return typeof currentRace==='function'?currentRace():currentRace;
+  }
+  return {ok:true};
+ };
+ const Utterance=class{constructor(text){this.text=text;}};
+ const context={console,URLSearchParams,Map,Set,WeakMap,Promise,Number,Math,Error,String,Array,Object,
+  SpeechSynthesisUtterance:Utterance,EventSource:ES,
+  document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},
+  Date:{now:()=>now},
+  setTimeout(fn,delay){const id=++timerId;timers.set(id,{id,at:now+Math.max(0,Number(delay)||0),seq:seq++,fn});return id;},
+  clearTimeout(id){timers.delete(id);},
+  setInterval(fn,ms){const id=++timerId,every=Math.max(1,Number(ms)||1);
+   intervals.set(id,{id,every,next:now+every,seq:seq++,fn});return id;},
+  clearInterval(id){intervals.delete(id);}};
+ const windowObj={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:Utterance,
+  speechSynthesis:synth,Audio:FakeAudio,URL:URLStub,YurLapsUI:{api}};
+ if(options.fetch!==false)windowObj.fetch=realFetch;
+ if(options.auth)windowObj.YurLapsAuth=options.auth;
+ context.window=windowObj;
+ context.speechSynthesis=synth;
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
+ const advance=ms=>{
+  const target=now+Math.max(0,Number(ms)||0);
+  let guard=0;
+  while(true){
+   let due=null;
+   for(const t of timers.values())if(t.at<=target&&(!due||t.at<due.at||(t.at===due.at&&t.seq<due.seq)))due={kind:'timeout',ref:t,at:t.at,seq:t.seq};
+   for(const it of intervals.values())if(it.next<=target&&(!due||it.next<due.at||(it.next===due.at&&it.seq<due.seq)))due={kind:'interval',ref:it,at:it.next,seq:it.seq};
+   if(!due)break;
+   now=Math.max(now,due.at);
+   if(due.kind==='timeout'){timers.delete(due.ref.id);due.ref.fn();}
+   else{due.ref.next=now+due.ref.every;due.ref.fn();}
+   if(++guard>5000)throw new Error('timer loop');
+  }
+  now=target;
+ };
+ return {context,window:windowObj,nodes,get,synth,spoken,tones,oscillators,bufferSources,audioCreated,
+  revoked,fetchCalls,apiCalls,decodeCalls,sources,intervals,timers,audioContexts,urlBlobs,makeBlob,
+  sound:windowObj.YurLapsSound,events:windowObj.YurLapsEvents,advance,now:()=>now,
+  setRace(value){currentRace=value;}};
+}
+test('spelled announcements handle decimal lap times and spare driver names',async()=>{
+ const events=[
+  {id:1,kind:'countdown',value:15},
+  {id:2,kind:'best_lap',tts_name:'Budi 3',lap_ms:10500},
+  {id:3,kind:'best_lap',tts_name:'Budi 3',lap_ms:10505},
+  {id:4,kind:'best_lap',tts_name:'Budi 3',lap_ms:10050},
+  {id:5,kind:'best_lap',tts_name:'Budi 3',lap_ms:10000},
+  {id:6,kind:'best_lap',tts_name:'Budi 3',lap_ms:10001},
+  {id:7,kind:'driver_passing',tts_name:'Budi 3',lap:12,position:11},
+  {id:8,kind:'driver_passing',tts_name:'Budi 3',lap:101,position:101}
+ ];
+ const id=harness({tts_language:'id-ID',announce_lap:true,announce_position_mode:'passing',announce_best_lap_mode:'immediate'});
+ await settle();
+ id.sound.processEvents({session_id:'id-num',cfg:{start_mode:'grid'},events});
+ assert.deepEqual(id.drain(),[
+  'lima belas',
+  'Budi 3 lap terbaik sepuluh koma lima detik',
+  'Budi 3 lap terbaik sepuluh koma lima nol lima detik',
+  'Budi 3 lap terbaik sepuluh koma nol lima detik',
+  'Budi 3 lap terbaik sepuluh detik',
+  'Budi 3 lap terbaik sepuluh koma nol nol satu detik',
+  'Budi 3 posisi sebelas lap dua belas',
+  'Budi 3 posisi seratus satu lap seratus satu'
+ ]);
+ const en=harness({tts_language:'en-US',announce_lap:true,announce_position_mode:'passing',announce_best_lap_mode:'immediate'});
+ await settle();
+ en.sound.processEvents({session_id:'en-num',cfg:{start_mode:'grid'},events});
+ assert.deepEqual(en.drain(),[
+  'fifteen',
+  'Budi 3 best lap ten point five seconds',
+  'Budi 3 best lap ten point five zero five seconds',
+  'Budi 3 best lap ten point zero five seconds',
+  'Budi 3 best lap ten seconds',
+  'Budi 3 best lap ten point zero zero one seconds',
+  'Budi 3 position eleven lap twelve',
+  'Budi 3 position one hundred one lap one hundred one'
+ ]);
+});
+test('countdown prewarm synthesizes and decodes 15 numbers in order, then serves countdown from cache',async()=>{
+ const h=audioHarness({settings:{tts_language:'id-ID',tts_voice:'M1'}});
+ await nextTurn();
+ assert.equal(h.sources.length,1);
+ assert.equal(h.fetchCalls.length,0,'prewarm waits for a task after load');
+ h.advance(0);await nextTurn();
+ assert.deepEqual(h.fetchCalls.map(r=>r.body.text),ID_COUNTDOWN_WORDS);
+ assert.ok(h.fetchCalls.every(r=>r.url==='/api/tts/synthesize'&&r.body.language==='id-ID'&&r.body.voice==='M1'));
+ assert.equal(h.decodeCalls.length,15);
+ const before=h.fetchCalls.length;
+ h.sound.processEvents({session_id:'cd',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:5}]});
+ assert.equal(h.tones.length,1);
+ assert.equal(h.tones[0].frequency.value,650+5*28);
+ assert.equal(h.bufferSources.length,1);
+ assert.equal(h.bufferSources[0].buffer.__text,'lima');
+ assert.ok(Math.abs(h.bufferSources[0].startAt-12.64)<1e-9,'number scheduled 140 ms after the tone');
+ assert.equal(h.fetchCalls.length,before,'prewarmed decoded buffer avoids a countdown fetch');
+ assert.equal(h.spoken.length,0);
+});
+test('countdown prewarm pauses while the race is active and stops after a synthesis failure',async()=>{
+ const race={race:{session_id:'active',status:'live',cfg:{start_mode:'grid'},events:[]}};
+ let calls=0,h;
+ h=audioHarness({race,fetchImpl:(url,init,body)=>{
+  calls++;
+  if(calls===3)throw new Error('tts down');
+  return h.makeBlob(body.text);
+ }});
+ await nextTurn();
+ h.advance(0);await nextTurn();
+ assert.equal(h.fetchCalls.length,0,'prewarm waits while the race is active');
+ race.race.status='idle';
+ h.sound.processEvents({session_id:'active',status:'idle',cfg:{start_mode:'grid'},events:[]});
+ h.advance(300);await nextTurn();
+ assert.equal(h.fetchCalls.length,3,'prewarm stops at the first synthesis failure');
+ assert.deepEqual(h.fetchCalls.map(r=>r.body.text),['lima','empat','tiga']);
+ assert.equal(h.decodeCalls.length,2);
+ h.advance(5000);await nextTurn();
+ assert.equal(h.fetchCalls.length,3,'no background retry after failure');
+});
+test('changing TTS language or voice invalidates cached countdown audio and prewarms anew',async()=>{
+ const h=audioHarness({settings:{tts_language:'id-ID',tts_voice:'M1'}});
+ await nextTurn();
+ h.advance(0);await nextTurn();
+ assert.deepEqual(h.fetchCalls.map(r=>r.body.text),ID_COUNTDOWN_WORDS);
+ assert.equal(h.decodeCalls.length,15);
+ const lang=h.nodes.get('soundLanguage');
+ assert.equal(lang.value,'id-ID');
+ lang.value='en-US';
+ await lang.handlers.change();
+ h.advance(0);await nextTurn();
+ assert.equal(h.fetchCalls.length,30);
+ assert.deepEqual(h.fetchCalls.slice(15).map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.ok(h.fetchCalls.slice(15).every(r=>r.body.language==='en-US'&&r.body.voice==='M1'));
+ assert.equal(h.decodeCalls.length,30);
+ const voice=h.nodes.get('soundVoice');
+ voice.value='F2';
+ await voice.handlers.change();
+ h.advance(0);await nextTurn();
+ assert.equal(h.fetchCalls.length,45);
+ assert.deepEqual(h.fetchCalls.slice(30).map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.ok(h.fetchCalls.slice(30).every(r=>r.body.language==='en-US'&&r.body.voice==='F2'));
+ assert.equal(h.decodeCalls.length,45);
+ const saves=h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>body);
+ assert.equal(saves.length,2);
+ assert.equal(saves[0].tts_language,'en-US');
+ assert.equal(saves[1].tts_voice,'F2');
+});
+test('normal speech prefetch overlaps playback but never runs while the current job is still fetching',async()=>{
+ const pending=[];
+ let h;
+ h=audioHarness({fetchImpl:(url,init,body)=>new Promise((resolve,reject)=>{
+  pending.push({body,resolve:value=>resolve(h.makeBlob(value)),reject});
+ })});
+ await nextTurn();
+ const texts=()=>h.fetchCalls.map(r=>r.body.text);
+ h.sound.say('satu');
+ h.sound.say('dua');
+ assert.deepEqual(texts(),['satu'],'prefetch never starts while the current job is fetching');
+ pending[0].resolve('satu');await nextTurn();
+ assert.deepEqual(texts(),['satu','dua'],'next queued phrase prefetches once playback starts');
+ assert.equal(h.audioCreated.length,1);
+ h.sound.say('tiga');
+ assert.deepEqual(texts(),['satu','dua'],'queued prefetch is not duplicated while already in flight');
+ pending[1].resolve('dua');await nextTurn();
+ assert.deepEqual(texts(),['satu','dua']);
+ h.audioCreated[0].onended();await nextTurn();
+ assert.deepEqual(texts(),['satu','dua','tiga'],'following phrase prefetches when the cached phrase starts playing');
+ assert.equal(h.audioCreated.length,2);
+ pending[2].resolve('tiga');await nextTurn();
+ h.audioCreated[1].onended();await nextTurn();
+ assert.equal(h.audioCreated.length,3);
+ assert.equal(h.spoken.length,0);
+ assert.equal(h.audioCreated.every(a=>a.played===1),true);
+});
+test('countdown number preempts normal audio and schedules on WebAudio after the tone gap',async()=>{
+ let h;
+ h=audioHarness({settings:{tts_language:'id-ID'},race:{race:{session_id:'cd',status:'live',cfg:{start_mode:'grid',cd:5},events:[]}}});
+ await nextTurn();
+ const events=h.events;
+ const notes=()=>h.audioCreated.filter(a=>a.src.startsWith('blob:audio-'));
+ h.sound.say('satu');
+ await nextTurn();
+ assert.equal(h.audioCreated.length,1);
+ const normal=h.audioCreated[0];
+ assert.equal(normal.played,1);
+ assert.equal(h.spoken.length,0);
+ h.sound.processEvents({session_id:'cd',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:2}]});
+ assert.equal(normal.paused,true,'countdown preempts current normal audio');
+ assert.equal(h.tones.length,1);
+ assert.equal(h.tones[0].frequency.value,650+2*28);
+ await nextTurn();
+ const src=h.bufferSources[0];
+ assert.ok(src,'decoded buffer source used for countdown');
+ assert.equal(src.buffer.__text,'dua');
+ assert.ok(Math.abs(src.startAt-12.64)<1e-9,'number starts 140 ms after the tone');
+ h.sound.say('tiga');
+ assert.equal(notes().length,1,'normal speech waits while countdown is active');
+ assert.equal(h.fetchCalls.some(r=>r.body.text==='tiga'),false);
+ src.onended();
+ assert.equal(notes().length,1,'held countdown keeps the queue blocked until GO');
+ h.sound.processEvents({session_id:'cd',status:'live',cfg:{start_mode:'grid',cd:5},events:[{id:2,kind:'go'}]});
+ await nextTurn();
+ assert.equal(notes().length,2,'queued phrase plays once GO releases countdown hold');
+ assert.equal(h.fetchCalls.some(r=>r.body.text==='tiga'),true);
+ assert.ok(h.audioCreated.some(a=>/air-horn\.mp3$/.test(a.src)),'GO horn plays');
+ src.onended();
+ assert.equal(h.spoken.length,0);
+ assert.equal(typeof events.onRaceEvent,'function');
+});
+test('countdown HTMLAudio fallback waits for the remaining tone gap and holds until GO',async()=>{
+ const h=audioHarness({noDecode:true,settings:{tts_language:'en-US',tts_voice:'M2'}});
+ await nextTurn();
+ h.advance(0);await nextTurn();
+ assert.deepEqual(h.fetchCalls.map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.equal(h.decodeCalls.length,0);
+ const before=h.audioCreated.length;
+ h.sound.processEvents({session_id:'gc',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:4}]});
+ assert.equal(h.tones.length,1);
+ assert.equal(h.audioCreated.length,before,'no HTMLAudio before the 140 ms gap');
+ await nextTurn();
+ assert.equal(h.audioCreated.length,before,'no decoder available: gap timer still pending');
+ h.advance(139);
+ assert.equal(h.audioCreated.length,before);
+ h.advance(1);
+ assert.equal(h.audioCreated.length,before+1);
+ const player=h.audioCreated[h.audioCreated.length-1];
+ assert.equal(player.played,1);
+ assert.equal(player.src,'blob:audio-1');
+ assert.equal(h.fetchCalls.length,15,'prewarmed blob served from cache');
+ player.onended();
+ assert.ok(h.revoked.includes('blob:audio-1'));
+ h.sound.say('enam');
+ assert.equal(h.audioCreated.length,before+1,'held countdown keeps normal speech queued');
+ assert.equal(h.fetchCalls.length,15);
+ h.sound.processEvents({session_id:'gc',status:'live',cfg:{start_mode:'grid',cd:5},events:[{id:2,kind:'go'}]});
+ await nextTurn();
+ assert.equal(h.fetchCalls.length,16,'normal speech resumes after GO');
+ assert.equal(h.fetchCalls[15].body.text,'enam');
+});
+test('countdown synthesis failure falls back to a synthetic browser-speech job without blocking normal status',async()=>{
+ let h;
+ h=audioHarness({fetchImpl:()=>{throw new Error('tts down');},settings:{tts_language:'en-US',tts_voice:'F1'},
+  browserVoices:[{name:'English US',lang:'en-US'}]});
+ await nextTurn();
+ h.advance(0);await nextTurn();
+ assert.equal(h.fetchCalls.length,1,'prewarm stops after its first failed request');
+ h.sound.processEvents({session_id:'fb',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:2}]});
+ await nextTurn();
+ assert.equal(h.tones.length,1);
+ assert.equal(h.fetchCalls.length,2);
+ assert.equal(h.spoken.length,0,'browser-speech fallback still waits for the tone gap');
+ h.advance(139);
+ assert.equal(h.spoken.length,0);
+ h.advance(1);
+ assert.equal(h.spoken.length,1);
+ assert.equal(h.spoken[0].text,'two');
+ assert.equal(h.spoken[0].lang,'en-US');
+ assert.equal(h.spoken[0].rate,1);
+ assert.equal(h.spoken[0].voice.name,'English US');
+ assert.equal(h.bufferSources.length,0);
+ assert.equal(h.audioCreated.length,0);
+ h.sound.say('Budi selesai');
+ assert.equal(h.spoken.length,1,'normal speech waits behind countdown browser fallback');
+ h.spoken[0].onend();
+ assert.equal(h.spoken.length,1,'held countdown keeps the queue blocked after the utterance ends');
+ h.sound.processEvents({session_id:'fb',status:'live',cfg:{start_mode:'grid',cd:5},events:[]});
+ await nextTurn();
+ assert.equal(h.spoken.length,2,'leaving countdown releases the queued phrase');
+ assert.equal(h.spoken[1].text,'Budi selesai');
+ assert.equal(h.spoken[1].lang,'en-US');
+ assert.equal(h.spoken[1].voice.name,'English US');
+ h.spoken[1].onend();
+});
+test('SSE race events buffer until the first poll baseline, notify the UI, and skip stale replay',async()=>{
+ let releaseState;
+ const pending=new Promise(resolve=>{releaseState=resolve;});
+ const h=audioHarness({fetch:false,raceQueue:[pending]});
+ const uiCalls=[];
+ const unregister=h.events.onRaceEvent(env=>uiCalls.push(env));
+ await nextTurn();
+ assert.equal(h.sources.length,1);
+ assert.equal(typeof h.events.race,'function');
+ const send=env=>h.sources[0].onmessage({data:JSON.stringify(env)});
+ const stale={kind:'race_event',session_id:'sess',status:'countdown',cfg:{start_mode:'grid',cd:5},practice:false,
+  event:{id:3,kind:'countdown',value:5}};
+ const fresh={kind:'race_event',session_id:'sess',status:'live',cfg:{start_mode:'grid',cd:5},practice:false,
+  event:{id:6,kind:'driver_finish',tts_name:'Budi'}};
+ send(stale);send(fresh);
+ assert.equal(uiCalls.length,0,'no UI notification before the baseline poll finishes');
+ assert.equal(h.spoken.length,0);
+ assert.equal(h.tones.length,0);
+ releaseState({race:{session_id:'sess',status:'live',cfg:{start_mode:'grid',cd:5},
+  events:[{id:5,kind:'driver_finish',tts_name:'Old'}]},active_event:null});
+ await nextTurn();
+ assert.deepEqual(uiCalls.map(env=>env.event.id),[3,6]);
+ assert.deepEqual(h.spoken.map(u=>u.text),['Budi selesai'],'baseline event is skipped; adjacent newer SSE event speaks');
+ assert.equal(h.tones.length,0,'stale countdown envelope is ignored after the baseline');
+ h.spoken[0].onend();
+ send(stale);send(fresh);
+ assert.deepEqual(uiCalls.map(env=>env.event.id),[3,6,3,6],'ready envelopes reach the UI even when stale');
+ assert.deepEqual(h.spoken.map(u=>u.text),['Budi selesai']);
+ assert.equal(h.tones.length,0);
+ assert.equal(typeof unregister,'function');
+ unregister();
+ send({kind:'race_event',session_id:'sess',status:'live',cfg:{start_mode:'grid',cd:5},practice:false,
+  event:{id:7,kind:'driver_finish',tts_name:'Sari'}});
+ assert.equal(uiCalls.length,4,'handler removed');
+ assert.deepEqual(h.spoken.map(u=>u.text),['Budi selesai','Sari selesai']);
+});
+test('SSE gap triggers a state poll and a new session resets watermark, queue, and playback',async()=>{
+ const snapshots=[
+  {race:{session_id:'s1',status:'live',cfg:{start_mode:'grid',sound:1},events:[{id:2,kind:'go'}]},active_event:null},
+  {race:{session_id:'s1',status:'live',cfg:{start_mode:'grid',sound:1},events:[
+   {id:3,kind:'driver_finish',tts_name:'Budi'},
+   {id:4,kind:'driver_finish',tts_name:'Sari'},
+   {id:6,kind:'driver_finish',tts_name:'Irul'}]},active_event:null}
+ ];
+ const h=audioHarness({fetch:false,raceQueue:snapshots});
+ await nextTurn();
+ const ui=[];h.events.onRaceEvent(env=>ui.push(env));
+ const send=env=>h.sources[0].onmessage({data:JSON.stringify(env)});
+ const texts=()=>h.spoken.map(u=>u.text);
+ const finishAllSpeech=()=>{for(let i=0;i<h.spoken.length;i++){const u=h.spoken[i];if(!u._done){u._done=true;if(u.onend)u.onend();}}};
+ const raceStateCalls=()=>h.apiCalls.filter(([url])=>url==='/api/race/state').length;
+ assert.equal(raceStateCalls(),1);
+ assert.deepEqual(texts(),[],'baseline go event is not replayed');
+ send({kind:'race_event',session_id:'s1',status:'live',cfg:{start_mode:'grid',sound:1},practice:false,
+  event:{id:3,kind:'driver_finish',tts_name:'Budi'}});
+ assert.deepEqual(texts(),['Budi selesai'],'adjacent SSE event applies directly');
+ finishAllSpeech();
+ send({kind:'race_event',session_id:'s1',status:'live',cfg:{start_mode:'grid',sound:1},practice:false,
+  event:{id:3,kind:'driver_finish',tts_name:'Budi'}});
+ assert.deepEqual(texts(),['Budi selesai'],'duplicate SSE id is ignored');
+ send({kind:'race_event',session_id:'s1',status:'live',cfg:{start_mode:'grid',sound:1},practice:false,
+  event:{id:6,kind:'driver_finish',tts_name:'Irul'}});
+ await nextTurn();
+ finishAllSpeech();
+ assert.deepEqual(texts(),['Budi selesai','Sari selesai','Irul selesai'],'gap poll fills missing ids before Irul');
+ assert.equal(ui.length,3,'SSE envelopes including duplicate and gap reach the UI handler');
+ assert.equal(raceStateCalls(),2,'gap triggered one extra /api/race/state poll');
+ h.sound.say('Pending satu');
+ h.sound.say('Pending dua');
+ assert.deepEqual(texts().slice(-1),['Pending satu']);
+ const cancels=h.synth.cancelCalls;
+ send({kind:'race_event',session_id:'s2',status:'live',cfg:{start_mode:'grid',sound:1},practice:false,
+  event:{id:1,kind:'driver_finish',tts_name:'New'}});
+ assert.equal(h.synth.cancelCalls,cancels+1,'session change cancels active normal speech');
+ assert.deepEqual(texts(),['Budi selesai','Sari selesai','Irul selesai','Pending satu','New selesai'],
+  'new session restarts the watermark at id 1 and clears queued speech');
+ finishAllSpeech();
+ assert.equal(texts().includes('Pending dua'),false,'queued normal speech is cleared on session change');
+ assert.equal(ui.length,4);
+});
+test('quickrace UI applies SSE countdown updates immediately and keeps them over stale HTTP snapshots',async()=>{
+ let uiHandler=null;
+ const events={onRaceEvent(fn){uiHandler=fn;return()=>{};},race(){}};
+ const cfg={name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5,sound:1};
+ const h=appHarness({status:'idle',session_id:'ui-s1',cfg,events:[]},{events});
+ for(let i=0;i<24;i++)await settle();
+ assert.equal(typeof uiHandler,'function');
+ assert.equal(h.nodes.get('cdLayer').hidden,true);
+ assert.match(h.nodes.get('liveTag').innerHTML,/SIAP/);
+ const env=(event,status='countdown',extra={})=>Object.assign({kind:'race_event',session_id:'ui-s1',status,cfg,practice:false,event},extra);
+ assert.equal(uiHandler(env({id:1,kind:'countdown',value:5})),true);
+ assert.equal(h.nodes.get('cdLayer').hidden,false);
+ assert.equal(h.nodes.get('cdNum').textContent,'5');
+ assert.match(h.nodes.get('liveTag').innerHTML,/COUNTDOWN/);
+ assert.equal(h.nodes.get('btnFinish').style.display,'');
+ assert.equal(h.nodes.get('btnStart').style.display,'none');
+ assert.equal(uiHandler(env({id:2,kind:'countdown',value:4})),true);
+ assert.equal(h.nodes.get('cdNum').textContent,'4');
+ assert.equal(uiHandler(env({id:2,kind:'countdown',value:4})),false,'duplicate SSE event is ignored');
+ const now=h.getRace();
+ now.status='countdown';now.countdown_value=5;now.events=[{id:1,kind:'countdown',value:5}];
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll,'race poll interval');
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('cdNum').textContent,'4','stale HTTP snapshot cannot roll the countdown back');
+ assert.equal(h.nodes.get('cdLayer').hidden,false);
+ assert.equal(uiHandler(env({id:3,kind:'go'},'live')),true);
+ assert.equal(h.nodes.get('cdLayer').hidden,true);
+ assert.match(h.nodes.get('liveTag').innerHTML,/LIVE/);
+ now.status='countdown';now.countdown_value=4;now.events=[{id:2,kind:'countdown',value:4}];
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('cdLayer').hidden,true,'stale snapshot cannot revive countdown after GO');
+ assert.match(h.nodes.get('liveTag').innerHTML,/LIVE/);
+ now.session_id='ui-s2';now.status='countdown';now.countdown_value=4;
+ now.events=[{id:1,kind:'countdown',value:4}];
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('cdLayer').hidden,false,'new session snapshot resets the UI state');
+ assert.equal(h.nodes.get('cdNum').textContent,'4');
+ assert.equal(uiHandler({kind:'race_event',session_id:'ui-s1',status:'live',cfg,practice:false,event:{id:9,kind:'go'}}),false,
+  'envelope from the previous session is ignored');
+ assert.match(h.nodes.get('liveTag').innerHTML,/COUNTDOWN/);
+ assert.equal(uiHandler({kind:'race_event',session_id:'ui-s2',status:'countdown',cfg,practice:false,event:{id:2,kind:'countdown',value:3}}),true);
+ assert.equal(h.nodes.get('cdNum').textContent,'3');
+});
+test('stale snapshots preserve newer SSE status, countdown, and cfg until a newer snapshot arrives',()=>{
+ const p=pure(['raceEventMaxId','adoptRaceUiSnapshot','reconcileRaceUi','applyRaceUiEvent'],{
+  sesi:{session_id:'s',status:'idle',cfg:{cd:5,sound:1},countdown_value:null,events:[]},
+  raceUiState:{sessionId:null,eventId:0,status:null,countdownValue:null,cfg:null,hasStatus:false,hasCountdown:false,hasCfg:false},
+  renderRaceStatus(){},renderTombol(){}
+ });
+ p.adoptRaceUiSnapshot(p.sesi,0);
+ assert.equal(p.applyRaceUiEvent({kind:'race_event',session_id:'s',status:'countdown',cfg:{cd:5,sound:1},practice:false,
+  event:{id:2,kind:'countdown',value:4}}),true);
+ const stale=p.reconcileRaceUi({session_id:'s',status:'countdown',countdown_value:5,cfg:{cd:9,sound:0},
+  events:[{id:1,kind:'countdown',value:5}]});
+ assert.equal(stale.status,'countdown');
+ assert.equal(stale.countdown_value,4);
+ assert.equal(stale.cfg.cd,5);
+ assert.equal(stale.cfg.sound,1);
+ assert.equal(p.raceUiState.eventId,2);
+ const newer=p.reconcileRaceUi({session_id:'s',status:'live',countdown_value:null,cfg:{cd:7,sound:1},
+  events:[{id:2,kind:'go'}]});
+ assert.equal(newer.status,'live');
+ assert.equal(newer.cfg.cd,7);
+ assert.equal(p.raceUiState.status,'live');
+ assert.equal(p.raceUiState.hasCountdown,false);
+ p.sesi=p.reconcileRaceUi({session_id:'s2',status:'idle',countdown_value:null,cfg:{cd:5},events:[]});
+ assert.equal(p.raceUiState.sessionId,'s2');
+ assert.equal(p.raceUiState.eventId,0);
+ assert.equal(p.applyRaceUiEvent({kind:'race_event',session_id:'s',status:'live',cfg:{cd:5},practice:false,
+  event:{id:9,kind:'go'}}),false,'old session envelope is ignored after a session switch');
+});
+test('SSE finish still triggers the finish notice once and reload on a done session stays quiet',async()=>{
+ let uiHandler=null;
+ const events={onRaceEvent(fn){uiHandler=fn;return()=>{};},race(){}};
+ const cfg={name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5,sound:1};
+ const h=appHarness({status:'live',session_id:'done-s1',cfg,events:[]},{events});
+ for(let i=0;i<24;i++)await settle();
+ assert.equal(typeof uiHandler,'function');
+ h.nodes.get('modalSave').hidden=true;
+ assert.equal(uiHandler({kind:'race_event',session_id:'done-s1',status:'done',cfg,practice:false,
+  event:{id:4,kind:'finish'}}),true);
+ assert.match(h.nodes.get('liveTag').innerHTML,/SELESAI/);
+ assert.equal(h.nodes.get('cdLayer').hidden,true);
+ assert.equal(h.nodes.get('modalSave').hidden,true,'save dialog opens on the refresh pass, not inside the SSE handler');
+ const now=h.getRace();
+ now.status='done';now.events=[{id:4,kind:'finish'}];now.alasan_selesai='selesai uji';
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll,'race poll interval');
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('modalSave').hidden,false,'finish transition opens save for an unsaved session');
+ assert.match(h.nodes.get('liveTag').innerHTML,/SELESAI/);
+ h.nodes.get('modalSave').hidden=true;
+ await poll.fn();await settle();
+ assert.equal(h.nodes.get('modalSave').hidden,true,'finish notice is not repeated on later polls');
+
+ const done=appHarness({status:'done',session_id:'done-boot',cfg,events:[],alasan_selesai:'lama'},{events});
+ for(let i=0;i<24;i++)await settle();
+ done.nodes.get('modalSave').hidden=true;
+ const donePoll=done.intervals.find(x=>x.ms===300);assert.ok(donePoll,'race poll interval');
+ await donePoll.fn();await settle();
+ assert.equal(done.nodes.get('modalSave').hidden,true,'already done at boot does not auto-open save');
+ assert.match(done.nodes.get('liveTag').innerHTML,/SELESAI/);
 });

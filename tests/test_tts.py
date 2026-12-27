@@ -589,6 +589,84 @@ class TTSCoreTests(unittest.TestCase):
         self.assertEqual(data[:4], b"RIFF")
         self.assertEqual(target.read_bytes()[:4], b"RIFF")
 
+    def test_sanitize_tts_text_cleans_symbols_and_follows_model_indexer(self):
+        write_assets(tts.assets_dir())
+        indexer = tts.assets_dir() / "onnx" / "unicode_indexer.json"
+        tts._INDEXER_SUPPORTED_CACHE.clear()
+        self.addCleanup(tts._INDEXER_SUPPORTED_CACHE.clear)
+
+        raw = [-1] * (0x20AC + 1)
+        for code in range(32, 127):
+            raw[code] = code
+        raw[0x00B0] = 0x00B0
+        raw[0x20AC] = 0x20AC
+        indexer.write_text(json.dumps(raw), encoding="utf-8")
+        supported = tts._indexer_supported_chars()
+        self.assertIn("$", supported)
+        self.assertIn("€", supported)
+        self.assertIn("°", supported)
+        self.assertNotIn("é", supported)
+
+        self.assertEqual(
+            tts.sanitize_tts_text(
+                "  Halo — dunia #1 @ [x] _ ok \\ ` | \u200b 😀 Rp€5  "),
+            "Halo - dunia 1 x ok ' Rp€5")
+        self.assertEqual(tts.sanitize_tts_text("Budi_3  “tes”  ’x’"),
+                         "Budi 3 \"tes\" 'x'")
+        self.assertEqual(tts.sanitize_tts_text("Halo   ,  dunia !"),
+                         "Halo, dunia!")
+        self.assertEqual(tts.sanitize_tts_text("café 30°C"), "cafe 30°C")
+
+        # The indexer is the allowlist: '$' survives here even though the
+        # fallback would drop it, while unsupported letters become spaces.
+        small = [-1] * 128
+        small[ord("a")] = 1
+        small[ord("b")] = 2
+        small[ord("$")] = 3
+        indexer.write_text(json.dumps(small), encoding="utf-8")
+        tts._INDEXER_SUPPORTED_CACHE.clear()
+        self.assertEqual(tts._indexer_supported_chars(),
+                         frozenset({"a", "b", "$"}))
+        self.assertEqual(tts.sanitize_tts_text("a$b c"), "a$b")
+        self.assertEqual(tts.sanitize_tts_text("a#b"), "a b")
+
+        # Malformed, too-short, empty, and missing indexes fall back to the
+        # Unicode-category allowlist instead of stripping every character.
+        for payload in ("{oops", json.dumps([1, 2, 3]),
+                        json.dumps([-1] * 128),
+                        json.dumps(["x"] * 128)):
+            indexer.write_text(payload, encoding="utf-8")
+            tts._INDEXER_SUPPORTED_CACHE.clear()
+            self.assertIsNone(tts._indexer_supported_chars(), payload[:20])
+        indexer.unlink()
+        tts._INDEXER_SUPPORTED_CACHE.clear()
+        self.assertIsNone(tts._indexer_supported_chars())
+        self.assertEqual(tts.sanitize_tts_text("Halo — Rp€5 😀 $ #1"),
+                         "Halo - Rp 5 1")
+        self.assertEqual(tts.sanitize_tts_text("café"),
+                         "cafe\u0301")
+        self.assertEqual(tts.sanitize_tts_text(" \u200b 😀 # @ [] \\ | "),
+                         "")
+
+    def test_synthesize_sanitizes_before_cache_key_and_synthesis(self):
+        write_assets(tts.assets_dir())
+        tts._INDEXER_SUPPORTED_CACHE.clear()
+        self.addCleanup(tts._INDEXER_SUPPORTED_CACHE.clear)
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=WAV_OK) as synth:
+            first = tts.synthesize("  Halo — dunia #1 @ [x]  ", "M1", 1.0)
+            again = tts.synthesize("Halo - dunia 1 x", "M1", 1.0)
+            with self.assertRaisesRegex(tts.TTSError, "Teks TTS kosong"):
+                tts.synthesize("😀 # @ [] \\ | \u200b", "M1")
+        self.assertEqual(first, WAV_OK)
+        self.assertEqual(again, WAV_OK)
+        self.assertEqual(synth.call_count, 1)
+        self.assertEqual(synth.call_args.args,
+                         ("Halo - dunia 1 x", "M1", 1.0, "id-ID"))
+        target = (tts.cache_dir() /
+                  tts._cache_filename("M1", 1.0, "Halo - dunia 1 x", "id-ID"))
+        self.assertTrue(target.is_file())
+
     def test_synthesize_for_language_uses_configured_voice_rate_and_locale(self):
         write_assets(tts.assets_dir())
         cfg = DummyCfg(tts_voice="F4", tts_rate=1.5)

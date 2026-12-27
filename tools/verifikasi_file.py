@@ -105,6 +105,11 @@ CHECKS = [
     ("app/decoder_manager.py", "_retry_delay",
      "backoff decoder 5-60 detik"),
     ("app/signal_quality.py", "def snr_db", "sinyal decoder dalam dB"),
+    # v1.0.5: countdown presisi + prewarm, sanitasi TTS, sinkron SSE UI.
+    ("app/race.py", "def next_tick_delay", "deadline tick countdown"),
+    ("app/tts.py", "def sanitize_tts_text", "sanitasi teks TTS"),
+    ("app/static/sounds.js", "COUNTDOWN_PREWARM_VALUES", "prewarm countdown"),
+    ("app/static/quickrace.js", "function reconcileRaceUi", "rekonsiliasi UI SSE"),
 ]
 
 
@@ -872,6 +877,79 @@ def check_v103_features() -> bool:
     return ok
 
 
+def check_v105_features() -> bool:
+    """Guard perilaku rilis v1.0.5: countdown presisi, TTS bersih, sinkron SSE UI."""
+    ok = True
+
+    def fail(message: str):
+        nonlocal ok
+        print(f"  GAGAL    {message}")
+        ok = False
+
+    def read(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+    race_py = read("app/race.py")
+    if not re.search(r"^COUNTDOWN_STEP_S\s*=\s*1\.5\b", race_py, re.M):
+        fail("app/race.py: COUNTDOWN_STEP_S harus tetap 1.5 detik")
+    for marker in ("self.on_event", "def next_tick_delay("):
+        if marker not in race_py:
+            fail(f"app/race.py belum memuat event/deadline countdown ({marker})")
+
+    main_py = read("app/main.py")
+    for marker in ("race.next_tick_delay(limit=delay)",
+                   "self._stop.wait(max(0.005, delay))"):
+        if marker not in main_py:
+            fail(f"app/main.py belum memakai deadline tick countdown ({marker})")
+
+    webapp_py = read("app/webapp.py")
+    for marker in ("def _publish_race_event(", '"kind": "race_event"',
+                   "race.on_event = self._publish_race_event"):
+        if marker not in webapp_py:
+            fail(f"app/webapp.py belum menyiarkan race_event lewat SSE ({marker})")
+
+    tts_py = read("app/tts.py")
+    for marker in ("def sanitize_tts_text(", "text = sanitize_tts_text(text)",
+                   "def _indexer_supported_chars(", "unicode_indexer.json",
+                   "mapped >= 0"):
+        if marker not in tts_py:
+            fail(f"app/tts.py belum memuat sanitasi teks TTS ({marker})")
+    if not re.search(r"if not supported:\s*\n\s*return None", tts_py):
+        fail("app/tts.py: indexer kosong harus fallback ke aturan Unicode")
+
+    sounds_js = read("app/static/sounds.js")
+    for marker in (
+        "COUNTDOWN_PREWARM_VALUES=[5,4,3,2,1,6,7,8,9,10,11,12,13,14,15]",
+        "COUNTDOWN_TONE_GAP_MS=140", "function playCountdownNumber(",
+        "function handleRaceEnvelope(env)", "onRaceEvent:handler=>",
+        "function spellNumber(", "function timeWords(",
+    ):
+        if marker not in sounds_js:
+            fail(f"app/static/sounds.js belum memuat countdown/ejaan/SSE ({marker})")
+
+    quickrace_js = read("app/static/quickrace.js")
+    for marker in ("function reconcileRaceUi(race)",
+                   "function applyRaceUiEvent(envelope)",
+                   "window.YurLapsEvents.onRaceEvent(applyRaceUiEvent)",
+                   "snapshotMax < raceUiState.eventId",
+                   "raceFinishedNotice!==sesi.session_id"):
+        if marker not in quickrace_js:
+            fail(f"app/static/quickrace.js belum memuat sinkron UI SSE ({marker})")
+    if quickrace_js.count("reconcileRaceUi(") < 3:
+        fail("app/static/quickrace.js: reconcileRaceUi harus dipakai di jalur snapshot")
+
+    workflow = read(".github/workflows/build-windows.yml")
+    gate = ("if: github.event_name == 'workflow_dispatch' && "
+            "inputs.publish_release == true && "
+            "startsWith(github.ref, 'refs/tags/v')")
+    if gate not in workflow:
+        fail("workflow: publikasi R2 harus manual (workflow_dispatch + publish_release + tag v*)")
+
+    if ok:
+        print("  ok       fitur rilis 1.0.5: countdown 1,5 dtk + prewarm, sanitasi TTS, ejaan, SSE UI, publikasi R2 manual")
+    return ok
+
+
 def main() -> int:
     print("Verifikasi versi & kelengkapan file\n" + "-" * 56)
     ok = check_required()
@@ -887,6 +965,7 @@ def main() -> int:
     ok = check_data_update_rules() and ok
     ok = check_app_offline() and ok
     ok = check_v103_features() and ok
+    ok = check_v105_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

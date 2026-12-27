@@ -1,7 +1,7 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.4 (Electron)
+PAKET       : 1.0.5 (Electron)
 DIBUAT      : 2026-12-27
 PATCH       : decoder-v0.2.1-v4-lite
 
@@ -13,6 +13,41 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.5
+---------------------
+* Countdown tetap 1,5 detik per angka (5–15) dan dijadwalkan tepat: loop
+  server memakai RaceEngine.next_tick_delay() supaya cek_waktu terbangun di
+  batas angka, GO, dan panggilan stagger otomatis. Callback on_event
+  menyiarkan race_event (status, cfg, countdown, event) lewat SSE.
+* Audio countdown klien: 15 angka di-prewarm dan didekode per bahasa/suara/
+  rate; kanal countdown khusus memotong pengumuman biasa, memutar nada lalu
+  angka dengan jeda tetap 140 ms, dan menahan antrean sampai GO. Kegagalan
+  fetch maupun fallback browser-speech tetap menunggu sisa jeda nada.
+* Teks TTS dibersihkan lewat sanitize_tts_text(): NFKD, penggantian simbol,
+  dan allowlist unicode_indexer.json model Supertonic (fallback kategori
+  Unicode bila indexer tidak tersedia); teks bersih dipakai juga untuk kunci
+  cache sintesis.
+* Angka pengumuman (countdown, posisi, lap, sisa waktu, waktu lap) dieja
+  menjadi kata di klien untuk Indonesia dan Inggris. Desimal memakai
+  "koma"/"point" dengan digit pecahan satu per satu (10.500 -> "sepuluh koma
+  lima", 10.505 -> "sepuluh koma lima nol lima"); detik bulat tanpa pecahan.
+  Nama driver tidak diubah.
+* Tampilan UI disinkronkan lewat SSE race_event: sounds.js menerapkan event
+  sesuai urutan (buffer sebelum baseline polling pertama, polling saat ada
+  gap, reset watermark saat sesi baru) dan quickrace.js menerapkan perubahan
+  countdown/status/cfg langsung sambil merekonsiliasi snapshot HTTP yang
+  lebih lama. Polling tetap menjadi cadangan; pemberitahuan selesai hanya
+  muncul sekali.
+* Kontrak v1.0.4 dipertahankan: Supertonic 3 lokal offline untuk id-ID/en-US
+  dengan 10 suara bawaan dan 17 aset terpin, sinyal dB fisik, lima tombol
+  tes suara, login lokal aman, detail lap Event, decoder-v0.2.1,
+  onnxruntime==1.21.1, dan perbaikan deadlock stdin-watch Windows.
+* Skema SQLite tetap 21 tanpa migrasi baru. Publikasi tetap manual lewat
+  workflow_dispatch dengan publish_release=true pada tag v*; installer dan
+  blockmap ke R2, sedangkan latest.yml/manifest.json tetap di website dan
+  menunjuk URL R2. Verifikasi Windows/audio nyata dan publikasi R2 dilakukan
+  terpisah setelah build CI, bukan diklaim oleh perubahan source ini.
 
 Yang berubah di 1.0.4
 ---------------------
@@ -136,19 +171,28 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.4-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.5-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.4-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.5-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.4-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-1.0.5-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.4-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.5-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.4-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-1.0.5-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.5-full.zip app/race.py | grep "def next_tick_delay"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.5-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.5-full.zip app/tts.py | grep "def sanitize_tts_text"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

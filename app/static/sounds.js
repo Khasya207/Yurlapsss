@@ -26,11 +26,20 @@ const MAX_QUEUE=60;
 const SUPERTONIC_FETCH_TIMEOUT_MS=12000;
 const SUPERTONIC_AUDIO_TIMEOUT_MS=30000;
 const TTS_CACHE_LIMIT=120;
+const COUNTDOWN_TONE_GAP_MS=140;
+const COUNTDOWN_PREWARM_VALUES=[5,4,3,2,1,6,7,8,9,10,11,12,13,14,15];
 const ttsCache=new Map();
-let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,pendingBest=null,pollBusy=false,raceCfg={},raceActive=false;
+const decodedTts=new Map();
+const decodePending=new Map();
+const inflightFetches=new Map();
+let speaking=false,audio=null,hornAudio=null,sessionId=null,lastEvent=0,lastRaceStatus=null,pendingBest=null,pollBusy=false,pollQueued=false,raceCfg={},raceActive=false,racePractice=false;
 let speechToken=0,speechLimit=0,speechStartedAt=0,speechFinish=null,speechGuard=null,speechEndTimer=null;
 let currentJob=null,activeAudioUrl=null,activeAudio=null;
 let ttsGeneration=0;
+let prewarmToken=0;
+let countdownToken=0,countdownActive=false,countdownHold=false,countdownUsingSpeech=false,countdownTimer=null,countdownSource=null,countdownAudio=null,countdownAudioUrl=null,countdownSpeechSession=null;
+let raceUiHandler=null;
+const bufferedRaceEvents=[];
 let supertonicStatus=null;
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
@@ -93,14 +102,17 @@ function tone(frequency,duration,type,volume){
   }catch(_){/* Audio failure must not stop timing. */}
 }
 function countdownTone(value){
-  const ctx=audioContext();if(!ctx)return;
-  const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
-  osc.type='sine';
-  if(osc.frequency.setValueAtTime)osc.frequency.setValueAtTime(650+Number(value)*28,now);
-  else osc.frequency.value=650+Number(value)*28;
-  gain.gain.setValueAtTime(Math.max(.01,settings.beep_volume*.28),now);
-  gain.gain.exponentialRampToValueAtTime(.001,now+.12);
-  osc.connect(gain);gain.connect(ctx.destination);osc.start(now);osc.stop(now+.12);
+  const ctx=audioContext();if(!ctx)return null;
+  try{
+    const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sine';
+    if(osc.frequency.setValueAtTime)osc.frequency.setValueAtTime(650+Number(value)*28,now);
+    else osc.frequency.value=650+Number(value)*28;
+    gain.gain.setValueAtTime(Math.max(.01,settings.beep_volume*.28),now);
+    gain.gain.exponentialRampToValueAtTime(.001,now+.12);
+    osc.connect(gain);gain.connect(ctx.destination);osc.start(now);osc.stop(now+.12);
+    return {ctx,at:now};
+  }catch(_){return null;}
 }
 function beep(ignore){const duration=Math.max(.02,Math.min(.3,Number(settings.beep_duration_ms||80)/1000));tone(ignore?520:1450,duration,'square',settings.beep_volume*(ignore?.45:.8));}
 function horn(){
@@ -122,57 +134,111 @@ function playHorn(){
 
 /* ---------- localized announcement phrases ---------------------------- */
 function ttsName(e){return String(e.tts_name||'').trim();}
-function timeSeconds(lapMs){
-  return (Number(lapMs)/1000).toFixed(3);
-}
 function isEnglish(language){
   return canonicalTtsLanguage(language)==='en-US';
 }
+const EN_ONES=['zero','one','two','three','four','five','six','seven','eight','nine','ten',
+  'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+const EN_TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+const ID_BASIC=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan',
+  'sepuluh','sebelas'];
+function spellEnglishNumber(value){
+  const n=Math.trunc(Number(value));
+  if(!Number.isFinite(n))return String(value);
+  if(n<0)return 'minus '+spellEnglishNumber(-n);
+  if(n<20)return EN_ONES[n];
+  if(n<100){const tens=Math.floor(n/10),rest=n%10;return EN_TENS[tens]+(rest?' '+EN_ONES[rest]:'');}
+  if(n<1000){const hundreds=Math.floor(n/100),rest=n%100;return EN_ONES[hundreds]+' hundred'+(rest?' '+spellEnglishNumber(rest):'');}
+  const scales=[[1e12,'trillion'],[1e9,'billion'],[1e6,'million'],[1e3,'thousand']];
+  for(const [size,name] of scales){
+    if(n>=size){const q=Math.floor(n/size),rest=n%size;return spellEnglishNumber(q)+' '+name+(rest?' '+spellEnglishNumber(rest):'');}
+  }
+  return String(n);
+}
+function spellIndonesianNumber(value){
+  const n=Math.trunc(Number(value));
+  if(!Number.isFinite(n))return String(value);
+  if(n<0)return 'minus '+spellIndonesianNumber(-n);
+  if(n<12)return ID_BASIC[n];
+  if(n<20)return ID_BASIC[n-10]+' belas';
+  if(n<100){const tens=Math.floor(n/10),rest=n%10;return ID_BASIC[tens]+' puluh'+(rest?' '+ID_BASIC[rest]:'');}
+  if(n<200)return 'seratus'+(n%100?' '+spellIndonesianNumber(n%100):'');
+  if(n<1000){const hundreds=Math.floor(n/100),rest=n%100;return ID_BASIC[hundreds]+' ratus'+(rest?' '+spellIndonesianNumber(rest):'');}
+  if(n<2000)return 'seribu'+(n%1000?' '+spellIndonesianNumber(n%1000):'');
+  const scales=[[1e12,'triliun'],[1e9,'miliar'],[1e6,'juta'],[1e3,'ribu']];
+  for(const [size,name] of scales){
+    if(n>=size){const q=Math.floor(n/size),rest=n%size;return spellIndonesianNumber(q)+' '+name+(rest?' '+spellIndonesianNumber(rest):'');}
+  }
+  return String(n);
+}
+function spellNumber(value,language=currentTtsLanguage()){
+  const n=Number(value);
+  if(!Number.isFinite(n))return String(value);
+  const english=isEnglish(language),speller=english?spellEnglishNumber:spellIndonesianNumber;
+  const whole=Math.trunc(n);
+  let text=speller(whole);
+  const fixed=String(n);
+  const dot=fixed.indexOf('.');
+  if(dot>=0){
+    const fraction=fixed.slice(dot+1).replace(/0+$/,'');
+    if(fraction){
+      const digits=[...fraction].map(ch=>speller(Number(ch))).join(' ');
+      text+=(english?' point ':' koma ')+digits;
+    }
+  }
+  return text;
+}
+function timeWords(lapMs,language=currentTtsLanguage()){
+  const raw=Number(lapMs);
+  if(!Number.isFinite(raw))return '';
+  const ms=Math.max(0,Math.round(raw));
+  const whole=Math.floor(ms/1000);
+  const fraction=String(ms%1000).padStart(3,'0').replace(/0+$/,'');
+  const english=isEnglish(language),speller=english?spellEnglishNumber:spellIndonesianNumber;
+  let text=speller(whole);
+  if(fraction){
+    const digits=[...fraction].map(ch=>speller(Number(ch))).join(' ');
+    text+=(english?' point ':' koma ')+digits;
+  }
+  return text;
+}
 function practiceLapText(name,lapMs,language=currentTtsLanguage()){
   return isEnglish(language)
-    ?`${name} lap ${timeSeconds(lapMs)} seconds`
-    :`${name} lap ${timeSeconds(lapMs)} detik`;
+    ?`${name} lap ${timeWords(lapMs,language)} seconds`
+    :`${name} lap ${timeWords(lapMs,language)} detik`;
 }
 function bestLapText(name,lapMs,language=currentTtsLanguage()){
   return isEnglish(language)
-    ?`${name} best lap ${timeSeconds(lapMs)} seconds`
-    :`${name} lap terbaik ${timeSeconds(lapMs)} detik`;
+    ?`${name} best lap ${timeWords(lapMs,language)} seconds`
+    :`${name} lap terbaik ${timeWords(lapMs,language)} detik`;
 }
 function remainingWords(threshold,language=currentTtsLanguage()){
   const ms=Number(threshold);
   if(ms>=60000){
-    const count=Math.round(ms/60000);
+    const count=Math.round(ms/60000),spoken=spellNumber(count,language);
     return isEnglish(language)
-      ?count+(count===1?' minute':' minutes')+' remaining'
-      :`sisa waktu ${count} menit`;
+      ?`${spoken} ${count===1?'minute':'minutes'} remaining`
+      :`sisa waktu ${spoken} menit`;
   }
-  const count=Math.round(ms/1000);
+  const count=Math.round(ms/1000),spoken=spellNumber(count,language);
   return isEnglish(language)
-    ?count+(count===1?' second':' seconds')+' remaining'
-    :`sisa waktu ${count} detik`;
+    ?`${spoken} ${count===1?'second':'seconds'} remaining`
+    :`sisa waktu ${spoken} detik`;
 }
 function countdownWords(value,language=currentTtsLanguage()){
   const index=Number(value);
-  if(isEnglish(language)){
-    const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten',
-      'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];
-    if(Number.isInteger(index)&&index>=0&&index<words.length)return words[index];
-    return String(value);
-  }
-  const words=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh',
-    'sebelas','dua belas','tiga belas','empat belas','lima belas','enam belas','tujuh belas',
-    'delapan belas','sembilan belas','dua puluh'];
-  if(Number.isInteger(index)&&index>=0&&index<words.length)return words[index];
+  if(Number.isFinite(index)&&Number.isInteger(index)&&index>=0)return spellNumber(index,language);
   return String(value);
 }
 function positionPhrase(name,position,language=currentTtsLanguage()){
   return isEnglish(language)
-    ?`${name} position ${position}`
-    :`${name} posisi ${position}`;
+    ?`${name} position ${spellNumber(position,language)}`
+    :`${name} posisi ${spellNumber(position,language)}`;
 }
 function lastLapPhrase(name,position,language=currentTtsLanguage()){
-  if(isEnglish(language))return `${name}${position?' position '+position:''} last lap`;
-  return `${name}${position?' posisi '+position:''} lap terakhir`;
+  const where=position?(isEnglish(language)?' position ':' posisi ')+spellNumber(position,language):'';
+  if(isEnglish(language))return `${name}${where} last lap`;
+  return `${name}${where} lap terakhir`;
 }
 function finishPhrase(name,language=currentTtsLanguage()){
   return isEnglish(language)?`${name} finished`:`${name} selesai`;
@@ -192,16 +258,59 @@ function practiceEndPhrase(language=currentTtsLanguage()){
 }
 
 /* ---------- Supertonic audio cache and playback ----------------------- */
-function invalidateTtsCache(){ttsGeneration++;ttsCache.clear();}
+function makeTtsJob(text,language,voice,rate){
+  return {text:String(text||''),
+    language:canonicalTtsLanguage(language===undefined?settings.tts_language:language),
+    voice:voice===undefined?selectedVoiceId():String(voice||''),
+    rate:clampRate(rate===undefined?settings.tts_rate:rate)};
+}
+function invalidateTtsCache(){
+  ttsGeneration++;prewarmToken++;
+  ttsCache.clear();decodedTts.clear();decodePending.clear();inflightFetches.clear();
+}
 function ttsCacheKey(job){
   return ttsGeneration+'|'+canonicalTtsLanguage(job.language)+'|'+String(job.voice||'')+'|'+Number(job.rate).toFixed(2)+'|'+job.text;
 }
 function cachePut(key,blob){
+  if(ttsCache.has(key))ttsCache.delete(key);
   ttsCache.set(key,blob);
   while(ttsCache.size>TTS_CACHE_LIMIT){
     const first=ttsCache.keys().next().value;
     ttsCache.delete(first);
+    decodedTts.delete(first);
   }
+}
+function ensureDecoded(key,blob){
+  if(decodedTts.has(key))return Promise.resolve(decodedTts.get(key));
+  if(decodePending.has(key))return decodePending.get(key);
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC||!blob||typeof blob.arrayBuffer!=='function')return Promise.resolve(null);
+  let ctx=null;
+  try{ctx=audioContext();}catch(_){ctx=null;}
+  if(!ctx||typeof ctx.decodeAudioData!=='function')return Promise.resolve(null);
+  const pending=Promise.resolve().then(()=>blob.arrayBuffer()).then(buffer=>new Promise((resolve,reject)=>{
+    let settled=false;
+    const done=value=>{if(settled)return;settled=true;resolve(value);};
+    const fail=error=>{if(settled)return;settled=true;reject(error);};
+    try{
+      const ret=ctx.decodeAudioData(buffer,done,fail);
+      if(ret&&typeof ret.then==='function')ret.then(done,fail);
+    }catch(error){fail(error);}
+  })).then(buffer=>{
+    if(buffer&&key.startsWith(ttsGeneration+'|')){
+      if(decodedTts.has(key))decodedTts.delete(key);
+      decodedTts.set(key,buffer);
+      while(decodedTts.size>TTS_CACHE_LIMIT)decodedTts.delete(decodedTts.keys().next().value);
+    }
+    return buffer||null;
+  }).catch(()=>null);
+  let tracked;
+  tracked=pending.then(buffer=>{
+    if(decodePending.get(key)===tracked)decodePending.delete(key);
+    return buffer;
+  });
+  decodePending.set(key,tracked);
+  return tracked;
 }
 function fetchSupertonicBlob(job,voiceId){
   if(typeof window.fetch!=='function')return Promise.reject(new Error('fetch unavailable'));
@@ -219,6 +328,55 @@ function fetchSupertonicBlob(job,voiceId){
   const pending=whenAuth();
   return pending?pending.then(run):run();
 }
+function fetchTtsBlob(job){
+  const key=ttsCacheKey(job),existing=inflightFetches.get(key);
+  if(existing)return existing;
+  let tracked;
+  const base=fetchSupertonicBlob(job,job.voice).then(blob=>{
+    if(key.startsWith(ttsGeneration+'|'))cachePut(key,blob);
+    return blob;
+  });
+  tracked=base.then(value=>{
+    if(inflightFetches.get(key)===tracked)inflightFetches.delete(key);
+    return value;
+  },error=>{
+    if(inflightFetches.get(key)===tracked)inflightFetches.delete(key);
+    throw error;
+  });
+  inflightFetches.set(key,tracked);
+  return tracked;
+}
+function prefetchQueued(){
+  if(typeof window.fetch!=='function'||!queue.length)return;
+  const next=queue[0];
+  if(!next)return;
+  const job=makeTtsJob(next.text,next.language,next.voice,next.rate);
+  const key=ttsCacheKey(job);
+  if(ttsCache.has(key)||inflightFetches.has(key))return;
+  fetchTtsBlob(job).catch(()=>{});
+}
+function prewarmCountdown(){
+  if(typeof window.fetch!=='function')return;
+  const token=++prewarmToken;
+  const language=currentTtsLanguage(),voice=selectedVoiceId(),rate=clampRate(settings.tts_rate);
+  let index=0;
+  const step=()=>{
+    if(token!==prewarmToken)return;
+    if(speaking||raceActive||countdownActive){setTimeout(step,300);return;}
+    if(index>=COUNTDOWN_PREWARM_VALUES.length)return;
+    const value=COUNTDOWN_PREWARM_VALUES[index++];
+    const job=makeTtsJob(countdownWords(value,language),language,voice,rate);
+    const key=ttsCacheKey(job);
+    if(decodedTts.has(key)){step();return;}
+    const cached=ttsCache.get(key);
+    const source=cached?Promise.resolve(cached):fetchTtsBlob(job);
+    source.then(blob=>{
+      if(token!==prewarmToken)return null;
+      return ensureDecoded(key,blob);
+    }).then(()=>{if(token===prewarmToken)step();}).catch(()=>{/* hentikan prewarm saat TTS gagal */});
+  };
+  setTimeout(step,0);
+}
 function stopCurrentAudio(){
   if(activeAudio){
     try{activeAudio.onended=null;activeAudio.onerror=null;activeAudio.pause();}catch(_){}
@@ -228,6 +386,206 @@ function stopCurrentAudio(){
     try{if(window.URL&&typeof window.URL.revokeObjectURL==='function')window.URL.revokeObjectURL(activeAudioUrl);}catch(_){}
   }
   activeAudioUrl=null;
+}
+
+/* ---------- countdown channel (tone, then number after a fixed gap) --- */
+function preemptNormalSpeech(){
+  const session=currentJob;
+  if(!session||session.countdown)return;
+  session.done=true;
+  clearFetchTimer(session);
+  clearAudioTimer(session);
+  clearSpeechTimers();
+  stopSessionAudio(session);
+  if(session.mode==='speech'){
+    try{if(window.speechSynthesis&&window.speechSynthesis.cancel)window.speechSynthesis.cancel();}catch(_){}
+  }
+  if(currentJob===session)currentJob=null;
+  speechFinish=null;
+  speaking=false;
+}
+function cancelCountdownPlayback(){
+  countdownToken++;
+  if(countdownTimer){clearTimeout(countdownTimer);countdownTimer=null;}
+  if(countdownSource){
+    const source=countdownSource;countdownSource=null;
+    try{source.onended=null;}catch(_){}
+    try{if(typeof source.stop==='function')source.stop();}catch(_){}
+    try{if(typeof source.disconnect==='function')source.disconnect();}catch(_){}
+  }
+  if(countdownAudio){
+    const player=countdownAudio;countdownAudio=null;
+    try{player.onended=null;player.onerror=null;player.pause();}catch(_){}
+  }
+  if(countdownAudioUrl){
+    const url=countdownAudioUrl;countdownAudioUrl=null;
+    try{if(window.URL&&typeof window.URL.revokeObjectURL==='function')window.URL.revokeObjectURL(url);}catch(_){}
+  }
+  const session=countdownSpeechSession;
+  countdownSpeechSession=null;
+  countdownUsingSpeech=false;
+  if(session){
+    session.done=true;
+    if(currentJob===session){
+      clearFetchTimer(session);clearAudioTimer(session);clearSpeechTimers();stopSessionAudio(session);
+      try{if(window.speechSynthesis&&window.speechSynthesis.cancel)window.speechSynthesis.cancel();}catch(_){}
+      currentJob=null;speechFinish=null;speaking=false;
+    }
+  }
+  return countdownToken;
+}
+function stopCountdownPlayback(options){
+  const opts=options||{};
+  cancelCountdownPlayback();
+  if(opts.release!==false){countdownActive=false;countdownHold=false;}
+  if(opts.drain!==false&&!countdownActive&&!speaking&&queue.length)drain();
+}
+function finishCountdownPlayback(token){
+  if(token!==countdownToken)return;
+  if(countdownTimer){clearTimeout(countdownTimer);countdownTimer=null;}
+  countdownSource=null;countdownAudio=null;
+  if(countdownAudioUrl){
+    const url=countdownAudioUrl;countdownAudioUrl=null;
+    try{if(window.URL&&typeof window.URL.revokeObjectURL==='function')window.URL.revokeObjectURL(url);}catch(_){}
+  }
+  countdownUsingSpeech=false;
+  if(!countdownHold){
+    countdownActive=false;countdownHold=false;
+    drain();
+  }
+}
+function startCountdownSpeech(job,token){
+  if(token!==countdownToken)return;
+  const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
+  if(!synth||!Utterance){finishCountdownPlayback(token);return;}
+  const session={token:++speechToken,countdown:true,countdownToken:token,job,done:false,mode:'speech',
+    fetchTimer:null,audioTimer:null,audio:null,audioUrl:null};
+  currentJob=session;
+  speaking=true;
+  countdownSpeechSession=session;
+  countdownUsingSpeech=true;
+  speechFinish=null;
+  startBrowserSpeech(session);
+}
+function playCountdownNumber(value,language,options){
+  const opts=options||{};
+  const hold=!!opts.hold;
+  const lang=canonicalTtsLanguage(language===undefined?settings.tts_language:language);
+  cancelCountdownPlayback();
+  preemptNormalSpeech();
+  const token=countdownToken;
+  const startedAt=Date.now();
+  countdownActive=true;
+  countdownHold=hold;
+  countdownUsingSpeech=false;
+  const job=makeTtsJob(countdownWords(value,lang),lang,selectedVoiceId(),clampRate(settings.tts_rate));
+  const key=ttsCacheKey(job);
+  let tone=null;
+  try{tone=countdownTone(value);}catch(_){tone=null;}
+  const ctx=tone&&tone.ctx?tone.ctx:null;
+  const toneAt=tone?(Number(tone.at)||0):0;
+  const gapSeconds=COUNTDOWN_TONE_GAP_MS/1000;
+  const startDecoded=(buffer)=>{
+    if(token!==countdownToken)return false;
+    if(!buffer||!ctx||typeof ctx.createBufferSource!=='function')return false;
+    let source=null;
+    try{
+      source=ctx.createBufferSource();
+      source.buffer=buffer;
+      if(typeof source.connect==='function')source.connect(ctx.destination);
+      countdownSource=source;
+      source.onended=()=>{
+        if(token!==countdownToken||countdownSource!==source)return;
+        countdownSource=null;
+        finishCountdownPlayback(token);
+      };
+      if(tone)source.start(toneAt+gapSeconds);else source.start(0);
+      return true;
+    }catch(_){
+      if(countdownSource===source)countdownSource=null;
+      try{if(source&&typeof source.disconnect==='function')source.disconnect();}catch(__){}
+      return false;
+    }
+  };
+  const startFile=(blob)=>{
+    if(token!==countdownToken)return false;
+    try{
+      if(!(window.URL&&typeof window.URL.createObjectURL==='function')||typeof window.Audio!=='function')return false;
+      const url=window.URL.createObjectURL(blob);
+      const player=new window.Audio(url);
+      countdownAudio=player;countdownAudioUrl=url;
+      player.volume=1;
+      const releaseUrl=()=>{
+        if(countdownAudioUrl===url){
+          countdownAudioUrl=null;
+          try{if(window.URL&&typeof window.URL.revokeObjectURL==='function')window.URL.revokeObjectURL(url);}catch(_){}
+        }
+      };
+      const fail=()=>{
+        if(token!==countdownToken||countdownAudio!==player)return;
+        try{player.onended=null;player.onerror=null;player.pause();}catch(_){}
+        countdownAudio=null;releaseUrl();
+        startCountdownSpeech(job,token);
+      };
+      player.onended=()=>{
+        if(token!==countdownToken||countdownAudio!==player)return;
+        countdownAudio=null;releaseUrl();
+        finishCountdownPlayback(token);
+      };
+      player.onerror=fail;
+      const played=player.play();
+      if(played&&typeof played.catch==='function')played.catch(fail);
+      return true;
+    }catch(_){return false;}
+  };
+  const playBlob=(blob)=>{
+    if(token!==countdownToken)return;
+    const cachedBuffer=decodedTts.get(key);
+    if(cachedBuffer&&startDecoded(cachedBuffer))return;
+    const playFileAfterGap=()=>{
+      if(token!==countdownToken)return;
+      const waitMs=tone?Math.max(0,COUNTDOWN_TONE_GAP_MS-Math.max(0,Date.now()-startedAt)):0;
+      const run=()=>{
+        countdownTimer=null;
+        if(token!==countdownToken)return;
+        if(!startFile(blob))startCountdownSpeech(job,token);
+      };
+      if(waitMs>0)countdownTimer=setTimeout(run,waitMs);else run();
+    };
+    if(ctx&&typeof ctx.decodeAudioData==='function'&&blob&&typeof blob.arrayBuffer==='function'){
+      ensureDecoded(key,blob).then(buffer=>{
+        if(token!==countdownToken)return;
+        if(buffer&&startDecoded(buffer))return;
+        playFileAfterGap();
+      });
+    }else{
+      playFileAfterGap();
+    }
+  };
+  const decoded=decodedTts.get(key);
+  if(decoded&&startDecoded(decoded))return;
+  const startSpeechAfterGap=()=>{
+    if(token!==countdownToken)return;
+    const waitMs=tone?Math.max(0,COUNTDOWN_TONE_GAP_MS-Math.max(0,Date.now()-startedAt)):0;
+    const run=()=>{
+      countdownTimer=null;
+      if(token!==countdownToken)return;
+      startCountdownSpeech(job,token);
+    };
+    if(waitMs>0)countdownTimer=setTimeout(run,waitMs);else run();
+  };
+  const cached=ttsCache.get(key);
+  if(cached){playBlob(cached);return;}
+  if(typeof window.fetch==='function'){
+    fetchTtsBlob(job).then(blob=>{
+      if(token!==countdownToken)return;
+      playBlob(blob);
+    }).catch(()=>{
+      startSpeechAfterGap();
+    });
+    return;
+  }
+  startCountdownSpeech(job,token);
 }
 
 /* ---------- matching-locale browser speech fallback ------------------- */
@@ -284,6 +642,12 @@ function endJob(session,reason){
   speechFinish=null;
   speaking=false;
   currentJob=null;
+  if(session.countdown){
+    if(countdownSpeechSession===session)countdownSpeechSession=null;
+    countdownUsingSpeech=false;
+    if(session.countdownToken===countdownToken)finishCountdownPlayback(session.countdownToken);
+    return;
+  }
   drain();
 }
 function startBrowserSpeech(session){
@@ -342,6 +706,7 @@ function startBrowserSpeech(session){
     try{synth.cancel();}catch(_){}
     finish('timeout');
   },limit);
+  if(!session.countdown)prefetchQueued();
 }
 function startSupertonicAudio(session,blob){
   if(!session||session.done||currentJob!==session)return;
@@ -376,25 +741,24 @@ function startSupertonicAudio(session,blob){
         startBrowserSpeech(session);
       });
     }
+    prefetchQueued();
   }catch(_){
     try{if(url&&window.URL&&window.URL.revokeObjectURL)window.URL.revokeObjectURL(url);}catch(__){}
     session.audio=null;session.audioUrl=null;
     startBrowserSpeech(session);
   }
 }
-function startSupertonicFetch(session,key){
+function startSupertonicFetch(session,job){
   if(!session||session.done||currentJob!==session)return;
   session.mode='fetch';
   speechFinish=null;
-  const job=session.job;
   session.fetchTimer=setTimeout(()=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
     startBrowserSpeech(session);
   },SUPERTONIC_FETCH_TIMEOUT_MS);
-  fetchSupertonicBlob(job,job.voice).then(blob=>{
+  fetchTtsBlob(job).then(blob=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
     clearFetchTimer(session);
-    cachePut(key,blob);
     startSupertonicAudio(session,blob);
   }).catch(()=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
@@ -403,10 +767,11 @@ function startSupertonicFetch(session,key){
   });
 }
 function drain(){
-  if(speaking||!queue.length)return;
+  if(speaking||countdownActive||!queue.length)return;
   const job=queue.shift();
   job.language=canonicalTtsLanguage(job.language);
   job.rate=clampRate(job.rate);
+  if(!job.voice)job.voice=selectedVoiceId();
   speaking=true;
   const session={token:++speechToken,job,done:false,mode:'speech',fetchTimer:null,audioTimer:null,audio:null,audioUrl:null};
   currentJob=session;
@@ -418,7 +783,7 @@ function drain(){
   const key=ttsCacheKey(job);
   const cached=ttsCache.get(key);
   if(cached){startSupertonicAudio(session,cached);return;}
-  startSupertonicFetch(session,key);
+  startSupertonicFetch(session,job);
 }
 function speechWatchdog(){
   const synth=window.speechSynthesis;
@@ -445,10 +810,11 @@ function say(text,language){
   while(queue.length>=MAX_QUEUE)queue.shift();
   queue.push(job);
   drain();
+  if(speaking&&currentJob&&currentJob.mode!=='fetch'&&!countdownActive)prefetchQueued();
 }
 function testPassingBeep(){beep(false);}
 function testIgnoredBeep(){beep(true);}
-function testCountdown(){countdownTone(3);say(countdownWords(3,currentTtsLanguage()),currentTtsLanguage());}
+function testCountdown(){playCountdownNumber(3,currentTtsLanguage(),{hold:false});}
 function testHorn(){playHorn();}
 function testSpeech(){say(testPhrase(currentTtsLanguage()),currentTtsLanguage());}
 function enqueue(job){
@@ -472,66 +838,120 @@ function bestAnnouncement(e,language=currentTtsLanguage()){
   const lang=canonicalTtsLanguage(language);
   say(bestLapText(name,e.lap_ms,lang),lang);
 }
-function processEvents(race,activeEvent){
-  const language=currentTtsLanguage();
-  const sid=race.session_id;
-  if(sid!==sessionId){sessionId=sid;pendingBest=null;}
-  raceCfg=race.cfg||raceCfg||{};
-  raceActive=['live','countdown','paused'].includes(race.status);
-  const practice=activeEvent&&activeEvent.mode==='practice';
+function resetRaceSession(sid){
+  sessionId=sid;
+  lastEvent=0;
+  pendingBest=null;
+  lastRaceStatus=null;
+  stopCountdownPlayback({release:true,drain:false});
+  queue.length=0;
+  preemptNormalSpeech();
+}
+function applyRaceContext(status,cfg,practice){
+  const previous=lastRaceStatus;
+  if(cfg&&typeof cfg==='object')raceCfg=cfg;
+  if(status!==undefined)lastRaceStatus=status;
+  raceActive=['live','countdown','paused'].includes(lastRaceStatus);
+  if(practice!==undefined)racePractice=!!practice;
+  if(previous==='countdown'&&lastRaceStatus!=='countdown'){
+    stopCountdownPlayback({release:true,drain:true});
+  }
+}
+function handleRaceEvent(e,language){
+  if(!e||typeof e!=='object')return;
+  if(e.kind==='go'||e.kind==='finish')stopCountdownPlayback({release:true,drain:true});
+  if(racePractice)return;
+  if(raceCfg.sound===0||raceCfg.sound===false)return;
+  const name=ttsName(e),pos=settings.announce_position_mode,best=settings.announce_best_lap_mode;
   const staggered=raceCfg.start_mode==='staggered';
-  for(const e of race.events||[]){
-    if(!Number.isFinite(e.id)||e.id<=lastEvent)continue;
-    lastEvent=e.id;
-    if(practice)continue;
-    if(raceCfg.sound===0||raceCfg.sound===false)continue;
-    const name=ttsName(e),pos=settings.announce_position_mode,best=settings.announce_best_lap_mode;
-    const livePosition=!staggered&&pos!=='off';
-    if(e.kind==='countdown'&&settings.sound_countdown){
-      countdownTone(e.value);
-      say(countdownWords(e.value,language),language);
-    }else if(e.kind==='go'&&settings.sound_countdown&&e.horn!==false)playHorn();
-    else if(e.kind==='stagger_call'&&settings.announce_driver&&name)say(name,language);
-    else if(e.kind==='driver_passing'&&name){
-      if(e.origin){
-        if(staggered&&raceCfg.stagger_mode!=='auto')say(name,language);
-        continue;
-      }
-      if(e.finished||e.last_lap)continue;
-      const parts=[];
-      if(e.position&&pos==='passing'&&livePosition)parts.push((isEnglish(language)?'position ':'posisi ')+e.position);
-      if(settings.announce_lap&&!e.origin)parts.push('lap '+e.lap);
-      if(parts.length)say(name+' '+parts.join(' '),language);
+  const livePosition=!staggered&&pos!=='off';
+  if(e.kind==='countdown'){
+    if(settings.sound_countdown)playCountdownNumber(e.value,language,{hold:lastRaceStatus==='countdown'});
+  }else if(e.kind==='go'){
+    if(settings.sound_countdown&&e.horn!==false)playHorn();
+  }else if(e.kind==='stagger_call'&&settings.announce_driver&&name){
+    say(name,language);
+  }else if(e.kind==='driver_passing'&&name){
+    if(e.origin){
+      if(staggered&&raceCfg.stagger_mode!=='auto')say(name,language);
+      return;
     }
-    else if(e.kind==='position_change'&&livePosition&&pos==='changed'&&name){
-      say(positionPhrase(name,e.position,language),language);
+    if(e.finished||e.last_lap)return;
+    const parts=[];
+    if(e.position&&pos==='passing'&&livePosition)parts.push((isEnglish(language)?'position ':'posisi ')+spellNumber(e.position,language));
+    if(settings.announce_lap&&!e.origin&&e.lap!=null)parts.push('lap '+spellNumber(e.lap,language));
+    if(parts.length)say(name+' '+parts.join(' '),language);
+  }else if(e.kind==='position_change'&&livePosition&&pos==='changed'&&name){
+    say(positionPhrase(name,e.position,language),language);
+  }else if(e.kind==='best_lap'){
+    if(best==='immediate')bestAnnouncement(e,language);
+    else if(best==='interval')pendingBest=e;
+  }else if(e.kind==='lap'){
+    if(pendingBest&&best==='interval'&&e.global_lap>0&&e.global_lap%settings.announce_best_lap_every===0){
+      bestAnnouncement(pendingBest,language);pendingBest=null;
     }
-    else if(e.kind==='best_lap'){
-      if(best==='immediate')bestAnnouncement(e,language);
-      else if(best==='interval')pendingBest=e;
-    }else if(e.kind==='lap'){
-      if(pendingBest&&best==='interval'&&e.global_lap>0&&e.global_lap%settings.announce_best_lap_every===0){
-        bestAnnouncement(pendingBest,language);pendingBest=null;
-      }
-    }else if(e.kind==='last_lap'&&settings.announce_last_lap&&name){
-      say(lastLapPhrase(name,livePosition&&e.position?e.position:'',language),language);
-    }else if(e.kind==='driver_finish'&&settings.announce_finish&&name){
-      say(finishPhrase(name,language),language);
-    }else if(e.kind==='time_up'&&settings.announce_time_up){
-      say(timeUpPhrase(name,language),language);
-    }else if(e.kind==='time_remaining'&&settings.announce_remaining_scope!=='off'){
-      if(staggered&&settings.announce_remaining_scope==='first'&&!e.first_started)continue;
-      const words=remainingWords(e.threshold_ms??e.remaining_ms,language);
-      say(`${name?name+' ':''}${words}`,language);
-    }else if(e.kind==='finish'&&settings.announce_finish){
-      say(raceFinishPhrase(language),language);
-      for(const row of e.results||[]){
-        if(ttsName(row)&&row.position){
-          say(positionPhrase(ttsName(row),row.position,language),language);
-        }
+  }else if(e.kind==='last_lap'&&settings.announce_last_lap&&name){
+    say(lastLapPhrase(name,livePosition&&e.position?e.position:'',language),language);
+  }else if(e.kind==='driver_finish'&&settings.announce_finish&&name){
+    say(finishPhrase(name,language),language);
+  }else if(e.kind==='time_up'&&settings.announce_time_up){
+    say(timeUpPhrase(name,language),language);
+  }else if(e.kind==='time_remaining'&&settings.announce_remaining_scope!=='off'){
+    if(staggered&&settings.announce_remaining_scope==='first'&&!e.first_started)return;
+    const words=remainingWords(e.threshold_ms??e.remaining_ms,language);
+    say(`${name?name+' ':''}${words}`,language);
+  }else if(e.kind==='finish'&&settings.announce_finish){
+    say(raceFinishPhrase(language),language);
+    for(const row of e.results||[]){
+      if(ttsName(row)&&row.position){
+        say(positionPhrase(ttsName(row),row.position,language),language);
       }
     }
   }
+}
+function processEvents(race,activeEvent){
+  if(!race||typeof race!=='object')return;
+  const sid=race.session_id;
+  const practice=!!(activeEvent&&activeEvent.mode==='practice');
+  if(sid!=null&&sid!==sessionId)resetRaceSession(sid);
+  applyRaceContext(race.status,race.cfg,practice);
+  const language=currentTtsLanguage();
+  for(const e of race.events||[]){
+    if(!e)continue;
+    const id=Number(e.id);
+    if(!Number.isFinite(id)||id<=lastEvent)continue;
+    lastEvent=id;
+    handleRaceEvent(e,language);
+  }
+}
+function notifyRaceUi(env){
+  if(typeof raceUiHandler!=='function')return;
+  try{raceUiHandler(env);}catch(_){}
+}
+function applySseRaceEvent(env){
+  const sid=env.session_id;
+  if(sid!=null&&sid!==sessionId)resetRaceSession(sid);
+  const event=env.event||{};
+  const id=Number(event.id);
+  if(!Number.isFinite(id)||id<=lastEvent)return;
+  applyRaceContext(env.status,env.cfg,!!env.practice);
+  if(lastEvent===0||id===lastEvent+1){
+    lastEvent=id;
+    handleRaceEvent(event,currentTtsLanguage());
+  }else{
+    pollQueued=true;
+    if(!pollBusy)poll();
+  }
+}
+function handleRaceEnvelope(env){
+  if(!env||env.kind!=='race_event')return;
+  if(!ready){
+    bufferedRaceEvents.push(env);
+    while(bufferedRaceEvents.length>200)bufferedRaceEvents.shift();
+    return;
+  }
+  notifyRaceUi(env);
+  applySseRaceEvent(env);
 }
 
 /* ---------- settings UI and Supertonic voices ------------------------ */
@@ -636,6 +1056,7 @@ async function load(){
   await refreshSupertonicStatus();
   renderSettings();
   setText('soundSaved','tersimpan');
+  prewarmCountdown();
 }
 let saveChain=Promise.resolve();
 function save(){
@@ -664,6 +1085,7 @@ function save(){
       invalidateTtsCache();
       setText('soundSaved','tersimpan');
       renderSupertonicVoices();
+      prewarmCountdown();
     }catch(e){
       setText('soundSaved','Gagal: '+e.message);
     }
@@ -684,6 +1106,7 @@ async function saveSelectedVoice(){
     invalidateTtsCache();
     setText('soundSaved','tersimpan');
     renderSupertonicVoices();
+    prewarmCountdown();
   }catch(e){
     setText('soundSaved','Gagal: '+e.message);
   }
@@ -741,7 +1164,9 @@ let source=null;
 function connectEvents(){
   if(typeof EventSource!=='function')return;
   source=new EventSource('/api/events');
-  source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_passing'){
+  source.onmessage=ev=>{try{const e=JSON.parse(ev.data);if(e.kind==='race_event'){
+    handleRaceEnvelope(e);
+  }else if(e.kind==='race_passing'){
     if(!raceActive||(raceCfg.sound!==0&&raceCfg.sound!==false))beep(!e.result?.diterima);
     practiceAnnouncement(e);
   }else if(e.kind==='event_practice_end'){
@@ -753,15 +1178,32 @@ function connectEvents(){
 }
 let ready=false;
 const poll=async()=>{
-  if(pollBusy)return;pollBusy=true;
+  if(pollBusy){pollQueued=true;return;}
+  pollBusy=true;pollQueued=false;
   try{
     const r=await api('/api/race/state');const race=r.race||{};
-    if(!ready){sessionId=race.session_id;lastEvent=Math.max(0,...(race.events||[]).map(e=>e.id));ready=true;}
-    else processEvents(race,r.active_event);
-  }catch(_){}finally{pollBusy=false;}
+    if(!ready){
+      const sid=race.session_id;
+      if(sid!=null&&sid!==sessionId)resetRaceSession(sid);
+      let max=0;for(const e of race.events||[]){const id=Number(e&&e.id);if(Number.isFinite(id)&&id>max)max=id;}
+      lastEvent=max;
+      applyRaceContext(race.status,race.cfg,!!(r.active_event&&r.active_event.mode==='practice'));
+      ready=true;
+      const replay=bufferedRaceEvents.splice(0);
+      for(const env of replay)handleRaceEnvelope(env);
+    }else{
+      processEvents(race,r.active_event);
+    }
+  }catch(_){}finally{
+    pollBusy=false;
+    if(pollQueued){pollQueued=false;poll();}
+  }
 };
 window.YurLapsSound={enqueue,say,testPassingBeep,testIgnoredBeep,testCountdown,testHorn,testSpeech,load,processEvents,refreshSupertonicStatus};
-window.YurLapsEvents={race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);}};
+window.YurLapsEvents={
+  race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);},
+  onRaceEvent:handler=>{raceUiHandler=typeof handler==='function'?handler:null;return()=>{if(raceUiHandler===handler)raceUiHandler=null;};}
+};
 const startSounds=()=>{connectEvents();load().then(poll);setInterval(poll,250);};
 const pendingAuth=whenAuth();
 if(pendingAuth)pendingAuth.then(startSounds);else startSounds();

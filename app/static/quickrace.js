@@ -141,6 +141,9 @@ function clearEventLapCache(){
 }
 const state = { trackId:null, classId:null, presetId:null, peserta:[] };
 let sesi = null;        // snapshot dari server
+const raceUiState = { sessionId:null, eventId:0, status:null, countdownValue:null, cfg:null,
+  hasStatus:false, hasCountdown:false, hasCfg:false };
+let raceFinishedNotice = null;
 let dirty = false;
 let toastTimer = null;
 
@@ -364,7 +367,7 @@ async function muatAwal(){
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
   applyMasterLinks();
-  sesi = b.race;
+  sesi = reconcileRaceUi(b.race);
   state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
   const c = sesi.cfg || {};
   state.classId = DATA.classes.some(item => String(item.id) === String(c.class_id))
@@ -391,12 +394,101 @@ function pulihkanPeserta(){
   }));
 }
 
+function raceEventMaxId(race){
+  let max = 0;
+  for(const event of (race && Array.isArray(race.events) ? race.events : [])){
+    const id = Number(event && event.id);
+    if(Number.isFinite(id) && id > max) max = id;
+  }
+  return max;
+}
+function adoptRaceUiSnapshot(race, snapshotMax){
+  raceUiState.sessionId = race && race.session_id != null ? race.session_id : null;
+  raceUiState.eventId = Number.isFinite(Number(snapshotMax)) ? Number(snapshotMax) : raceEventMaxId(race);
+  raceUiState.status = race && race.status !== undefined ? race.status : null;
+  raceUiState.countdownValue = race && race.countdown_value !== undefined ? race.countdown_value : null;
+  raceUiState.cfg = race && race.cfg ? Object.assign({}, race.cfg) : null;
+  raceUiState.hasStatus = !!race && race.status !== undefined && race.status !== null;
+  raceUiState.hasCountdown = !!race && race.countdown_value !== undefined && race.countdown_value !== null;
+  raceUiState.hasCfg = !!race && !!race.cfg;
+  return race;
+}
+function reconcileRaceUi(race){
+  if(!race) return race;
+  const sid = race.session_id != null ? race.session_id : null;
+  const snapshotMax = raceEventMaxId(race);
+  if(raceUiState.sessionId === sid){
+    if(snapshotMax < raceUiState.eventId){
+      if(raceUiState.hasStatus) race.status = raceUiState.status;
+      if(raceUiState.hasCountdown) race.countdown_value = raceUiState.countdownValue;
+      if(raceUiState.hasCfg && raceUiState.cfg) race.cfg = Object.assign({}, raceUiState.cfg);
+      return race;
+    }
+  }
+  return adoptRaceUiSnapshot(race, snapshotMax);
+}
+function applyRaceUiEvent(envelope){
+  if(!envelope || envelope.kind !== 'race_event') return false;
+  const sid = envelope.session_id;
+  if(!sesi || sid == null || String(sesi.session_id) !== String(sid)) return false;
+  if(raceUiState.sessionId === null || String(raceUiState.sessionId) !== String(sid)){
+    adoptRaceUiSnapshot(sesi, raceEventMaxId(sesi));
+  }
+  const event = envelope.event || {};
+  const eventId = Number(event.id);
+  if(Number.isFinite(eventId) && eventId <= raceUiState.eventId) return false;
+  let changed = false;
+  if(envelope.cfg && typeof envelope.cfg === 'object'){
+    sesi.cfg = Object.assign({}, sesi.cfg || {}, envelope.cfg);
+    raceUiState.cfg = Object.assign({}, envelope.cfg);
+    raceUiState.hasCfg = true;
+    changed = true;
+  }
+  if(envelope.status != null){
+    sesi.status = envelope.status;
+    raceUiState.status = envelope.status;
+    raceUiState.hasStatus = true;
+    changed = true;
+  }
+  if(event.kind === 'countdown' && event.value != null){
+    const value = Number(event.value);
+    if(Number.isFinite(value)){
+      sesi.countdown_value = value;
+      raceUiState.countdownValue = value;
+      raceUiState.hasCountdown = true;
+      changed = true;
+    }
+    if(envelope.status == null){
+      sesi.status = 'countdown';
+      raceUiState.status = 'countdown';
+      raceUiState.hasStatus = true;
+      changed = true;
+    }
+  }else if(event.kind === 'go' && envelope.status == null){
+    sesi.status = 'live';
+    raceUiState.status = 'live';
+    raceUiState.hasStatus = true;
+    changed = true;
+  }else if(event.kind === 'finish' && envelope.status == null){
+    sesi.status = 'done';
+    raceUiState.status = 'done';
+    raceUiState.hasStatus = true;
+    changed = true;
+  }
+  if(Number.isFinite(eventId)) raceUiState.eventId = eventId;
+  if(changed){
+    renderRaceStatus();
+    renderTombol();
+  }
+  return changed;
+}
 async function segarkanSesi(){
   const previousActive = DATA.activeEvent;
   const r = await api('/api/race/state');
-  sesi = r.race;
+  sesi = reconcileRaceUi(r.race);
   DATA.activeEvent = r.active_event || null;
-  if(window.YurLapsEvents) window.YurLapsEvents.race(sesi, DATA.activeEvent);
+  if(window.YurLapsEvents && typeof window.YurLapsEvents.race === 'function')
+    window.YurLapsEvents.race(sesi, DATA.activeEvent);
   return sesi;
 }
 
@@ -985,14 +1077,13 @@ function renderRaceStatus(){
 }
 async function refreshRace(){
   if(racePollBusy)return;racePollBusy=true;
-  const before=sesi?.status;
   try{
     await segarkanSesi();
     await refreshEventTiming();
     renderChips();renderWarnings();renderBoard();renderDetail();renderLog();renderTombol();renderRaceStatus();
     tickEventTimingClock();
     if(!$('modalLap').hidden)renderLapModal();
-    if(before!=='done'&&sesi.status==='done')selesaiTampil();
+    if(sesi.status==='done'&&raceFinishedNotice!==sesi.session_id)selesaiTampil();
   }catch(e){$('qrLead').textContent=e.message;}finally{racePollBusy=false;}
 }
 
@@ -1034,6 +1125,7 @@ async function finishAndDiscard(){
 }
 
 function selesaiTampil(){
+  if(sesi && sesi.session_id != null) raceFinishedNotice = sesi.session_id;
   $('cdLayer').hidden=true;
   $('liveTag').className = 'live idle';
   $('liveTag').innerHTML = '<i></i>SELESAI';
@@ -2573,10 +2665,9 @@ async function lapAction(action,payload){
   const driver=(ctx.drivers||[]).find(p=>p.uid===lapModalUid);
   const lastLap=action==='minus'&&driver
     &&Number(payload.index)===(driver.laps||[]).length-1;
-  const before=sesi?.status;
   try{
     const r=await api('/api/race/lap',{action,uid:lapModalUid,...payload});
-    sesi=r.race;
+    sesi=reconcileRaceUi(r.race);
     if(action==='plus')lapFocus=Number(payload.index);
     else if(action==='minus')lapFocus=Math.max(0,Number(payload.index));
     else if(['reset','undo','review'].includes(action))lapFocus=null;
@@ -2587,7 +2678,7 @@ async function lapAction(action,payload){
       :action==='minus'?(lastLap?'Lap terakhir dihapus':'Lap digabung ke lap berikutnya')
       :action==='reset'?'Driver direset (DNS)'
       :'Koreksi lap diterapkan');
-    if(before!=='done'&&sesi.status==='done')selesaiTampil();
+    if(sesi.status==='done'&&raceFinishedNotice!==sesi.session_id)selesaiTampil();
   }catch(e){gagal(e);}
 }
 $('lapDriver').onchange=()=>{lapModalUid=$('lapDriver').value;lapFocus=null;renderLapModal();};
@@ -2783,7 +2874,7 @@ async function muatUlangData(){
   DATA.preset = b.presets || [];
   DATA.activeEvent = b.active_event || null;
   applyMasterLinks();
-  sesi = b.race;
+  sesi = reconcileRaceUi(b.race);
   if(!DATA.track.some(t => t.id === state.trackId)){
     state.trackId = sesi.track_id || (DATA.track[0] && DATA.track[0].id) || null;
   }
@@ -9200,6 +9291,9 @@ $('championshipSetup').addEventListener('click', handleChampionshipClick);
     const pending = whenAuth();
     if(pending) await pending;
     await muatAwal();
+    if(sesi && sesi.status === 'done') raceFinishedNotice = sesi.session_id;
+    if(window.YurLapsEvents && typeof window.YurLapsEvents.onRaceEvent === 'function')
+      window.YurLapsEvents.onRaceEvent(applyRaceUiEvent);
     await renderHistory();
     show(DATA.activeEvent ? 'quickrace' : 'practice');
     // Jangan menimpa keadaan sesi: kalau aplikasi dibuka ulang di tengah

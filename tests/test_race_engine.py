@@ -641,6 +641,227 @@ class OfflineRaceTests(unittest.TestCase):
             self.assertEqual(migrated.members()[0]['name'],'Existing')
         finally:migrated._conn.close()
 
+    def test_next_tick_delay_wakes_at_countdown_boundaries_and_go_deadline(self):
+        previous=self.race.on_event;self.race.on_event=None
+        self.addCleanup(setattr,self.race,'on_event',previous)
+        with patch('app.race.time.monotonic',return_value=100):
+            self.status(10000)
+            self.race.set_cfg({'cd':5,'random_go':False,'start_mode':'grid'})
+            snap=self.race.mulai()
+        self.assertEqual(snap['status'],'countdown')
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=100.0),1.5)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=100.8),0.7)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=0.25,now=100.8),0.25)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=101.5),0.0)
+        with patch('app.race.time.monotonic',return_value=101.4):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.snapshot()['countdown_value'],5)
+        with patch('app.race.time.monotonic',return_value=101.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.snapshot()['countdown_value'],4)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=101.5),1.5)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=102.2),0.8)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=102.95),0.05)
+        with patch('app.race.time.monotonic',return_value=107.4):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.snapshot()['countdown_value'],1)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=107.4),0.1)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=107.4),0.1)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=107.6),0.0)
+        with patch('app.race.time.monotonic',return_value=107.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        # Random GO adds extra wait after number one; the boundary remains
+        # capped by `limit`, and the exact GO deadline is respected.
+        self.race._clear_session()
+        with patch('app.race.time.monotonic',return_value=200), \
+                patch('app.race.random.uniform',return_value=2.75):
+            self.race.set_cfg({'cd':5,'random_go':True,'start_mode':'grid'})
+            self.race.mulai()
+        self.assertAlmostEqual(self.race._go_due,208.75)
+        with patch('app.race.time.monotonic',return_value=208.0):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.snapshot()['countdown_value'],1)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=208.0),0.75)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=208.0),0.75)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=208.8),0.0)
+        with patch('app.race.time.monotonic',return_value=208.75):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=208.75),5.0)
+
+    def test_next_tick_delay_wakes_for_staggered_auto_calls_only(self):
+        previous=self.race.on_event;self.race.on_event=None
+        self.addCleanup(setattr,self.race,'on_event',previous)
+        self.assertEqual(self.race.next_tick_delay(limit=1.0,now=0.0),1.0)
+        self.assertEqual(self.race.next_tick_delay(limit=0.25,now=0.0),0.25)
+        self.assertEqual(self.race.next_tick_delay(limit=-1.0,now=0.0),0.0)
+        self.race._clear_session()
+        self.race.set_cfg({'start_mode':'staggered','stagger_mode':'auto',
+                           'stagger_gap_ms':2000,'cd':5,'random_go':False})
+        with patch('app.race.time.monotonic',return_value=100):
+            self.status(10000);self.race.mulai()
+        with patch('app.race.time.monotonic',return_value=107.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertEqual([e['kind'] for e in self.race.events],
+                         ['countdown','countdown','go','stagger_call'])
+        self.assertEqual(self.race._next_call,1)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=1.0,now=107.5),1.0)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=107.5),2.0)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=108.75),0.75)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=109.5),0.0)
+        with patch('app.race.time.monotonic',return_value=109.5):
+            self.race.cek_waktu()
+        self.assertEqual([e['kind'] for e in self.race.events],
+                         ['countdown','countdown','go','stagger_call','stagger_call'])
+        self.assertEqual(self.race._next_call,2)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=109.5),5.0)
+        self.race._clear_session()
+        self.race.set_cfg({'start_mode':'staggered','stagger_mode':'manual',
+                           'stagger_gap_ms':2000,'cd':5,'random_go':False})
+        with patch('app.race.time.monotonic',return_value=200):
+            self.status(20000);self.race.mulai()
+        with patch('app.race.time.monotonic',return_value=207.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertEqual(self.race._next_call,0)
+        self.assertAlmostEqual(self.race.next_tick_delay(limit=5.0,now=207.5),5.0)
+
+    def test_on_event_callback_receives_copies_and_errors_do_not_break_engine(self):
+        previous=self.race.on_event
+        self.addCleanup(setattr,self.race,'on_event',previous)
+        seen=[]
+        def callback(event):
+            seen.append(event)
+            if event['kind']=='countdown':
+                event['value']=999
+                raise RuntimeError('subscriber down')
+        self.race.on_event=callback
+        with patch('app.race.time.monotonic',return_value=100):
+            self.status(10000)
+            self.race.set_cfg({'cd':5,'random_go':False,'start_mode':'grid'})
+            self.race.mulai()
+        self.assertEqual(seen[-1]['kind'],'countdown')
+        self.assertEqual(seen[-1]['value'],999)
+        self.assertEqual(self.race.events[-1],
+                         {'id':1,'kind':'countdown','value':5})
+        self.assertEqual(self.race.status,'countdown')
+        with patch('app.race.time.monotonic',return_value=101.5):
+            self.race.cek_waktu()
+        self.assertEqual([e['id'] for e in self.race.events],[1,2])
+        self.assertEqual([e['value'] for e in self.race.events
+                          if e['kind']=='countdown'],[5,4])
+        self.assertEqual([e['value'] for e in seen],[999,999])
+        with patch('app.race.time.monotonic',return_value=107.5):
+            self.race.cek_waktu()
+        self.assertEqual(self.race.status,'live')
+        self.assertEqual(seen[-1]['kind'],'go')
+        self.assertEqual(self.race.events[-1]['kind'],'go')
+        self.assertEqual(self.race.events[-1]['id'],
+                         self.race.events[-2]['id']+1)
+
+    def test_appcontext_publishes_race_events_to_sse_subscribers(self):
+        queue=self.ctx.bus.subscribe()
+        self.addCleanup(self.ctx.bus.unsubscribe,queue)
+        with patch('app.race.time.monotonic',return_value=100):
+            self.status(10000)
+            self.race.set_cfg({'cd':5,'random_go':False,'start_mode':'grid'})
+            self.race.mulai()
+        envelope=queue.get_nowait()
+        self.assertEqual(envelope['kind'],'race_event')
+        self.assertEqual(envelope['session_id'],self.race.session_id)
+        self.assertEqual(envelope['status'],'countdown')
+        self.assertEqual(envelope['cfg']['cd'],5)
+        self.assertFalse(envelope['practice'])
+        self.assertIsInstance(envelope['at'],(int,float))
+        self.assertEqual(envelope['event'],{'id':1,'kind':'countdown','value':5})
+        for event_id,wall,value in [(2,101.5,4),(3,103.0,3),
+                                    (4,104.5,2),(5,106.0,1)]:
+            with patch('app.race.time.monotonic',return_value=wall):
+                self.race.cek_waktu()
+            envelope=queue.get_nowait()
+            self.assertEqual(envelope['status'],'countdown')
+            self.assertEqual(envelope['event'],
+                             {'id':event_id,'kind':'countdown','value':value})
+        with patch('app.race.time.monotonic',return_value=107.5):
+            self.race.cek_waktu()
+        go_envelope=queue.get_nowait()
+        self.assertEqual(go_envelope['status'],'live')
+        self.assertEqual(go_envelope['event']['kind'],'go')
+        self.assertEqual(go_envelope['event']['id'],6)
+        self.assertTrue(go_envelope['cfg']['start_mode']=='grid')
+        self.race.cfg['cd']=7
+        self.assertEqual(go_envelope['cfg']['cd'],5)
+        self.ctx.active_event={'mode':'practice'}
+        with patch('app.race.time.monotonic',return_value=108.0):
+            self.race.selesai()
+        finish_envelope=queue.get_nowait()
+        self.assertEqual(finish_envelope['kind'],'race_event')
+        self.assertEqual(finish_envelope['status'],'done')
+        self.assertTrue(finish_envelope['practice'])
+        self.assertEqual(finish_envelope['event']['kind'],'finish')
+        self.assertEqual(finish_envelope['event']['id'],7)
+        self.assertTrue(queue.empty())
+
+    def test_tick_loop_uses_race_deadline_for_next_wait(self):
+        from types import SimpleNamespace
+        from app.main import YurLaps
+        class Stop:
+            def __init__(self,n):self.n=n;self.waits=[]
+            def is_set(self):return self.n<=0
+            def wait(self,delay):self.waits.append(delay);self.n-=1
+        order=[]
+        class FakeRace:
+            def __init__(self):self.delays=[0.03,-0.5];self.limits=[]
+            def cek_waktu(self):order.append('cek')
+            def next_tick_delay(self,limit=1.0):
+                order.append('delay');self.limits.append(limit)
+                return self.delays.pop(0)
+        class FakeCtx:
+            def __init__(self):self._race=FakeRace()
+            def tick(self):order.append('ctx')
+            def sync_active_event_stage(self):order.append('sync')
+        class FakeEngine:
+            def __init__(self):self.logs=[]
+            def tick(self):order.append('engine')
+            def log(self,level,msg):self.logs.append((level,msg))
+        stop=Stop(2);ctx=FakeCtx();engine=FakeEngine()
+        YurLaps._tick_loop(SimpleNamespace(_stop=stop,engine=engine,ctx=ctx))
+        self.assertEqual(stop.waits,[0.03,0.005])
+        self.assertEqual(ctx._race.limits,[1.0,1.0])
+        self.assertEqual(order,['engine','ctx','cek','sync','delay']*2)
+        self.assertEqual(engine.logs,[])
+
+    def test_tick_loop_keeps_one_second_wait_on_error_or_no_race(self):
+        from types import SimpleNamespace
+        from app.main import YurLaps
+        class Stop:
+            def __init__(self,n):self.n=n;self.waits=[]
+            def is_set(self):return self.n<=0
+            def wait(self,delay):self.waits.append(delay);self.n-=1
+        order=[]
+        class BrokenEngine:
+            def __init__(self):self.logs=[]
+            def tick(self):raise RuntimeError('boom')
+            def log(self,level,msg):self.logs.append((level,msg))
+        stop=Stop(2);engine=BrokenEngine()
+        ctx=SimpleNamespace(_race=None,tick=lambda:order.append('ctx'),
+                            sync_active_event_stage=lambda:order.append('sync'))
+        YurLaps._tick_loop(SimpleNamespace(_stop=stop,engine=engine,ctx=ctx))
+        self.assertEqual(stop.waits,[1.0,1.0])
+        self.assertEqual(engine.logs,[('error','tick: boom')]*2)
+        self.assertEqual(order,[])
+        class OKEngine:
+            def __init__(self):self.logs=[]
+            def tick(self):order.append('engine')
+            def log(self,level,msg):self.logs.append((level,msg))
+        order.clear();stop=Stop(2);engine=OKEngine()
+        YurLaps._tick_loop(SimpleNamespace(_stop=stop,engine=engine,ctx=ctx))
+        self.assertEqual(stop.waits,[1.0,1.0])
+        self.assertEqual(order,['engine','ctx','engine','ctx'])
+        self.assertEqual(engine.logs,[])
+
     def test_pdf_export_is_offline(self):
         from app.race_report import render_pdf
         self.go();self.passing(11000);self.passing(21000);self.race.selesai()

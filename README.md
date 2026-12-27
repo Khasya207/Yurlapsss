@@ -1,4 +1,4 @@
-# YurLaps 1.0.4
+# YurLaps 1.0.5
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -17,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.4.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.5.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -49,7 +49,12 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   (`id-ID`) dan Inggris (`en-US`) dengan sepuluh suara bawaan (`F1`–`F5` wanita
   dan `M1`–`M5` pria). Pilihan suara tidak bergantung pada bahasa TTS dan
   seluruh pengumuman (termasuk countdown, lap, best lap, posisi, sisa waktu,
-  finish, dan hasil) mengikuti bahasa TTS yang dipilih. Build Windows
+  finish, dan hasil) mengikuti bahasa TTS yang dipilih. Angka dan waktu lap
+  dieja menjadi kata; desimal dibaca "koma"/"point" digit per digit. Countdown
+  5–15 berjalan tetap 1,5 detik per angka, memakai kanal khusus (nada lalu
+  angka dengan jeda 140 ms, angka sudah di-prewarm/didekode, antrean ditahan
+  sampai GO), dan status/countdown UI disinkronkan lewat SSE `race_event`
+  dengan polling sebagai cadangan. Build Windows
   menyertakan runtime Supertonic 3 dan 17 aset model/suara terpin; bila runtime
   atau aset tidak tersedia/gagal (mis. source non-Windows tanpa Supertonic),
   aplikasi hanya memakai cadangan suara browser dengan locale yang sama.
@@ -120,6 +125,30 @@ setelah B selesai, 2 bumper masuk ke A. Kartu sesi menampilkan nama bumper dan
 final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
 masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
 Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
+
+## Perubahan 1.0.5
+
+- Countdown 5–15 berjalan tetap 1,5 detik per angka; loop server bangun tepat
+  di batas angka, GO, dan panggilan stagger otomatis. Klien melakukan prewarm
+  serta decode 15 angka countdown per bahasa/suara/rate, memutar nada lalu
+  angka dengan jeda 140 ms di kanal khusus yang memotong pengumuman biasa, dan
+  menahan antrean sampai GO. Fallback tetap menunggu sisa jeda nada.
+- Angka pengumuman (countdown, posisi, lap, sisa waktu, waktu lap) dieja
+  menjadi kata dalam bahasa Indonesia/Inggris; desimal memakai "koma"/"point"
+  digit per digit. Nama driver tidak diubah.
+- Teks TTS disaring dengan allowlist karakter model Supertonic sehingga simbol
+  atau tanda baca tak didukung tidak menjadi suara aneh; teks bersih dipakai
+  juga untuk kunci cache.
+- Status race, countdown, dan konfigurasi tampil di UI lewat SSE `race_event`
+  dengan polling sebagai cadangan; snapshot HTTP yang lebih lama tidak menimpa
+  countdown/status yang lebih baru, dan pemberitahuan selesai hanya muncul
+  sekali.
+- Kontrak v1.0.4 dipertahankan (Supertonic 3 lokal offline `id-ID`/`en-US`
+  dengan 10 suara bawaan dan 17 aset terpin, sinyal dB fisik, lima tombol tes
+  suara, login lokal aman, detail lap Event, `decoder-v0.2.1`, dan publikasi
+  R2 manual). Skema SQLite tetap 21 tanpa migrasi baru. Verifikasi
+  Windows/audio nyata dan publikasi R2 tetap dilakukan terpisah setelah build
+  CI, bukan diklaim oleh perubahan source ini.
 
 ## Mulai menggunakan
 

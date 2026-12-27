@@ -514,12 +514,29 @@ class AppContext:
                 self._club = ClubStore(self.cloud.database_path())
             return self._club
 
+    def _publish_race_event(self, event: dict) -> None:
+        """Siarkan event RaceEngine lewat SSE tanpa menunggu polling klien."""
+        race = self._race
+        if race is None:
+            return
+        self.bus.publish({
+            "kind": "race_event",
+            "at": time.time(),
+            "session_id": race.session_id,
+            "status": race.status,
+            "cfg": dict(race.cfg),
+            "practice": bool((self.active_event or {}).get("mode") == "practice"),
+            "event": event,
+        })
+
     @property
     def race(self):
         with self._club_lock:
             if self._race is None:
                 from .race import RaceEngine
-                self._race = RaceEngine(self.club)
+                race = RaceEngine(self.club)
+                race.on_event = self._publish_race_event
+                self._race = race
             return self._race
 
     @property
