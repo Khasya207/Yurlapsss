@@ -1,31 +1,68 @@
 YurLapsDecoder.exe - komponen dan lisensi
 =========================================
 
-YurLapsDecoder.exe ditulis oleh YurLaps (kode sumber: decoder/native/ pada
-repo aplikasi ini, salinan dari repo Khasya207/Yurlaps-Decoder; protokol:
-decoder/docs/YURLAPS-PROTOCOL-DRAFT.md dan decoder/docs/RC3-AMB-NOTES.md).
+YurLapsDecoder.exe (YurLapsDecoder YLP-1 v0.2.1) ditulis oleh YurLaps.
+Kode sumber: repo Khasya207/Yurlaps-Decoder (tag decoder-v0.2.1) dan salinan
+rujukan decoder/native/ di repo aplikasi ini. Lisensi kode YurLapsDecoder:
+MIT, lihat berkas LICENSE di folder ini.
 
-Dukungan AMB / RC Hourglass ditulis ulang di dalam decoder dari fakta protokol
-yang publik. Tidak ada kode maupun berkas lisensi OpenStint atau RC Hourglass
-yang dibundel.
+Dukungan AMB / RC Hourglass ("RC3") ditulis ulang di dalam decoder dari fakta
+protokol yang publik. Tidak ada kode maupun berkas lisensi OpenStint atau
+RC Hourglass yang dibundel.
 
-Paket decoder membawa pustaka pihak ketiga berikut. Masing-masing tetap
-memakai lisensinya sendiri:
+Paket decoder Windows v0.2.1 membawa YurLapsDecoder.exe dan DLL pihak ketiga
+berikut. Masing-masing tetap memakai lisensinya sendiri:
 
-  librtlsdr (fork RTL-SDR Blog, dukungan V4)   GPL-2.0-or-later
-      https://github.com/rtlsdrblog/rtl-sdr-blog
-      Teks lisensi: licenses/librtlsdr-COPYING.txt
-      Versi yang dibangun: lihat licenses/librtlsdr-commit.txt
-  libzmq (ZeroMQ)                              LGPL-3.0 (dengan pengecualian linking statis)
-      https://github.com/zeromq/libzmq
-  libusb                                       LGPL-2.1-or-later
-      https://libusb.info/
-  libsodium                                    ISC
-      https://libsodium.org/
-  Runtime MinGW-w64 (libgcc, libstdc++, libwinpthread)
-      GCC Runtime Library Exception / MIT
+  rtlsdr.dll                                  librtlsdr, fork RTL-SDR Blog
+                                              (dukungan Blog V4)
+                                              GPL-2.0-or-later
+      Sumber: https://github.com/rtlsdrblog/rtl-sdr-blog
+      Commit: 81c394da3c97542734d16899d8b34c2fb62d76ba
+      Arsip sumber : licenses/librtlsdr-source.tar.gz
+      Teks lisensi : licenses/librtlsdr-COPYING.txt
+                     licenses/GPL-3.0.txt (opsi "or later")
 
-librtlsdr berlisensi GPL. Decoder ini ditautkan dengan pustaka itu, jadi
-pendistribusian paket yang membawa librtlsdr.dll harus memenuhi syarat GPL
-untuk pustaka tersebut (teks lisensi, pemberitahuan, akses ke sumbernya).
-Sumber librtlsdr yang dipakai ada di URL di atas pada commit yang tercatat.
+  libusb-1.0.dll                              libusb 1.0.30
+                                              LGPL-2.1-or-later
+      Sumber: https://github.com/libusb/libusb/tree/v1.0.30
+      Arsip sumber : licenses/libusb-1.0.30-source.tar.gz
+      Teks lisensi : licenses/libusb-COPYING.txt
+
+  libzmq.dll                                  ZeroMQ/libzmq 4.3.5
+                                              MPL-2.0
+      Sumber: https://github.com/zeromq/libzmq/tree/v4.3.5
+      Arsip sumber : licenses/libzmq-4.3.5-source.tar.gz
+      Teks lisensi : licenses/libzmq-LICENSE.txt
+
+  libsodium-26.dll                            libsodium 1.0.22
+                                              ISC
+      Sumber: https://github.com/jedisct1/libsodium/tree/1.0.22-RELEASE
+      Teks lisensi : licenses/libsodium-LICENSE.txt
+
+  libgcc_s_seh-1.dll, libstdc++-6.dll         runtime GCC 16.2.0 (MSYS2 UCRT64)
+                                              GPL-3.0-or-later dengan
+                                              GCC Runtime Library Exception
+      Teks lisensi : licenses/GPL-3.0.txt
+                     licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt
+
+  libwinpthread-1.dll                         winpthreads (mingw-w64)
+                                              MIT/ZPL sesuai COPYING
+      Teks lisensi : licenses/winpthreads-COPYING.txt
+                     licenses/mingw-w64-COPYING.txt
+
+Rincian versi, tautan sumber, dan SHA-256 arsip ada di licenses/SOURCES.md.
+
+Kewajiban lisensi
+-----------------
+librtlsdr berlisensi GPL dan ditautkan ke YurLapsDecoder (dan dibundel sebagai
+rtlsdr.dll). Karena itu paket yang mendistribusikan rtlsdr.dll menyertakan
+teks lisensi lengkap dan arsip source librtlsdr pada commit di atas, sehingga
+penerima dapat meninjau, membangun ulang, dan mengganti DLL tersebut. Source
+libusb (LGPL-2.1-or-later) dan libzmq (MPL-2.0) juga disertakan dalam arsip
+source masing-masing. Teks lisensi ISC, GPL-3.0, GCC Runtime Library
+Exception, dan winpthreads disertakan untuk komponen terkait.
+
+Berkas lisensi ini dan folder licenses/ disalin ke vendor/decoder/ oleh
+tools/siapkan_lisensi_decoder.py saat build dan ikut dibundel ke paket
+aplikasi. Salinan sumbernya ada di repo aplikasi pada decoder/LICENSE,
+decoder/NOTICES.txt, dan decoder/licenses/.

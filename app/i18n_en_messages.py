@@ -8,7 +8,6 @@ EXACT = {
     "Track aktif diperbarui": "Active track updated",
     "Pengaturan timing track disimpan": "Track timing settings saved",
     "Sesi Practice ditutup": "Practice session closed",
-    "Sesi ini sudah diimpor": "This session was already imported",
     "Sesi lokal dihapus": "Local session deleted",
     "Sesi practice": "Practice session",
     "Sesi race dibuang": "Race session discarded",
@@ -395,9 +394,6 @@ EXACT = {
     "Sesi kelas ini sudah berjalan. ": "This class session is already running. ",
     "Peserta baru masuk. Jadwal lama dikosongkan — tekan Buat jadwal untuk menyusun ulang.":
         "New entrants joined. The old schedule was cleared — press Generate schedule to rebuild it.",
-    "Hasil diimpor dan masuk antrean sinkronisasi otomatis":
-        "Result imported and added to the automatic sync queue",
-    "Impor hasil race?": "Import race result?",
     "Hasil Quick Race dan Practice tidak masuk ke Event.":
         "Quick Race and Practice results do not enter an Event.",
     "Klasemen Event": "Event standings",
@@ -563,8 +559,6 @@ EXACT = {
         "Event results are saved from the Event card",
     "Hasil sesi belum memiliki peserta": "The session result has no entrants yet",
     "Horn kustom belum dipasang": "No custom horn has been installed",
-    "Impor hanya dari komputer YurLaps":
-        "Imports are only available on the YurLaps computer",
     "Jadwal kelas ini sudah memiliki hasil. Reset hasil dulu sebelum membuat ulang.":
         "This class schedule already has results. Reset the results before rebuilding it.",
     "Jadwal sudah dibuat. Buat ulang jadwal setelah menambah peserta.":
@@ -760,8 +754,6 @@ EXACT = {
     "Offline —": "Offline —",
     "· periksa pesan": "· check messages",
     "Sinkronisasi dimulai": "Synchronization started",
-    "File impor terlalu besar": "Import file is too large",
-    "Impor": "Import",
     "Berhasil login": "Signed in successfully",
     "Ekspor PDF gagal": "PDF export failed",
     "Tampilan passing log dibersihkan": "Passing log view cleared",
@@ -1052,11 +1044,6 @@ EXACT = {
     'Mode finish lap tidak dikenal': 'Unknown lap finish mode',
     'Pemicu start staggered harus manual atau otomatis': 'Staggered start trigger must be manual or automatic',
     'Target waktu (ms)': 'Time target (ms)',
-    'Pilih file JSON hasil konversi LapBeeps YurLaps': 'Choose a LapBeeps YurLaps conversion JSON file',
-    'Login dan pilih club sebelum mengimpor': 'Sign in and choose a club before importing',
-    'Pilih track yang masih aktif di menu Track': 'Choose an active track from the Track menu',
-    'Tanggal impor harus menyertakan zona waktu': 'The import date must include a time zone',
-    'Nomor/nama driver tidak valid atau duplikat': 'Driver number/name is invalid or duplicated',
     'Tidak dapat menghubungi Supabase': 'Cannot reach Supabase',
     'Server belum mengonfirmasi hasil untuk club ini': 'The server has not confirmed the result for this club',
     'Server belum mengonfirmasi practice': 'The server has not confirmed the practice session',
@@ -1202,7 +1189,6 @@ EXACT = {
     'Status hasil': 'Result status',
     'Sesi Event dibatalkan': 'Event session cancelled',
     'Pilih driver terlebih dahulu': 'Choose a driver first',
-    'Selesaikan dan reset race sebelum impor': 'Finish and reset the race before importing',
     'Setelan disimpan': 'Settings saved',
     'YurLaps Decoder belum terhubung. Hubungkan decoder ke port USB, lalu coba lagi.': 'YurLaps Decoder is not connected yet. Connect the decoder to a USB port and try again.',
     'pyzmq tidak terpasang — decoder tidak bisa dibaca (pip install pyzmq)': 'pyzmq is not installed — the decoder cannot be read (pip install pyzmq)',
@@ -1217,7 +1203,7 @@ EXACT = {
     'File decoder hilang setelah diperiksa.': 'The decoder file disappeared after checking.',
     'Biner decoder tidak cocok dengan sistem operasi ini (file .exe Windows dijalankan di Linux/Mac).': 'The decoder binary does not match this operating system (Windows .exe file running on Linux/Mac).',
     'Menerima data dari decoder eksternal.': 'Receiving data from the external decoder.',
-    'Pilih serial RTL-SDR di menu Decoder lalu aktifkan.': 'Choose the RTL-SDR serial in the Decoder menu and enable it.',
+    'Pilih serial YurLaps Decoder di menu Decoder lalu aktifkan.': 'Choose the YurLaps Decoder serial in the Decoder menu and enable it.',
     'Pasang paket aplikasi yang menyertakan YurLapsDecoder.': 'Install the app package that includes YurLapsDecoder.',
     'Decoder belum tersedia.': 'The decoder is not available yet.',
     'Menunggu YurLaps Decoder terhubung …': 'Waiting for YurLaps Decoder to connect …',

@@ -1,6 +1,4 @@
-import json
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -8,18 +6,17 @@ from unittest.mock import Mock, patch
 from app.club import ClubStore
 from app.config import Config
 from app.decoder import DecoderClient
-from app.race_import import import_lapbeeps
 from app.webapp import AppContext, EventBus, make_handler
 
 CLUB = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
 
-class RecoveryImportTests(unittest.TestCase):
+class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = ClubStore(Path(self.tmp.name) / 'club.sqlite3')
         self.store.set_club(club_id=CLUB)
-        self.track = self.store.save_track({'name': 'Actual track', 'active': True})
+        self.store.save_track({'name': 'Actual track', 'active': True})
 
     def tearDown(self):
         self.store.close()
@@ -62,33 +59,3 @@ class RecoveryImportTests(unittest.TestCase):
             self.assertTrue(handler.do_GET()['ok'])
         finally:
             self.store.lock = lock
-
-    def document(self):
-        return {'format': 'yurlaps-lapbeeps-v1', 'name': 'Final',
-                'started_at': '2026-11-08T16:45:00+07:00',
-                'drivers': [{'no': 1, 'name': 'One', 'raw_laps_ms': [1000, 30000, 29000]},
-                            {'no': 2, 'name': 'Two', 'raw_laps_ms': [4000, 28000, 29000]},
-                            {'no': 3, 'name': 'DNS', 'raw_laps_ms': []}]}
-
-    def test_import_removes_only_origin_and_preserves_grid_order_and_identity(self):
-        doc = self.document()
-        result = import_lapbeeps(self.store, doc, self.track['id'])
-        race = self.store.race(result['id'])
-        self.assertEqual([d['name'] for d in race['drivers']], ['Two', 'One', 'DNS'])
-        one = next(d for d in race['drivers'] if d['name'] == 'One')
-        self.assertEqual(one['laps'], [30000, 29000])
-        self.assertEqual(one['total_ms'], 59000)
-        self.assertEqual(one['gap_leader'], {'ms': 2000})
-        self.assertEqual(race['drivers'][2]['result_status'], 'DNS')
-        self.assertEqual(one['transponder'], -1)
-        self.assertIsNone(one['account_id'])
-        self.assertEqual(race['sync'], 'belum')
-        self.assertTrue(import_lapbeeps(self.store, doc, self.track['id'])['already_imported'])
-        self.assertEqual(self.store.ringkasan()['races'], 1)
-
-    def test_bad_import_cannot_partially_save(self):
-        doc = self.document()
-        doc['drivers'][1]['raw_laps_ms'] = [1000, -5]
-        with self.assertRaises(ValueError):
-            import_lapbeeps(self.store, doc, self.track['id'])
-        self.assertEqual(self.store.ringkasan()['races'], 0)

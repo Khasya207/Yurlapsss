@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.5 (Electron)
-DIBUAT      : 2026-12-27
+PAKET       : 1.0.6 (Electron)
+DIBUAT      : 2026-12-28
 PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
@@ -13,6 +13,33 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.6
+---------------------
+* Fitur impor hasil race dari berkas JSON konversi eksternal dihapus total:
+  tombol/input di halaman Hasil Quick Race, handler JavaScript, endpoint API,
+  modul Python, string terjemahan, dan tes impor. Hasil Quick Race hanya
+  berisi sesi yang dijalankan dan disimpan dari aplikasi.
+* Lisensi decoder dilengkapi dan dikoreksi: decoder/LICENSE (MIT),
+  decoder/NOTICES.txt memuat rtlsdr.dll (librtlsdr fork RTL-SDR Blog,
+  GPL-2.0-or-later), libusb-1.0.dll (LGPL-2.1-or-later), libzmq.dll
+  (MPL-2.0), libsodium-26.dll (ISC), libgcc_s_seh-1.dll/libstdc++-6.dll
+  (GCC Runtime Library Exception), dan libwinpthread-1.dll. Teks lisensi
+  lengkap serta arsip source terpin librtlsdr/libusb/libzmq ada di
+  decoder/licenses/ bersama SOURCES.md (versi, tautan, SHA-256).
+* tools/siapkan_lisensi_decoder.py menyalin dan memverifikasi LICENSE,
+  NOTICES.txt, dan licenses/ ke vendor/decoder/ sebelum PyInstaller serta
+  memeriksa ulang bundel mesin; LICENSE dan THIRD-PARTY.md ikut dibundel ke
+  _internal/licenses/.
+* THIRD-PARTY.md diperbarui: tidak lagi mengklaim tanpa biner pihak ketiga;
+  mencantumkan seluruh DLL decoder, versi, lisensi, dan sumbernya. Istilah
+  insidental dibersihkan: pesan UI "YurLaps Decoder", jalankan.bat, komentar
+  workflow, dan checklist produksi (istilah lisensi/provenance tetap).
+* Versi 1.0.6; skema SQLite tetap 21 tanpa migrasi baru. Biner decoder tetap
+  dari release decoder-v0.2.1; clean-room rewrite dan pembersihan riwayat
+  repo decoder dikerjakan terpisah.
+* Kontrak v1.0.5 dipertahankan: countdown 1,5 detik + prewarm, sanitasi TTS,
+  ejaan angka, sinkron SSE UI, publikasi R2 manual.
 
 Yang berubah di 1.0.5
 ---------------------
@@ -171,28 +198,34 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.5-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.6-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.6-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.5-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-1.0.6-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.6-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-1.0.6-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip app/race.py | grep "def next_tick_delay"
+  unzip -p yurlaps-1.0.6-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+  unzip -l yurlaps-1.0.6-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.5-full.zip app/tts.py | grep "def sanitize_tts_text"
+  unzip -p yurlaps-1.0.6-full.zip app/race.py | grep "def next_tick_delay"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.6-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.6-full.zip app/tts.py | grep "def sanitize_tts_text"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

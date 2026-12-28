@@ -15,7 +15,7 @@ if errorlevel 1 goto failed
 
 echo.
 echo  YurLaps akan menjalankan YurLaps Decoder otomatis dan mencoba kembali
-echo  setiap 5 detik jika RTL-SDR belum tersambung.
+echo  setiap 5 detik jika YurLaps Decoder belum tersambung.
 echo.
 python run_stintlab.py %*
 if errorlevel 1 goto failed

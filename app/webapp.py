@@ -3361,23 +3361,6 @@ def make_handler(ctx: AppContext):
                     ctx.cloud.wake.set()
                 return self._json({"ok": True, "deleted": rid})
 
-            if path == "/api/races/import":
-                if not self._cloud_local():
-                    return self._err(403, "Impor hanya dari komputer YurLaps")
-                try:
-                    from .race_import import import_lapbeeps
-                    with ctx._club_lock:
-                        if ctx.race.status != "idle":
-                            raise ValueError("Selesaikan dan reset race sebelum impor")
-                        track = next((t for t in ctx.club.tracks() if t.get("active")), None)
-                        if not track:
-                            raise ValueError("Aktifkan track tujuan di menu Track")
-                        result = import_lapbeeps(ctx.club, data.get("document"), track["id"])
-                    ctx.cloud.wake.set()
-                    return self._json({"ok": True, **result})
-                except (ValueError, KeyError, TypeError) as exc:
-                    return self._err(400, str(exc))
-
             if path == "/api/race/upload":
                 rid = data.get("id") or ""
                 race = ctx.club.race(rid)

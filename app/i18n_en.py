@@ -285,10 +285,6 @@ PATTERNS: list[tuple[str, str]] = [
      r"dengan template\.$",
      "Change the format to \"{1}\"? The current phase settings will be replaced "
      "by the template."),
-    (r"^Impor (.+) ke club (.+), track (.+)\? Tanggal: (.+) Passing pertama "
-     r"tiap driver dibuang\. Nama dipertahankan; akun belum ditautkan\.$",
-     "Import {1} into club {2}, track {3}? Date: {?4} The first passing of each "
-     "driver is discarded. Names are kept; accounts are not linked yet."),
     (r"^Pasang driver WinUSB untuk YurLaps Decoder\?$",
      "Install the WinUSB driver for YurLaps Decoder?"),
     (r"^Belum check-in race: (.+)\. Tetap mulai\?$",

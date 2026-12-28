@@ -1,4 +1,4 @@
-# YurLaps 1.0.5
+# YurLaps 1.0.6
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -17,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.5.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.6.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -125,6 +125,28 @@ setelah B selesai, 2 bumper masuk ke A. Kartu sesi menampilkan nama bumper dan
 final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
 masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
 Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
+
+## Perubahan 1.0.6
+
+- Fitur impor hasil race dari berkas JSON konversi eksternal dihapus total
+  dari halaman Hasil Quick Race: tombol/input, handler JavaScript, endpoint
+  API, modul Python, string terjemahan, dan tes impor. Hasil Quick Race hanya
+  berisi sesi yang dijalankan dan disimpan dari aplikasi.
+- Kepatuhan lisensi decoder dilengkapi: `decoder/LICENSE` (MIT),
+  `decoder/NOTICES.txt` yang dikoreksi (nama `rtlsdr.dll`, librtlsdr
+  GPL-2.0-or-later, libusb LGPL-2.1-or-later, libzmq MPL-2.0, libsodium ISC,
+  runtime MinGW-w64), serta teks lisensi lengkap dan arsip source terpin di
+  `decoder/licenses/` (`SOURCES.md` mencatat versi, tautan, dan SHA-256).
+  `tools/siapkan_lisensi_decoder.py` menyalin dan memverifikasi berkas
+  tersebut ke `vendor/decoder/` sebelum/sesudah PyInstaller; `THIRD-PARTY.md`
+  diperbarui dan `LICENSE` + `THIRD-PARTY.md` ikut dibundel ke
+  `_internal/licenses/`.
+- Istilah insidental dibersihkan: pesan UI decoder memakai `YurLaps Decoder`,
+  `jalankan.bat`, komentar workflow, dan checklist produksi. Istilah
+  teknis/lisensi tetap dipertahankan di dokumen lisensi/provenance.
+- Versi naik ke 1.0.6; skema SQLite tetap 21 tanpa migrasi baru. Biner decoder
+  tetap dari release `decoder-v0.2.1`; penulisan ulang clean-room decoder dan
+  pembersihan riwayat repo decoder dikerjakan terpisah.
 
 ## Perubahan 1.0.5
 
@@ -299,7 +321,7 @@ Di repository website, verifikasi UI dan database dijalankan dengan
 `npm test`, `npm run test:events`, dan `npm run build`.
 
 Tes memakai data terisolasi dan simulator khusus test. Hasil tes software tidak
-menggantikan pengujian RTL-SDR, audio, installer, dan update pada Windows nyata.
+menggantikan pengujian decoder, audio, installer, dan update pada Windows nyata.
 Untuk membuat ulang ZIP sumber dari checkout ini:
 
 ```bash

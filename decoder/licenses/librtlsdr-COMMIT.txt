@@ -1,0 +1,11 @@
+librtlsdr source distributed with YurLapsDecoder Windows v0.2.1
+================================================================
+
+Upstream : https://github.com/rtlsdrblog/rtl-sdr-blog
+Commit   : 81c394da3c97542734d16899d8b34c2fb62d76ba
+Archive  : librtlsdr-source.tar.gz (top-level directory rtl-sdr-blog-81c394da3c97542734d16899d8b34c2fb62d76ba)
+SHA-256  : bd3552b61b917727980a6556a5d5ac23737225f98e87f5b4053fc33278c067d5
+
+This is the RTL-SDR Blog fork with Blog V4 support used for rtlsdr.dll in
+the pinned decoder release (decoder-v0.2.1). The archive is the complete
+source tree for that commit; the license text is in librtlsdr-COPYING.txt.

@@ -122,7 +122,6 @@ EXACT = {
     # History
     "Hasil yang disimpan otomatis disinkronkan saat koneksi tersedia.":
         "Saved results synchronize automatically when a connection is available.",
-    "Impor hasil LapBeeps": "Import LapBeeps results",
     "Sesi tersimpan": "Saved sessions",
     "Belum ada sesi tersimpan": "No saved sessions yet",
     "Jalankan Quick Race, tekan Finish, lalu simpan.":
@@ -650,8 +649,6 @@ EXACT = {
         "Enable multi-level finals to split finalists across several finals. The winner of each final advances to the final above; the final standings stay one order.",
     "Aktifkan sesi di tab Sesi terlebih dahulu":
         "Activate a session on the Session tab first",
-    "Aktifkan track tujuan di menu Track":
-        "Activate the destination track in the Track menu",
     "Angka yang diberikan ke semua DNQ/DNS. Kosongkan untuk memakai poin posisi paling belakang.":
         "The score given to all DNQ/DNS entrants. Leave it empty to use the last-position score.",
     "Atur timing track": "Set up track timing",

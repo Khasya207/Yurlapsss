@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.5
+# Checklist produksi YurLaps 1.0.6
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -27,7 +27,9 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Koreksi lap | +1 membagi lap panjang menjadi lap estimasi dan sisa lap nyata; −1 menghapus lintasan salah dan menggabungkannya ke lap berikutnya atau menghapus lap terakhir; Reset start menghapus data satu driver menjadi DNS; Undo membatalkan koreksi terakhir. Lap estimasi menambah jumlah lap/target tetapi tidak dihitung untuk best/top3/top5/consecutive; lap gabungan tetap nyata. Koreksi tersedia live/paused/done sebelum simpan atau buang | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Notifikasi lap | Lap yang jauh lebih panjang/pendek dari median driver ditandai pada strip peringatan yang bertahan; operator memilih “Lap benar” (tersimpan, tidak muncul lagi setiap polling) atau mengoreksi. Tidak ada koreksi otomatis. Modal simpan tidak terbuka otomatis selama warning belum ditinjau | app/race.py, app/static/quickrace.js |
 | Passing simultan | Tidak ada kunci driver. Beberapa driver boleh berada di lintasan dan clock staggered berjalan sendiri-sendiri; setiap crossing dihitung untuk transponder yang melintas. Crossing yang terlalu cepat atau di bawah minimum lap tetap dicatat di log tanpa menggeser acuan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
-| Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py, app/race_import.py |
+| Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py |
+| Impor eksternal dihapus | Halaman Hasil Quick Race tidak memiliki tombol/input impor; tidak ada endpoint API, handler impor di UI, maupun modul impor hasil eksternal. Hasil hanya berasal dari sesi yang dijalankan di aplikasi | app/static/quickrace.html, app/static/quickrace.js, app/webapp.py |
+| Lisensi decoder | `decoder/LICENSE` (MIT), `decoder/NOTICES.txt` (komponen + lisensi `rtlsdr.dll`, `libusb-1.0.dll`, `libzmq.dll`, `libsodium-26.dll`, runtime MinGW-w64), `decoder/licenses/` (teks lisensi lengkap + arsip source terpin + `SOURCES.md`); `tools/siapkan_lisensi_decoder.py` menyalin dan memverifikasi SHA-256 ke `vendor/decoder/` sebelum/sesudah PyInstaller; `LICENSE` dan `THIRD-PARTY.md` dibundel ke `_internal/licenses/` | decoder/NOTICES.txt, decoder/licenses/SOURCES.md, tools/siapkan_lisensi_decoder.py, tools/engine.spec, .github/workflows/build-windows.yml |
 | Event | Satu Event per club berisi Setup, Peserta, Sesi, Timing, dan Klasemen. Setup memilih track/kelas, template format, dan peserta; jadwal dibuat per kelas setelah check-in dan validasi transponder. Menambah peserta sebelum race mengosongkan jadwal lama dan menutup pendaftaran online; perubahan setelah sesi pertama dimulai ditolak `409`. Publikasi disembunyikan sampai kontrak website siap | app/events.py, app/webapp.py, app/static/quickrace.js |
 | Detail lap Event | Hasil per driver di desktop (chip driver tab Sesi, baris timing tower tersimpan, baris klasemen ronde tersimpan) dan baris hasil website dapat dibuka untuk modal/tabel detail lap dan statistik lengkap (klasifikasi, status, poin, best round, Best/Total/Rata-rata/Top 3/Top 5/3-5 lap berurutan/Konsistensi, selisih terhadap best, sumber lap). Payload publik tetap menyimpan jumlah lap integer `laps` dan menambah `lap_details` hanya lap terukur valid serta `top3_ms`/`top5_ms`/`consecutive_ms`/`consecutive5_ms`; lap estimasi/sintetis dan metadata privat tidak ikut | app/events.py, app/event_laps.py, app/static/quickrace.js, app/static/quickrace.html, website `src/components/EventPublic.jsx`, `src/lib/eventLaps.js` |
 | Backfill Event final | Event final yang dipublikasikan sebelum v1.0.3 dapat dilengkapi `lap_details` dan statistiknya lewat migrasi website `20261226090000_event_lap_details_backfill.sql`: RPC hanya untuk `service_role`, audit table, guard dokumen tetap immutable di luar lima field hasil, validasi patch ketat, idempoten. Patch diekspor dari SQLite lokal hanya-baca oleh `tools/export_event_lap_backfill.py`; penerapan manual dengan service-role key sesuai runbook website `DEPLOY-EVENT-LAP-BACKFILL.md`. Backfill tidak berjalan otomatis | app/event_lap_backfill.py, tools/export_event_lap_backfill.py, website `supabase/migrations/20261226090000_event_lap_details_backfill.sql`, `scripts/apply-event-lap-backfill.mjs` |
@@ -76,7 +78,7 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Penerimaan pada Windows + hardware (masih perlu dijalankan di perangkat)
 
 - Pasang pada Windows 10/11 x64 bersih; buka dengan YurLaps Decoder belum terhubung.
-- Hubungkan SDR yang drivernya benar; decoder harus mulai tanpa openstint.exe manual.
+- Hubungkan SDR yang drivernya benar; decoder harus mulai otomatis tanpa aplikasi tambahan.
 - Uji driver WinUSB dari kondisi belum terpasang (Device Manager menunjukkan
   tanda seru): halaman Decoder harus menyatakan driver belum terpasang, tombol
   **Pasang driver** aktif, dan UAC muncul. Jalankan dari peluncuran aplikasi
@@ -211,12 +213,16 @@ tidak mengklaim pengujian yang belum dijalankan.
   halaman. Nama peserta tidak boleh berubah ketika transponder dipindah akun.
 - Uji update dari versi Windows sebelumnya, dengan database berisi data dan
   antrean offline; setelah restart pastikan data tetap tersedia.
+- Periksa folder aplikasi terpasang: `resources\engine\_internal\licenses\`
+  memuat `LICENSE` dan `THIRD-PARTY.md`; `resources\engine\_internal\vendor\decoder\`
+  memuat `LICENSE`, `NOTICES.txt`, `licenses\SOURCES.md`, dan tiga arsip
+  source terpin. Halaman Hasil Quick Race tidak menampilkan tombol impor.
 
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.5 tetap
-memakai skema 21 seperti v1.0.3/v1.0.4. Token Windows memakai DPAPI. Installer tidak
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.6 tetap
+memakai skema 21 seperti v1.0.3–v1.0.5. Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
 atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
@@ -240,13 +246,13 @@ dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
 boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
 diklaim dari tes lokal.
 
-Desktop v1.0.5 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
-website baru; perubahan hanya di timing/SSE, klien audio, sanitasi teks TTS,
-dan migrasi konfigurasi lokal yang sudah ada.
+Desktop v1.0.6 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
+website baru; perubahan hanya penghapusan fitur impor eksternal, kelengkapan
+lisensi/atribusi decoder, dan kebersihan istilah insidental.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar
 (termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
-release, dan deploy website. Push tag `v1.0.5` hanya membangun artifact;
+release, dan deploy website. Push tag `v1.0.6` hanya membangun artifact;
 publikasi ke R2 dan penulisan manifest dilakukan manual lewat workflow_dispatch
 dengan `publish_release=true` pada tag `v*` setelah artifact diuji.
 `latest.yml` dan `manifest.json` tetap berada di

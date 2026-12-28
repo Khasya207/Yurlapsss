@@ -14,11 +14,29 @@ sedangkan workflow mengambil biner siap pakai dari release yang dipin:
    milik `Khasya207/Yurlaps-Decoder`,
 2. isinya diverifikasi (`--protocol-check`, `NOTICES.txt`) lalu diunggah
    sebagai artifact `yurlaps-decoder`,
-3. job `build` menaruhnya di `vendor/decoder/` sebelum aplikasi dipaketkan.
+3. job `build` menaruhnya di `vendor/decoder/`, lalu
+   `tools/siapkan_lisensi_decoder.py` menyalin `LICENSE`, `NOTICES.txt`, dan
+   `licenses/` dari folder ini ke `vendor/decoder/` sebelum aplikasi
+   dipaketkan.
 
 Untuk memperbarui decoder: buat tag baru di repo decoder, lalu ubah
 `DECODER_RELEASE_TAG` di workflow aplikasi ini. Mengganti isi aset pada tag
 lama tidak terpakai sampai aplikasi dibangun ulang.
+
+## Lisensi dan sumber
+
+- `LICENSE` — lisensi MIT untuk kode `YurLapsDecoder`.
+- `NOTICES.txt` — atribusi lengkap `YurLapsDecoder.exe` dan DLL pihak ketiga
+  (`rtlsdr.dll`, `libusb-1.0.dll`, `libzmq.dll`, `libsodium-26.dll`, runtime
+  MinGW-w64) beserta lisensinya.
+- `licenses/` — teks lisensi lengkap, arsip source terpin
+  (`librtlsdr-source.tar.gz`, `libusb-1.0.30-source.tar.gz`,
+  `libzmq-4.3.5-source.tar.gz`), dan `SOURCES.md` berisi versi, tautan, serta
+  SHA-256.
+
+File-file tersebut wajib ikut ke `vendor/decoder/` dan bundel mesin; workflow
+memverifikasinya dengan `python tools/siapkan_lisensi_decoder.py`, termasuk
+SHA-256 arsip source, sebelum dan sesudah PyInstaller.
 
 ## Keluaran decoder (ZeroMQ `tcp://127.0.0.1:5556`, juga stdout)
 

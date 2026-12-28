@@ -45,6 +45,16 @@ CHECKS = [
     ("run_stintlab.py", '"--app-window"', "launcher menggunakan UI lengkap"),
     (".github/workflows/build-windows.yml", "DECODER_RELEASE_TAG", "decoder release terpin"),
     ("decoder/NOTICES.txt", "librtlsdr", "atribusi decoder dan librtlsdr"),
+    ("decoder/LICENSE", "Copyright (c) 2026 YurLaps contributors.",
+     "lisensi MIT YurLapsDecoder"),
+    ("decoder/NOTICES.txt", "rtlsdr.dll", "nama DLL librtlsdr aktual"),
+    ("decoder/NOTICES.txt", "MPL-2.0", "lisensi libzmq MPL-2.0"),
+    ("decoder/licenses/SOURCES.md", "librtlsdr-source.tar.gz",
+     "sumber & SHA-256 komponen decoder"),
+    ("tools/siapkan_lisensi_decoder.py", "--verify-only",
+     "verifikasi lisensi decoder sebelum/sesudah PyInstaller"),
+    ("THIRD-PARTY.md", "decoder/licenses/SOURCES.md",
+     "atribusi pihak ketiga decoder"),
     ("decoder/native/src/main.cpp", "YURLAPS_YLP1=1", "decoder YLP-1"),
     ("decoder/native/src/main.cpp", "YURLAPS_RC3=1", "decoder AMB/RC3"),
     ("decoder/native/src/rc3.cpp", "decode_rc3", "dekoder RC3"),
@@ -110,6 +120,10 @@ CHECKS = [
     ("app/tts.py", "def sanitize_tts_text", "sanitasi teks TTS"),
     ("app/static/sounds.js", "COUNTDOWN_PREWARM_VALUES", "prewarm countdown"),
     ("app/static/quickrace.js", "function reconcileRaceUi", "rekonsiliasi UI SSE"),
+    # v1.0.6: fitur impor eksternal dihapus, lisensi/sumber decoder lengkap.
+    (".github/workflows/build-windows.yml", "tools/siapkan_lisensi_decoder.py",
+     "lisensi decoder disalin sebelum PyInstaller"),
+    ("tools/engine.spec", "THIRD-PARTY.md", "lisensi aplikasi ikut dibundel"),
 ]
 
 
@@ -169,6 +183,13 @@ REQUIRED = [
     "tools/fetch_tts_assets.py", "tools/smoke_supertonic.py",
     "tools/publish_release.mjs",
     "tools/export_event_lap_backfill.py",
+    "tools/siapkan_lisensi_decoder.py",
+    "decoder/LICENSE", "decoder/NOTICES.txt",
+    "decoder/licenses/SOURCES.md",
+    "decoder/licenses/librtlsdr-source.tar.gz",
+    "decoder/licenses/libusb-1.0.30-source.tar.gz",
+    "decoder/licenses/libzmq-4.3.5-source.tar.gz",
+    "THIRD-PARTY.md",
     "docs/PRODUCTION-CHECKLIST.md",
     "app/static/assets/yurlaps-logo.png", "app/static/assets/yurlaps.ico",
     "app/static/assets/favicon.png",
@@ -177,6 +198,7 @@ REQUIRED = [
     "tests/test_smoke.py", "tests/test_integration.py", "tests/test_manager.py",
     "tests/test_auth_security.py", "tests/test_tts_assets.py",
     "tests/test_event_lap_backfill.py", "tests/test_i18n.py",
+    "tests/test_recovery.py", "tests/test_decoder_selection.py",
 ]
 
 
@@ -511,20 +533,22 @@ def check_single_workflow() -> bool:
 
 
 def check_decoder_workflow() -> bool:
-    """Workflow harus membangun sumber native YLP-1 dan paketkan pemberitahuan."""
+    """Workflow harus mengunduh release YLP-1 dan menyertakan lisensi decoder."""
     ok = True
     wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
         encoding="utf-8", errors="replace")
     for marker in ("DECODER_RELEASE_TAG", "protocol-check", "vendor/decoder", "NOTICES.txt",
-                   "Khasya207/Yurlaps-Decoder", "build_wdi_simple.ps1", "wdi-simple.exe"):
+                   "Khasya207/Yurlaps-Decoder", "build_wdi_simple.ps1", "wdi-simple.exe",
+                   "tools/siapkan_lisensi_decoder.py"):
         if marker not in wf:
             print(f"  GAGAL    workflow tidak memuat {marker}")
             ok = False
-    if any(marker in wf for marker in ("openstint", "liquid-dsp", "libfec", "decoder/patch")):
+    wf_low = wf.lower()
+    if any(marker in wf_low for marker in ("openstint", "liquid-dsp", "libfec", "decoder/patch")):
         print("  GAGAL    workflow masih memuat decoder lama")
         ok = False
     if ok:
-        print("  ok       workflow native YLP-1 + librtlsdr Blog")
+        print("  ok       workflow rilis YLP-1 + lisensi librtlsdr Blog")
     return ok
 
 
@@ -950,6 +974,234 @@ def check_v105_features() -> bool:
     return ok
 
 
+def check_v106_features() -> bool:
+    """Guard rilis v1.0.6: impor eksternal dihapus, lisensi/sumber decoder lengkap."""
+    ok = True
+
+    def fail(message: str):
+        nonlocal ok
+        print(f"  GAGAL    {message}")
+        ok = False
+
+    def read(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+    expected = "1.0.6"
+    config_version = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
+                               read("app/config.py"), re.M)
+    if not config_version or config_version.group(1) != expected:
+        fail(f"app/config.py: APP_VERSION harus {expected}")
+    try:
+        package = json.loads(read("desktop/package.json"))
+        lock = json.loads(read("desktop/package-lock.json"))
+        if package.get("version") != expected:
+            fail(f"desktop/package.json: versi harus {expected}")
+        if (lock.get("version") != expected or
+                lock.get("packages", {}).get("", {}).get("version") != expected):
+            fail(f"desktop/package-lock.json: versi root harus {expected}")
+    except Exception as exc:
+        fail(f"versi Electron/lock tidak dapat dibaca: {exc}")
+    if f'#define AppVersion "{expected}"' not in read("installer/stintlab.iss"):
+        fail(f"installer/stintlab.iss: AppVersion harus {expected}")
+
+    docs = {
+        "VERSI-PAKET.txt": [
+            f"PAKET       : {expected} (Electron)",
+            f"Yang berubah di {expected}",
+        ],
+        "README.md": [
+            f"# YurLaps {expected}",
+            f"## Perubahan {expected}",
+            f"YurLaps-Setup-{expected}.exe",
+        ],
+        "PANDUAN-BUILD-EXE.md": [
+            f"# Build YurLaps Windows {expected}",
+            f"YurLaps-Setup-{expected}.exe",
+            f"v{expected}",
+        ],
+        "docs/PRODUCTION-CHECKLIST.md": [
+            f"# Checklist produksi YurLaps {expected}",
+            f"v{expected}",
+        ],
+        "DEPLOY-UPDATE-WEBSITE.md": [
+            f"YurLaps-Setup-{expected}.exe",
+            f"v{expected}",
+        ],
+        "docs/DEPLOY-CLOUDFLARE-R2.md": [
+            f"YurLaps-Setup-{expected}.exe",
+            f"v{expected}",
+        ],
+    }
+    for rel, markers in docs.items():
+        path = ROOT / rel
+        if not path.is_file():
+            fail(f"{rel} tidak ada")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for marker in markers:
+            if marker not in text:
+                fail(f"{rel}: tidak memuat penanda rilis v{expected} ({marker!r})")
+
+    # Fitur impor hasil race eksternal harus hilang total, bukan disembunyikan.
+    for rel in ("app/race_import.py", "tests/test_recovery_import.py"):
+        if (ROOT / rel).exists():
+            fail(f"{rel} masih ada (fitur impor harus dihapus)")
+    recovery = read("tests/test_recovery.py")
+    for marker in ("class RecoveryTests",
+                   "def test_receiver_survives_callback_error_without_replaying",
+                   "def test_status_poll_acquires_context_before_store"):
+        if marker not in recovery:
+            fail(f"tests/test_recovery.py tidak memuat tes recovery {marker}")
+
+    banned = re.compile(r"lapbeeps|importRace|/api/races/import|\brace_import\b",
+                        re.IGNORECASE)
+    skip_dirs = {".git", "node_modules", "__pycache__", "vendor", "dist",
+                 "dist-electron", "engine", "out", ".venv", "venv"}
+    text_suffixes = {".py", ".js", ".mjs", ".html", ".css", ".md", ".txt",
+                     ".yml", ".yaml", ".json", ".iss", ".nsh", ".ps1",
+                     ".bat", ".spec"}
+    scan_files: list[Path] = []
+    for rel in ("app", "tests", "tools", "docs", ".github", "installer", "desktop"):
+        base = ROOT / rel
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if not path.is_file():
+                continue
+            if any(part in skip_dirs for part in path.relative_to(ROOT).parts):
+                continue
+            if path.suffix.lower() not in text_suffixes:
+                continue
+            scan_files.append(path)
+    for rel in ("README.md", "VERSI-PAKET.txt", "PANDUAN-BUILD-EXE.md",
+                "DEPLOY-UPDATE-WEBSITE.md", "THIRD-PARTY.md", "jalankan.bat",
+                "build_exe.bat"):
+        path = ROOT / rel
+        if path.is_file():
+            scan_files.append(path)
+    guard = (ROOT / "tools" / "verifikasi_file.py").resolve()
+    found = []
+    for path in scan_files:
+        if path.resolve() == guard:
+            continue
+        if banned.search(path.read_text(encoding="utf-8", errors="replace")):
+            found.append(str(path.relative_to(ROOT)).replace("\\", "/"))
+    if found:
+        fail("token fitur impor masih ada di: " + ", ".join(sorted(found)))
+
+    # Lisensi & sumber decoder.
+    decoder_license = read("decoder/LICENSE")
+    for marker in ("Copyright (c) 2026 YurLaps contributors.",
+                   "Permission is granted",
+                   'THE SOFTWARE IS PROVIDED "AS IS"'):
+        if marker not in decoder_license:
+            fail(f"decoder/LICENSE tidak memuat penanda lisensi MIT ({marker!r})")
+    notices = read("decoder/NOTICES.txt")
+    for marker in (
+        "YurLapsDecoder.exe", "rtlsdr.dll", "librtlsdr", "GPL-2.0-or-later",
+        "libusb-1.0.dll", "LGPL-2.1-or-later", "libzmq.dll", "MPL-2.0",
+        "libsodium-26.dll", "ISC", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
+        "GCC Runtime Library Exception", "libwinpthread-1.dll",
+        "licenses/librtlsdr-source.tar.gz",
+        "licenses/libusb-1.0.30-source.tar.gz",
+        "licenses/libzmq-4.3.5-source.tar.gz",
+    ):
+        if marker not in notices:
+            fail(f"decoder/NOTICES.txt tidak memuat atribusi {marker!r}")
+    for stale in ("librtlsdr.dll", "LGPL-3.0", "riset nama berkas"):
+        if stale in notices:
+            fail(f"decoder/NOTICES.txt masih memuat teks lama ({stale!r})")
+
+    licenses_dir = ROOT / "decoder" / "licenses"
+    license_files = {
+        "GCC-RUNTIME-LIBRARY-EXCEPTION.txt": "GCC RUNTIME LIBRARY EXCEPTION",
+        "GPL-3.0.txt": "GNU GENERAL PUBLIC LICENSE",
+        "SOURCES.md": "librtlsdr-source.tar.gz",
+        "librtlsdr-COMMIT.txt": "81c394da3c97542734d16899d8b34c2fb62d76ba",
+        "librtlsdr-COPYING.txt": "GNU GENERAL PUBLIC LICENSE",
+        "libsodium-LICENSE.txt": "ISC License",
+        "libusb-COPYING.txt": "GNU LESSER GENERAL PUBLIC LICENSE",
+        "libzmq-LICENSE.txt": "Mozilla Public License Version 2.0",
+        "mingw-w64-COPYING.txt": "Zope Public License",
+        "winpthreads-COPYING.txt": "Permission is hereby granted",
+    }
+    for name, marker in license_files.items():
+        path = licenses_dir / name
+        if not path.is_file():
+            fail(f"decoder/licenses/{name} tidak ada")
+            continue
+        if marker not in path.read_text(encoding="utf-8", errors="replace"):
+            fail(f"decoder/licenses/{name} tidak memuat penanda {marker!r}")
+    archives = {
+        "librtlsdr-source.tar.gz":
+            "bd3552b61b917727980a6556a5d5ac23737225f98e87f5b4053fc33278c067d5",
+        "libusb-1.0.30-source.tar.gz":
+            "2ae28adb0bb9558c86135c4e1c11b320b0805461e207a64a6e520a114094bf07",
+        "libzmq-4.3.5-source.tar.gz":
+            "6c972d1e6a91a0ecd79c3236f04cf0126f2f4dfbbad407d72b4606a7ba93f9c6",
+    }
+    for name, expected_hash in archives.items():
+        path = licenses_dir / name
+        if not path.is_file():
+            fail(f"decoder/licenses/{name} tidak ada")
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expected_hash:
+            fail(f"SHA-256 decoder/licenses/{name} tidak cocok: {actual}")
+    sources_md = (licenses_dir / "SOURCES.md").read_text(
+        encoding="utf-8", errors="replace") if (licenses_dir / "SOURCES.md").is_file() else ""
+    if "librtlsdr.dll" in sources_md:
+        fail("decoder/licenses/SOURCES.md masih memuat nama librtlsdr.dll")
+
+    helper = read("tools/siapkan_lisensi_decoder.py")
+    for marker in ("ARCHIVE_SHA256", "REQUIRED_BINARIES", "--verify-only",
+                   "--check-source", "rtlsdr.dll", "libsodium-26.dll"):
+        if marker not in helper:
+            fail(f"tools/siapkan_lisensi_decoder.py tidak memuat {marker!r}")
+
+    workflow = read(".github/workflows/build-windows.yml")
+    copy_step = "tools/siapkan_lisensi_decoder.py"
+    pyinstaller = "pyinstaller --noconfirm --clean tools/engine.spec"
+    verify_step = ("tools/siapkan_lisensi_decoder.py --verify-only "
+                   "--vendor desktop/engine/_internal/vendor/decoder")
+    if copy_step not in workflow:
+        fail("workflow tidak menyalin lisensi decoder lewat tools/siapkan_lisensi_decoder.py")
+    if verify_step not in workflow:
+        fail("workflow tidak memverifikasi lisensi decoder di bundel mesin")
+    if not (0 <= workflow.find(copy_step) < workflow.find(pyinstaller)
+            < workflow.find(verify_step)):
+        fail("urutan workflow harus salin lisensi decoder -> PyInstaller -> verifikasi lisensi")
+    for stale in ("yurlaps-decoder-src.zip", "vendor/decoder/upstream-commit.txt"):
+        if stale in workflow:
+            fail(f"workflow masih menyebut artifact lama {stale}")
+
+    spec = read("tools/engine.spec")
+    for marker in ('(str(PROJECT / "LICENSE"), "licenses")',
+                   '(str(PROJECT / "THIRD-PARTY.md"), "licenses")'):
+        if marker not in spec:
+            fail(f"tools/engine.spec tidak membundel {marker}")
+
+    third = read("THIRD-PARTY.md")
+    for marker in ("rtlsdr.dll", "librtlsdr", "GPL-2.0-or-later",
+                   "libusb-1.0.dll", "LGPL-2.1-or-later", "libzmq.dll",
+                   "MPL-2.0", "libsodium-26.dll", "libgcc_s_seh-1.dll",
+                   "libstdc++-6.dll", "libwinpthread-1.dll",
+                   "decoder/licenses/SOURCES.md", "siapkan_lisensi_decoder.py"):
+        if marker not in third:
+            fail(f"THIRD-PARTY.md tidak memuat rincian komponen decoder {marker!r}")
+    for stale in ("librtlsdr.dll", "tidak membundel biner pihak lain"):
+        if stale in third:
+            fail(f"THIRD-PARTY.md masih memuat klaim lama ({stale!r})")
+    libzmq_rows = [line for line in third.splitlines()
+                   if line.startswith("| **ZeroMQ / libzmq**")]
+    if not libzmq_rows or "MPL-2.0" not in libzmq_rows[0]:
+        fail("THIRD-PARTY.md: baris libzmq harus menyebut MPL-2.0")
+
+    if ok:
+        print("  ok       fitur rilis 1.0.6: impor dihapus, versi 1.0.6 konsisten, lisensi/sumber decoder lengkap")
+    return ok
+
+
 def main() -> int:
     print("Verifikasi versi & kelengkapan file\n" + "-" * 56)
     ok = check_required()
@@ -966,6 +1218,7 @@ def main() -> int:
     ok = check_app_offline() and ok
     ok = check_v103_features() and ok
     ok = check_v105_features() and ok
+    ok = check_v106_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

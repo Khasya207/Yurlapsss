@@ -251,7 +251,7 @@ def list_sdr_devices(vid: Optional[str] = None,
                 if lib.rtlsdr_get_device_usb_strings(index, maker, product, serial) != 0:
                     continue
                 value = serial.value.decode("utf-8", "replace").strip()
-                name = (lib.rtlsdr_get_device_name(index) or b"RTL-SDR").decode("utf-8", "replace")
+                name = (lib.rtlsdr_get_device_name(index) or b"YurLaps Decoder").decode("utf-8", "replace")
                 devices.append({"serial": value, "name": name, "index": index,
                                 "source": "eeprom", "selectable": bool(value)})
             if devices:
@@ -279,7 +279,7 @@ def list_sdr_devices(vid: Optional[str] = None,
         # Windows synthesizes location IDs such as 6&123AB&0&2.
         real_serial = bool(suffix and "&" not in suffix)
         devices.append({"serial": suffix if real_serial else "",
-                        "name": item.get("Name") or "RTL-SDR", "index": None,
+                        "name": item.get("Name") or "YurLaps Decoder", "index": None,
                         "source": "windows-usb" if real_serial else "unavailable",
                         "selectable": real_serial})
     return _mark_unique(devices)

@@ -80,7 +80,7 @@ jobs:
           YURLAPS_DATA: ${{ runner.temp }}/yl-man
 
   # ---------------------------------------------------------------------------
-  # 2. YurLapsDecoder YLP-1: dibangun dari decoder/native (tanpa OpenStint).
+  # 2. YurLapsDecoder YLP-1: unduh release decoder yang dipin.
   # ---------------------------------------------------------------------------
   decoder:
     needs: test
@@ -185,6 +185,10 @@ jobs:
           name: yurlaps-decoder
           path: ${{ steps.detect.outputs.root }}/vendor/decoder
 
+      - name: Salin lisensi dan sumber decoder ke vendor
+        working-directory: ${{ steps.detect.outputs.root }}
+        run: python tools/siapkan_lisensi_decoder.py
+
       - name: Pastikan decoder siap dipakai
         working-directory: ${{ steps.detect.outputs.root }}
         shell: pwsh
@@ -193,8 +197,11 @@ jobs:
           $exe = Get-ChildItem vendor\decoder -Filter "YurLapsDecoder*" -ErrorAction SilentlyContinue
           if ($exe) {
             Write-Host "OK: memakai decoder YurLaps ($($exe[0].Name))"
-            if (-not (Test-Path "vendor\decoder\NOTICES.txt")) {
-              throw "NOTICES.txt tidak ada: atribusi GPL wajib ikut"
+            foreach ($license in @("LICENSE", "NOTICES.txt", "licenses\SOURCES.md",
+                                   "licenses\librtlsdr-source.tar.gz")) {
+              if (-not (Test-Path (Join-Path "vendor\decoder" $license))) {
+                throw "Berkas lisensi decoder tidak ada: vendor\decoder\$license"
+              }
             }
           } else {
             throw "YurLapsDecoder.exe tidak ada di paket decoder"
@@ -270,7 +277,26 @@ jobs:
               Where-Object { $_.Name -match "^supertonic-.*\.dist-info$" } | Select-Object -First 1)) {
             throw "Metadata paket supertonic tidak ikut dibundel ke mesin"
           }
-          Write-Host "OK: UI, wdi-simple, dan runtime Supertonic ada di dalam bundel mesin"
+          foreach ($licensed in @(
+            "licenses\LICENSE",
+            "licenses\THIRD-PARTY.md",
+            "vendor\decoder\LICENSE",
+            "vendor\decoder\NOTICES.txt",
+            "vendor\decoder\licenses\SOURCES.md",
+            "vendor\decoder\licenses\librtlsdr-COPYING.txt",
+            "vendor\decoder\licenses\librtlsdr-source.tar.gz",
+            "vendor\decoder\licenses\libusb-1.0.30-source.tar.gz",
+            "vendor\decoder\licenses\libzmq-4.3.5-source.tar.gz"
+          )) {
+            if (-not (Test-Path (Join-Path $internal $licensed))) {
+              throw "Lisensi $licensed tidak ikut dibundel ke mesin"
+            }
+          }
+          Write-Host "OK: UI, wdi-simple, runtime Supertonic, dan lisensi ada di dalam bundel mesin"
+
+      - name: Verifikasi lisensi decoder di bundel mesin
+        working-directory: ${{ steps.detect.outputs.root }}
+        run: python tools/siapkan_lisensi_decoder.py --verify-only --vendor desktop/engine/_internal/vendor/decoder
 
       - name: Uji perintah status driver mesin
         working-directory: ${{ steps.detect.outputs.root }}
@@ -434,7 +460,5 @@ jobs:
             ${{ steps.detect.outputs.root }}/dist-electron/*.yml
             ${{ steps.detect.outputs.root }}/dist/*-full.exe
             ${{ steps.detect.outputs.root }}/dist/*.json
-            ${{ steps.detect.outputs.root }}/vendor/decoder/yurlaps-decoder-src.zip
-            ${{ steps.detect.outputs.root }}/vendor/decoder/upstream-commit.txt
           if-no-files-found: error
 

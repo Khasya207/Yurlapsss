@@ -458,7 +458,7 @@ class DecoderManager(threading.Thread):
             profile = (self.cfg.decoder_devices or {}).get(serial, {})
             if not serial or not profile.get("enabled"):
                 self._publish(state="waiting", running=False, pid=None,
-                              message="Pilih serial RTL-SDR di menu Decoder lalu aktifkan.")
+                              message="Pilih serial YurLaps Decoder di menu Decoder lalu aktifkan.")
                 self._wait(RETRY_SECONDS)
                 continue
             # USB/PnP enumeration is advisory. A saved serial can still be

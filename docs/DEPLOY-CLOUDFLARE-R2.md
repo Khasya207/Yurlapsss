@@ -34,7 +34,7 @@ bucket `yurlaps-releases` seperti sebelumnya (dibaca lewat proxy
    kuota gratis bulanan: 10 GB storage, 1 juta operasi tulis, 10 juta operasi
    baca, dan transfer keluar gratis. Installer YurLaps berukuran ratusan MB
    (rilis 1.0.4 sekitar 484 MB karena aset Supertonic 3 TTS ikut dibundel;
-   ukuran 1.0.5 dapat sedikit berbeda), jadi masih muat sekitar 20 versi
+   ukuran 1.0.6 dapat sedikit berbeda), jadi masih muat sekitar 20 versi
    sebelum melewati 10 GB.
 3. Catat **Account ID** (biasa terlihat di URL dashboard
    `dash.cloudflare.com/<account-id>/r2/...` atau di halaman **R2 → Overview**
@@ -138,7 +138,7 @@ Cloudflare (setup penuh), bukan nameserver Vercel.
    hanya record `dl` tersebut, bukan `*`.
 4. Uji dari jaringan biasa (termasuk jaringan yang sebelumnya memblokir
    `r2.dev`):
-   - `curl -I https://dl.yurlaps.com/YurLaps-Setup-1.0.5.exe` → harus
+   - `curl -I https://dl.yurlaps.com/YurLaps-Setup-1.0.6.exe` → harus
      `HTTP/1.1 200 OK` dengan `Content-Length` sama dengan ukuran file
      installer di artifact CI/manifest rilis, atau
    - buka di browser → unduhan langsung berjalan tanpa peringatan
@@ -164,10 +164,10 @@ dipakai untuk menulis `latest.yml` dan `manifest.json`.
 
 1. Pastikan perubahan kode (termasuk `.github/workflows/build-windows.yml`)
    sudah di-push ke branch `v1.0`.
-2. Buat/mindahkan tag versi (mis. `v1.0.5`) ke commit terbaru, lalu push tag.
+2. Buat/mindahkan tag versi (mis. `v1.0.6`) ke commit terbaru, lalu push tag.
    Push tag memicu build Windows; artifact belum dipublikasikan.
 3. Setelah build selesai dan diuji, jalankan **Actions → Build Windows → Run
-   workflow**, pilih tag `v1.0.5` (bukan branch), centang **publish_release**,
+   workflow**, pilih tag `v1.0.6` (bukan branch), centang **publish_release**,
    lalu **Run workflow**.
 4. Job publish akan:
    - mengunggah `YurLaps-Setup-<versi>.exe` dan `.blockmap` ke R2;
@@ -177,7 +177,7 @@ dipakai untuk menulis `latest.yml` dan `manifest.json`.
    - menulis `latest.yml` dan `manifest.json` dengan URL R2 ke Supabase.
 5. Untuk memindahkan manifest yang sudah ada ke domain baru tanpa menaikkan
    versi, jalankan ulang **Run workflow** pada tag versi yang sedang aktif
-   (mis. `v1.0.5`) dengan **publish_release** dicentang setelah secret
+   (mis. `v1.0.6`) dengan **publish_release** dicentang setelah secret
    `R2_PUBLIC_BASE_URL` diperbarui.
 
 ## 9. Verifikasi

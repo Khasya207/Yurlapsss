@@ -18,4 +18,8 @@ cp <Yurlaps-Decoder>/decoder-native/CMakeLists.txt decoder/native/
 cp <Yurlaps-Decoder>/decoder-native/README.md decoder/native/
 ```
 
-`NOTICES.txt` stays at `decoder/NOTICES.txt` and is not part of this copy.
+`LICENSE`, `NOTICES.txt`, and `licenses/` stay at the top of `decoder/` and
+are not part of this source copy. They record the license and third-party
+source obligations for the pinned Windows release; the build copies them to
+`vendor/decoder/` with `tools/siapkan_lisensi_decoder.py` and verifies the
+source archive hashes before and after PyInstaller.

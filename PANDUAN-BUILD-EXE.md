@@ -1,4 +1,4 @@
-# Build YurLaps Windows 1.0.5
+# Build YurLaps Windows 1.0.6
 
 Paket ini adalah source repository. Installer Windows belum terbentuk hanya
 karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
@@ -11,10 +11,11 @@ karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
 2. Commit dan push perubahan melalui GitHub Desktop atau Git. Jangan menambahkan
    `node_modules`, `.venv`, database pribadi, atau hasil build.
 3. Buka **Actions -> Build Windows -> Run workflow**. Push ke `main` juga memicu build.
-4. Workflow menjalankan tes, membangun YurLaps Decoder dan DLL, membundel mesin
-   Python beserta UI, kemudian membangun installer Electron.
+4. Workflow menjalankan tes, mengunduh release YurLaps Decoder beserta DLL-nya
+   yang dipin, membundel mesin Python beserta UI, kemudian membangun installer
+   Electron.
 5. Setelah semua job hijau, unduh artifact `YurLaps-Windows`.
-6. Jalankan **YurLaps-Setup-1.0.5.exe**. Jangan memilih file `*-full.exe` sebagai
+6. Jalankan **YurLaps-Setup-1.0.6.exe**. Jangan memilih file `*-full.exe` sebagai
    installer utama. ZIP portable, bila dibutuhkan, harus diekstrak seluruhnya.
 
 Jika build merah, installer belum siap. Baca langkah yang gagal; jangan mengambil
@@ -24,8 +25,11 @@ artifact versi sebelumnya lalu menamainya sebagai versi baru.
 
 Prasyarat: Python 3.12 x64, Node.js 22, npm, dan binary decoder beserta DLL.
 Cara paling mudah memperoleh decoder adalah artifact `yurlaps-decoder` dari
-workflow yang sama. Salin isi `decoder-out` ke `vendor/decoder` dan sertakan
-`NOTICES.txt` serta arsip sumber librtlsdr sesuai kewajiban lisensi.
+workflow yang sama. Salin isi `decoder-out` ke `vendor/decoder`, lalu jalankan
+`python tools\siapkan_lisensi_decoder.py` supaya `LICENSE`, `NOTICES.txt`, dan
+`licenses/` (teks lisensi + arsip source terpin) ikut tersalin dan
+terverifikasi SHA-256. Tanpa langkah ini build lokal tidak memenuhi kewajiban
+lisensi/atribusi decoder.
 
 Jalankan `build_exe.bat`. Script memasang `requirements.txt`, memverifikasi file,
 mengunduh dan memeriksa ukuran + SHA-256 atas 17 aset Supertonic 3 lewat
@@ -66,11 +70,11 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
    `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_PUBLIC_BASE_URL`. Service-role
    key dan kredensial R2 hanya ada di CI.
 4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
-   yang sama. Buat tag `v1.0.5` pada commit tersebut, lalu push tag. Push tag
+   yang sama. Buat tag `v1.0.6` pada commit tersebut, lalu push tag. Push tag
    memicu build Windows dan artifact `YurLaps-Windows`, belum mempublikasikan
    rilis.
 5. Setelah artifact dan pengujian Windows lolos, jalankan **Actions → Build
-   Windows → Run workflow**, pilih tag `v1.0.5` (bukan branch), centang
+   Windows → Run workflow**, pilih tag `v1.0.6` (bukan branch), centang
    `publish_release`, lalu **Run workflow**. Job publish mengunggah installer +
    blockmap ke Cloudflare R2, lalu menulis `latest.yml` dan `manifest.json`
    (berisi URL R2) ke storage release website.

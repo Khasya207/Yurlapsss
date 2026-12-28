@@ -9,6 +9,8 @@ Beda dengan stintlab.spec (yang membangun aplikasi Tk lengkap):
   * Supertonic 3 TTS lokal (supertonic + onnxruntime) dan aset model/voice
     (17 berkas) ikut dibundel pada build Windows. Aset diunduh lebih dulu
     lewat tools/fetch_tts_assets.py.
+  * Lisensi aplikasi (LICENSE, THIRD-PARTY.md) dibundel ke _internal/licenses/;
+    vendor/decoder sudah membawa LICENSE, NOTICES.txt, dan licenses/ decoder.
 
 Build:  python -m PyInstaller tools/engine.spec
 """
@@ -87,6 +89,8 @@ def _datas():
         (str(PROJECT / "app" / "static"), "app/static"),
         (str(PROJECT / "app" / "tts_voices"), "app/tts_voices"),
         (str(ASSETS / "yurlaps-logo.png"), "assets"),
+        (str(PROJECT / "LICENSE"), "licenses"),
+        (str(PROJECT / "THIRD-PARTY.md"), "licenses"),
     ]
     for extra in ("vendor/win", "vendor/decoder"):
         src = PROJECT / extra
