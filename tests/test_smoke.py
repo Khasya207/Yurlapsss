@@ -64,14 +64,16 @@ def test_gain_args():
     with patch.object(cfgmod.Config, "path", return_value=path):
         c2 = cfgmod.Config.load()
     check(not hasattr(c2, "decoder_gain"), "field decoder_gain dibuang dari config lama")
-    check(c2.decoder_args == "-b -m" and c2.decoder_bias_tee and c2.decoder_monitor,
+    check(c2.decoder_args == "" and c2.decoder_bias_tee and c2.decoder_monitor,
           "setelan lama '-g 40 -b -m' dimigrasikan tanpa -g")
     check(c2.decoder_devices == {"YD0001": {"enabled": True}},
           "gain per perangkat dibuang")
-    check(c2.effective_decoder_args()[:2] == ["-g", "49"],
+    migrated_args = c2.effective_decoder_args()
+    check(migrated_args[:2] == ["-g", "49"] and migrated_args.count("-g") == 1
+          and "-b" in migrated_args and "-m" in migrated_args,
           "config lama tetap memakai 49 dB")
     stored = json.loads(path.read_text())
-    check("decoder_gain" not in stored and stored["decoder_args"] == "-b -m"
+    check("decoder_gain" not in stored and stored["decoder_args"] == ""
           and stored["decoder_devices"] == {"YD0001": {"enabled": True}},
           "pembersihan gain disimpan kembali ke config.json")
 
