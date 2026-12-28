@@ -13,7 +13,29 @@ from pathlib import Path
 
 APP_NAME = "YurLaps"
 LEGACY_APP_NAME = "StintLab"   # folder data lama (0.2.x) → dimigrasikan otomatis
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
+DECODER_GAIN_DB = 49.0   # gain tuner decoder dikunci; tidak dapat diubah dari UI/API
+
+
+def _decoder_extra_args(raw: str) -> list[str]:
+    """Argumen tambahan decoder tanpa semua override ``-g``/``-gXX``."""
+    parts = (raw or "").split()
+    kept: list[str] = []
+    i = 0
+    while i < len(parts):
+        tok = parts[i]
+        if tok == "-g":
+            if i + 1 < len(parts) and not parts[i + 1].startswith("-"):
+                i += 2
+            else:
+                i += 1
+            continue
+        if tok.startswith("-g") and len(tok) > 2:
+            i += 1
+            continue
+        kept.append(tok)
+        i += 1
+    return kept
 
 
 def default_data_dir() -> Path:
@@ -93,11 +115,10 @@ class Config:
     manage_decoder: bool = True        # YurLaps yang menjalankan decoder sendiri
     decoder_exe: str = ""              # kosong = cari otomatis / unduh dari GitHub
     decoder_args: str = ""             # argumen tambahan (bebas, mis. "-s data")
-    decoder_gain: float = 20.0         # -g <0..40> tuner gain (dB)
     decoder_bias_tee: bool = False     # -b bias tee +4.5 V
     decoder_direct_sampling: bool = False  # -D direct sampling Q-branch
     decoder_device_serial: str = ""    # -d <serial> (kosong = dongle pertama)
-    decoder_devices: dict[str, dict] = field(default_factory=dict)  # serial -> gain, enabled
+    decoder_devices: dict[str, dict] = field(default_factory=dict)  # serial -> enabled
     decoder_use_system_clock: bool = False  # -t pakai jam sistem
     decoder_monitor: bool = False      # -m monitor mode (cetak frame)
     decoder_auto_download: bool = False # hanya YurLapsDecoder bawaan paket
@@ -175,17 +196,13 @@ class Config:
     def effective_decoder_args(self) -> list[str]:
         """Argumen baris perintah final untuk YurLapsDecoder.
 
-        Gain & opsi radio disusun dari setelan terstruktur supaya UI bisa
-        mengubahnya tanpa pengguna menyunting teks argumen. `decoder_args`
-        hanya untuk tambahan bebas.
+        Gain tuner selalu dikunci pada 49 dB. Opsi radio lain disusun dari
+        setelan terstruktur, sedangkan `decoder_args` hanya untuk tambahan
+        bebas. Semua token ``-g``/``-gXX`` di `decoder_args` dibuang agar
+        tidak dapat menimpa gain terkunci.
         """
-        args: list[str] = []
-        try:
-            gain = float(self.decoder_gain)
-        except (TypeError, ValueError):
-            gain = 20.0
-        gain = max(0.0, min(49.6, gain))
-        args += ["-g", ("%g" % gain)]
+        gain_text = str(int(DECODER_GAIN_DB)) if float(DECODER_GAIN_DB).is_integer() else "%g" % DECODER_GAIN_DB
+        args: list[str] = ["-g", gain_text]
         if self.decoder_bias_tee:
             args.append("-b")
         if self.decoder_direct_sampling:
@@ -203,9 +220,7 @@ class Config:
                 args += ["-p", str(port)]
         except (IndexError, TypeError, ValueError):
             pass
-        extra = (self.decoder_args or "").strip()
-        if extra:
-            args += extra.split()
+        args += _decoder_extra_args(self.decoder_args)
         return args
 
     # ----------------------------------------------------------------------
@@ -242,7 +257,21 @@ class Config:
                 continue
         cfg = cls(**data)
         cfg.mappings = maps
-        # migrasi 0.2.x: gain dulu hanya ada di string decoder_args
+        changed = "decoder_gain" in raw
+        # Gain dikunci 49 dB: buang gain per perangkat dan override -g lama.
+        clean_devices: dict[str, dict] = {}
+        for serial, profile in (cfg.decoder_devices or {}).items():
+            if not isinstance(profile, dict):
+                changed = True
+                continue
+            clean = {"enabled": bool(profile.get("enabled", False))}
+            if profile != clean:
+                changed = True
+            clean_devices[str(serial)] = clean
+        if clean_devices != cfg.decoder_devices:
+            changed = True
+        cfg.decoder_devices = clean_devices
+        # migrasi 0.2.x: opsi radio dulu hanya ada di string decoder_args
         raw_args = (cfg.decoder_args or "").strip()
         if raw_args:
             parts = raw_args.split()
@@ -250,18 +279,10 @@ class Config:
             i = 0
             while i < len(parts):
                 tok = parts[i]
-                if tok == "-g" and i + 1 < len(parts):
-                    try:
-                        cfg.decoder_gain = float(parts[i + 1])
-                    except ValueError:
-                        pass
-                    i += 2
+                if tok == "-g":
+                    i += 2 if i + 1 < len(parts) and not parts[i + 1].startswith("-") else 1
                     continue
                 if tok.startswith("-g") and len(tok) > 2:
-                    try:
-                        cfg.decoder_gain = float(tok[2:])
-                    except ValueError:
-                        pass
                     i += 1
                     continue
                 if tok in ("-b", "-D", "-t", "-m"):
@@ -286,11 +307,16 @@ class Config:
                     continue
                 kept.append(tok)
                 i += 1
-            cfg.decoder_args = " ".join(kept)
+            migrated = " ".join(kept)
+            if migrated != cfg.decoder_args:
+                cfg.decoder_args = migrated
+                changed = True
         if cfg.decoder_device_serial and cfg.decoder_device_serial not in cfg.decoder_devices:
-            cfg.decoder_devices[cfg.decoder_device_serial] = {
-                "gain": cfg.decoder_gain, "enabled": True}
+            cfg.decoder_devices[cfg.decoder_device_serial] = {"enabled": True}
+            changed = True
         cfg._migrate_tts(raw)
+        if changed:
+            cfg.save()
         return cfg
 
     def _migrate_tts(self, raw: dict) -> None:

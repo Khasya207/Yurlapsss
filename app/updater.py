@@ -15,7 +15,7 @@ Format manifest (`update.json`) yang dipublikasikan di website/GitHub Release:
 
     {
       "version": "0.2.0",
-      "notes": "Perbaikan timing + dukungan heat",
+      "notes": "Perbaikan timing dan stabilitas race",
       "url": "https://hasil.klubku.id/unduh/YurLaps-windows-0.2.0.zip",
       "sha256": "…opsional…",
       "size": 23456789

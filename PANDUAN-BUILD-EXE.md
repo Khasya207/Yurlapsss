@@ -1,4 +1,4 @@
-# Build YurLaps Windows 1.0.6
+# Build YurLaps Windows 1.0.7
 
 Paket ini adalah source repository. Installer Windows belum terbentuk hanya
 karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
@@ -15,7 +15,7 @@ karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
    yang dipin, membundel mesin Python beserta UI, kemudian membangun installer
    Electron.
 5. Setelah semua job hijau, unduh artifact `YurLaps-Windows`.
-6. Jalankan **YurLaps-Setup-1.0.6.exe**. Jangan memilih file `*-full.exe` sebagai
+6. Jalankan **YurLaps-Setup-1.0.7.exe**. Jangan memilih file `*-full.exe` sebagai
    installer utama. ZIP portable, bila dibutuhkan, harus diekstrak seluruhnya.
 
 Jika build merah, installer belum siap. Baca langkah yang gagal; jangan mengambil
@@ -70,11 +70,11 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
    `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_PUBLIC_BASE_URL`. Service-role
    key dan kredensial R2 hanya ada di CI.
 4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
-   yang sama. Buat tag `v1.0.6` pada commit tersebut, lalu push tag. Push tag
+   yang sama. Buat tag `v1.0.7` pada commit tersebut, lalu push tag. Push tag
    memicu build Windows dan artifact `YurLaps-Windows`, belum mempublikasikan
    rilis.
 5. Setelah artifact dan pengujian Windows lolos, jalankan **Actions → Build
-   Windows → Run workflow**, pilih tag `v1.0.6` (bukan branch), centang
+   Windows → Run workflow**, pilih tag `v1.0.7` (bukan branch), centang
    `publish_release`, lalu **Run workflow**. Job publish mengunggah installer +
    blockmap ke Cloudflare R2, lalu menulis `latest.yml` dan `manifest.json`
    (berisi URL R2) ke storage release website.

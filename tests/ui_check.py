@@ -1,4 +1,4 @@
-"""Uji UI YurLaps end-to-end (Playwright): 3 menu, pensil, driver, gain, log ms."""
+"""Uji UI YurLaps end-to-end (Playwright): 3 menu, pensil, driver, noise decoder, log ms."""
 import asyncio, sys, json, urllib.request
 from playwright.async_api import async_playwright
 
@@ -42,12 +42,16 @@ async def main():
                                               "els=>els.map(e=>e.textContent.trim())")
         check(pheads == ["ID", "TIMESTAMP DECODER (MS)", "RSSI", "PASSING"],
               f"kolom log Decoder: {pheads}")
-        # gain: klik preset -> terkirim
-        await p.click('#presets button[data-g="28"]'); await p.wait_for_timeout(1200)
-        check((await p.inner_text("#gVal")).startswith("28"), "preset gain 28 dB aktif")
+        # gain dikunci 49 dB: tidak ada kontrol atau tampilan gain di UI
+        html = await p.content()
+        check(await p.query_selector("#gain") is None, "tidak ada slider gain")
+        check(await p.query_selector("#presets") is None, "tidak ada preset gain")
+        check(await p.query_selector("#gVal") is None, "tidak ada angka gain di layar")
+        check("gain tuner" not in html.lower(), "tidak ada kartu gain tuner")
+        check(await p.query_selector("#mNoise") is not None, "noise decoder realtime tampil")
         st = json.load(urllib.request.urlopen(BASE + "/api/state"))
-        check(abs(float(st["settings"]["decoder_gain"]) - 28) < 0.01,
-              f"gain tersimpan di server ({st['settings']['decoder_gain']})")
+        check("decoder_gain" not in st.get("settings", {}), "state tanpa setelan gain")
+        check("gain" not in (st.get("decoder") or {}), "state decoder tanpa gain")
 
         # Driver: tambah, simpan, muncul di Practice
         await p.click('.tab[data-view="driver"]'); await p.wait_for_timeout(300)

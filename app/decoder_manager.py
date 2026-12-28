@@ -94,8 +94,7 @@ class DecoderStatus:
     last_error: str = ""
     state: str = "idle"            # idle | starting | running | error | downloading
     message: str = ""
-    args: list = field(default_factory=list)   # argumen aktif (ditampilkan di UI)
-    gain: Optional[float] = None               # gain tuner aktif (dB)
+    args: list = field(default_factory=list)   # argumen aktif
     freq_hz: Optional[float] = None            # frekuensi center dari stderr decoder
     device_present: Optional[bool] = None     # hasil deteksi USB terakhir
 
@@ -107,7 +106,6 @@ class DecoderStatus:
             "last_error": self.last_error, "state": self.state,
             "message": self.message,
             "args": list(self.args or []),
-            "gain": self.gain,
             "freq_hz": self.freq_hz,
             "device_present": self.device_present,
         }
@@ -127,7 +125,7 @@ class DecoderManager(threading.Thread):
         self.status = DecoderStatus()
         self._log_path = default_data_dir() / "decoder.log"
         self._log_path.parent.mkdir(parents=True, exist_ok=True)
-        # debounce untuk perubahan setelan (gain) supaya tidak restart beruntun
+        # debounce untuk perubahan setelan supaya tidak restart beruntun
         self._restart_timer: Optional[threading.Timer] = None
         self._restart_lock = threading.Lock()
         self._wanted_stop = False       # True kalau restart memang diminta UI
@@ -292,10 +290,7 @@ class DecoderManager(threading.Thread):
             self._publish(state="error", running=False, last_error=str(exc),
                           message="Pasang ulang aplikasi: decoder harus YurLapsDecoder YLP-1.")
             return False
-        try:
-            args = self.cfg.effective_decoder_args()
-        except Exception:
-            args = (self.cfg.decoder_args or "").split()
+        args = self.cfg.effective_decoder_args()
         cmd = command_for(exe) + args
         env = os.environ.copy()
         # rtl-sdr/libwdi di Windows butuh path driver bawaan; biarkan default.
@@ -347,7 +342,6 @@ class DecoderManager(threading.Thread):
         threading.Thread(target=self._record_decoder_log, args=(proc,), daemon=True).start()
         self._publish(running=True, pid=proc.pid, exe=str(exe), started_at=time.time(),
                       state="starting", last_error="", args=args, freq_hz=None,
-                      gain=float(self.cfg.decoder_gain or 0) or None,
                       message=f"Decoder dijalankan (PID {proc.pid})")
         self.engine.log("info", f"Decoder dijalankan di latar belakang: {exe.name}"
                                 + (f" ({' '.join(args)})" if args else ""))
@@ -607,7 +601,7 @@ class DecoderManager(threading.Thread):
                              f"Coba jalankan manual untuk melihat detail."), False
         else:
             diagnosis, ok = ("Decoder berhasil terhubung ke YurLaps Decoder. Kalau lap masih belum "
-                             "terbaca, periksa loop/antena dan gain."), True
+                             "terbaca, periksa loop dan antena."), True
         return {"ok": ok, "message": diagnosis, "output": out[-3000:],
                 "returncode": proc.returncode, "exe": str(exe)}
 
@@ -624,7 +618,7 @@ class DecoderManager(threading.Thread):
                       message=f"Decoder dijalankan ulang ({reason}) …")
 
     def restart_later(self, delay: float = 1.2, reason: str = "setelan diubah") -> None:
-        """Debounce: beberapa perubahan cepat (slider gain) = satu restart."""
+        """Debounce: beberapa perubahan cepat = satu restart."""
         with self._restart_lock:
             if self._restart_timer is not None:
                 try:
@@ -639,17 +633,7 @@ class DecoderManager(threading.Thread):
             t.start()
 
     def apply_gain(self, gain: float, delay: float = 1.2) -> float:
-        """Simpan gain baru lalu restart decoder (kalau dikelola YurLaps)."""
-        try:
-            gain = max(0.0, min(49.6, float(gain)))
-        except (TypeError, ValueError):
-            gain = 20.0
-        self.cfg.decoder_gain = gain
-        try:
-            self.cfg.save()
-        except Exception:
-            pass
-        self._publish(gain=gain)
-        if self.cfg.manage_decoder and self.status.running:
-            self.restart_later(delay, reason=f"gain {gain:g} dB")
-        return gain
+        """Gain decoder dikunci 49 dB sehingga perubahan selalu ditolak."""
+        from .config import DECODER_GAIN_DB
+        raise ValueError(
+            f"Gain decoder dikunci pada {DECODER_GAIN_DB:g} dB dan tidak dapat diubah.")

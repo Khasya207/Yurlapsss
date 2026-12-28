@@ -36,7 +36,6 @@ C = {
     "ok": "#12b76a", "warn": "#d99a2b", "bad": "#e8544c",
 }
 FONT = "Segoe UI"
-GAIN_PRESETS = (0, 8.7, 16.6, 20, 28, 32, 40, 49.6)
 
 
 def _fmt_lap(ms: Optional[int]) -> str:
@@ -52,10 +51,6 @@ def _fmt_num(v, dec: int = 2, dash: str = "—") -> str:
     if v is None:
         return dash
     return f"{float(v):.{dec}f}".replace(".", ",")
-
-
-def _fmt_gain(g: float) -> str:
-    return f"{g:g}".replace(".", ",")
 
 
 class YurLapsWindow:
@@ -77,7 +72,6 @@ class YurLapsWindow:
         self._last_lap_count = 0
         self._edit_tid: Optional[int] = None     # baris Driver yang sedang diedit
         self._draft_tid: Optional[int] = None
-        self._gain_job: Optional[str] = None
         self._modal: Optional[tk.Toplevel] = None
 
         self.root.title(f"{APP_NAME} {APP_VERSION}")
@@ -403,39 +397,19 @@ class YurLapsWindow:
                                        justify="left")
         self.lbl_signal_sub.pack(anchor="w")
 
-        # gain
-        gcard = self._card(page, fill="x", padx=26, pady=(14, 0))
-        gi = tk.Frame(gcard, bg=C["card"])
-        gi.pack(fill="x", padx=18, pady=(14, 4))
-        tk.Label(gi, text=self._t("GAIN TUNER"), bg=C["card"], fg=C["muted2"],
+        # noise decoder realtime (setiap pesan status S)
+        ncard = self._card(page, fill="x", padx=26, pady=(14, 0))
+        ni = tk.Frame(ncard, bg=C["card"])
+        ni.pack(fill="x", padx=18, pady=(14, 4))
+        tk.Label(ni, text=self._t("NOISE DECODER"), bg=C["card"], fg=C["muted2"],
                  font=self.f_cap).pack(side="left")
-        self.lbl_gain = tk.Label(gi, text="20 dB", bg=C["card"], fg=C["ink"],
-                                 font=self.f_big)
-        self.lbl_gain.pack(side="right")
-
-        self.var_gain = tk.DoubleVar(value=float(self.cfg.decoder_gain or 20))
-        self.scale = ttk.Scale(gcard, from_=0, to=49.6, variable=self.var_gain,
-                               style="Yur.Horizontal.TScale",
-                               command=self._on_gain_move)
-        self.scale.pack(fill="x", padx=18)
-        self.scale.bind("<ButtonRelease-1>", lambda e: self._send_gain())
-
-        presets = tk.Frame(gcard, bg=C["card"])
-        presets.pack(fill="x", padx=16, pady=(6, 12))
-        self._preset_btns = {}
-        for g in GAIN_PRESETS:
-            b = ttk.Button(presets, text=_fmt_gain(g), style="Pill.TButton",
-                           command=lambda v=g: self._set_gain(v))
-            b.pack(side="left", padx=(0, 5))
-            self._preset_btns[g] = b
-        self.lbl_gain_state = tk.Label(
-            gcard, text=self._t("Menunggu passing untuk menilai gain."),
+        self.lbl_noise = tk.Label(ni, text="—", bg=C["card"], fg=C["ink"],
+                                  font=self.f_big)
+        self.lbl_noise.pack(side="right")
+        self.lbl_noise_sub = tk.Label(
+            ncard, text=self._t("Menunggu status decoder."),
             bg=C["card"], fg=C["muted"], font=self.f_small)
-        self.lbl_gain_state.pack(anchor="w", padx=18)
-        tk.Label(gcard, text=self._t(
-            "Lepas slider → YurLaps Decoder dijalankan ulang dengan gain baru."),
-            bg=C["card"], fg=C["muted"],
-            font=self.f_small).pack(anchor="w", padx=18, pady=(0, 12))
+        self.lbl_noise_sub.pack(anchor="w", padx=18, pady=(0, 12))
 
         # log lintasan
         lcard = self._card(page, fill="both", expand=True, padx=26, pady=(14, 20))
@@ -453,7 +427,7 @@ class YurLapsWindow:
                                       style="Yur.Treeview", height=7)
         for c, text, width, anchor in (("id", "ID", 300, "w"),
                                        ("ts", "TIMESTAMP DECODER (MS)", 240, "w"),
-                                       ("signal", "SINYAL", 110, "e"),
+                                       ("signal", "KEKUATAN SINYAL", 150, "e"),
                                        ("dur", "PASSING", 110, "e")):
             self.tv_passes.heading(c, text=self._t(text))
             self.tv_passes.column(c, width=width, anchor=anchor,
@@ -475,12 +449,6 @@ class YurLapsWindow:
 
     def _rebuild(self) -> None:
         """Rebuild the window in the new language without touching timing."""
-        if self._gain_job:
-            try:
-                self.root.after_cancel(self._gain_job)
-            except Exception:
-                pass
-            self._gain_job = None
         if self._modal:
             try:
                 self._modal.destroy()
@@ -588,22 +556,27 @@ class YurLapsWindow:
             primary = f"RSSI {float(rssi):.1f} dBFS"
         else:
             primary = "—"
-        noise = signal.get("noise") or {}
-        gain = signal.get("gain") or {}
         self.lbl_signal.configure(text=primary)
         if mer is None and snr is None and rssi is None:
             self.lbl_signal_sub.configure(text=self._t("Menunggu passing"))
         else:
-            noise_db = signal.get("noise_dbfs")
-            noise_text = (f"{float(noise_db):.1f} dBFS" if noise_db is not None else "—")
             self.lbl_signal_sub.configure(
-                text=f"{self._t(signal.get('label') or '—')} · "
-                     f"{self._t('Noise')} {noise_text} {self._t(noise.get('label') or '—')} · "
-                     f"{self._t(noise.get('stable') or '—')}")
-        self.lbl_gain_state.configure(
-            text=self._t("Gain") + ": " + self._t(gain.get("label") or "—") +
-                 (f" · RSSI {float(rssi):.1f} dBFS"
-                  if rssi is not None else ""))
+                text=self._t(signal.get("label") or "—"))
+        status = self.engine.decoder_status or {}
+        noise_db = status.get("noise_power")
+        self.lbl_noise.configure(
+            text=f"{float(noise_db):.1f} dBFS" if noise_db is not None else "—")
+        if noise_db is None:
+            self.lbl_noise_sub.configure(text=self._t("Menunggu status decoder."))
+        else:
+            dc = status.get("dc_offset")
+            jitter = status.get("jitter_p95_ms")
+            detail = self._t("Realtime dari status decoder")
+            if dc is not None:
+                detail += f" · DC {float(dc):.2f}"
+            if jitter is not None:
+                detail += f" · jitter {float(jitter):.1f} ms"
+            self.lbl_noise_sub.configure(text=detail)
         self.lbl_conn.configure(text=self._t("Decoder terhubung") if online
                                 else self._t("Decoder offline"))
 
@@ -615,16 +588,11 @@ class YurLapsWindow:
             ts = p.get("decoder_timecode")
             dur = p.get("pass_duration_us")
             sig = p.get("signal") or {}
-            if sig.get("mer_db") is not None:
-                value = f"MER {float(sig['mer_db']):.1f} dB"
-            elif sig.get("snr_db") is not None:
-                value = f"SNR {float(sig['snr_db']):.1f} dB"
-            elif sig.get("rssi_dbfs") is not None:
-                value = f"RSSI {float(sig['rssi_dbfs']):.1f} dBFS"
-            elif p.get("rssi") is not None:
-                value = f"RSSI {float(p['rssi']):.1f} dBFS"
-            else:
-                value = "—"
+            rssi_value = sig.get("rssi_dbfs")
+            if rssi_value is None:
+                rssi_value = p.get("rssi")
+            value = (f"{float(rssi_value):.1f} dBFS"
+                     if rssi_value is not None else "—")
             self.tv_passes.insert("", "end", values=(
                 who, f"{ts} ms" if ts is not None else "—",
                 value,
@@ -633,8 +601,6 @@ class YurLapsWindow:
             self.empty_passes.place_forget()
         else:
             self.empty_passes.place(relx=0.5, rely=0.5, anchor="center")
-        if self.page == "decoder":
-            self._paint_gain(float(self.cfg.decoder_gain or 20))
 
     # ------------------------------------------------------------ antrean UI
     def _on_engine_event(self, ev: dict) -> None:
@@ -669,7 +635,7 @@ class YurLapsWindow:
                 self.render_practice()
                 if self.page == "driver":
                     self.render_drivers()
-            if dirty & {"decoder", "log", "stint"} and self.page == "decoder":
+            if dirty & {"decoder", "log", "stint", "noise"} and self.page == "decoder":
                 self.render_decoder()
             if "log" in dirty:
                 self.lbl_conn.configure(
@@ -881,54 +847,6 @@ class YurLapsWindow:
             messagebox.showerror(self._t("Ekspor CSV"),
                                  self._t(f"Gagal menyimpan: {exc}"),
                                  parent=self.root)
-
-    # ------------------------------------------------------------------ gain
-    def _paint_gain(self, gain: float) -> None:
-        self.lbl_gain.configure(text=f"{_fmt_gain(gain)} dB")
-        for g, btn in self._preset_btns.items():
-            on = abs(g - gain) < 0.05
-            btn.configure(style="Primary.TButton" if on else "Pill.TButton")
-
-    def _on_gain_move(self, value) -> None:
-        self.lbl_gain.configure(text=f"{_fmt_gain(round(float(value), 1))} dB")
-        if self._gain_job is not None:
-            try:
-                self.root.after_cancel(self._gain_job)
-            except Exception:
-                pass
-        self._gain_job = self.root.after(450, self._send_gain)
-
-    def _set_gain(self, value: float) -> None:
-        """Klik preset: langsung terapkan (tidak menunggu jeda slider)."""
-        self.var_gain.set(value)
-        self.lbl_gain.configure(text=f"{_fmt_gain(value)} dB")
-        self._paint_gain(value)
-        if self._gain_job is not None:
-            try:
-                self.root.after_cancel(self._gain_job)
-            except Exception:
-                pass
-        self._gain_job = None
-        self._apply_gain_now(value)
-
-    def _apply_gain_now(self, value: float) -> None:
-        mgr = self.app.supervisor
-        if mgr is not None:
-            mgr.apply_gain(value)
-        else:
-            self.cfg.decoder_gain = value
-            self.cfg.save()
-
-    def _send_gain(self) -> None:
-        self._gain_job = None
-        value = round(float(self.var_gain.get()), 1)
-        mgr = self.app.supervisor
-        if mgr is not None:
-            mgr.apply_gain(value)          # simpan + restart decoder (debounce)
-        else:
-            self.cfg.decoder_gain = value
-            self.cfg.save()
-        self._paint_gain(value)
 
     # ------------------------------------------------------------------ tutup
     def _on_close(self) -> None:

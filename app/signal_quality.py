@@ -17,7 +17,6 @@ NOISE_GOOD_DB = 20.0
 NOISE_FAIR_DB = 10.0
 NOISE_MIN_DB = 3.0
 NOISE_UNSTABLE_DB = 6.0
-CLIP_DBFS = -3.0
 
 # Secondary qualitative labels for the primary dB value (MER, or SNR fallback).
 QUALITY_GOOD_DB = 20.0
@@ -105,33 +104,12 @@ def noise_stability(values: Iterable[float]) -> dict:
     return {"label": "Stabil", "level": "good"}
 
 
-def gain_status(rssi_dbfs=None, mer_db=None, snr=None) -> dict:
-    """Small heuristic for the gain card.  MER remains the quality verdict."""
-    rssi = _finite(rssi_dbfs)
-    mer = _finite(mer_db)
-    margin = _finite(snr)
-    clip = rssi is not None and rssi >= CLIP_DBFS
-    if clip:
-        return {"label": "Clip risk", "level": "bad", "clip": True}
-    if mer is None and margin is None:
-        return {"label": "Menunggu passing", "level": "unknown", "clip": False}
-    if mer is not None and mer >= 20.0:
-        return {"label": "Optimal", "level": "good", "clip": False}
-    if margin is not None and margin >= NOISE_GOOD_DB:
-        return {"label": "Baik", "level": "good", "clip": False}
-    if mer is not None and mer < 12.0 and (rssi is None or rssi < -30.0):
-        return {"label": "Cek gain/antena", "level": "warn", "clip": False}
-    if margin is not None and margin < NOISE_FAIR_DB:
-        return {"label": "Cek noise", "level": "warn", "clip": False}
-    return {"label": "Cukup", "level": "fair", "clip": False}
-
-
 def signal_metrics(rssi_dbfs=None, mer_db=None, noise_dbfs=None,
                    noise_values: Optional[Iterable[float]] = None) -> dict:
     """Build the JSON-safe signal object attached to a passing.
 
     Every displayed measurement stays in its physical unit: RSSI/noise in
-    dBFS and MER/SNR in dB.  No percentage score is exposed.
+    dBFS and MER/SNR in dB.  No percentage score or tuner gain is exposed.
     """
     rssi = _finite(rssi_dbfs)
     mer = _finite(mer_db)
@@ -141,7 +119,6 @@ def signal_metrics(rssi_dbfs=None, mer_db=None, noise_dbfs=None,
     source = "mer" if mer is not None else ("snr" if margin is not None else None)
     stable = noise_stability(noise_values or ())
     noise = noise_status(margin)
-    gain = gain_status(rssi, mer, margin)
     return {
         "rssi_dbfs": _rounded(rssi),
         "mer_db": _rounded(mer),
@@ -157,6 +134,4 @@ def signal_metrics(rssi_dbfs=None, mer_db=None, noise_dbfs=None,
             "stable_level": stable["level"],
             "dbfs": _rounded(noise_power),
         },
-        "gain": gain,
-        "clip": gain["clip"],
     }

@@ -17,6 +17,7 @@ from app.events import (
     can_edit_stage_entries,
     can_reset_stage,
     default_format,
+    default_formats,
     event_regulations,
     event_standings,
     find_stage,
@@ -84,10 +85,16 @@ class EventFormatTests(unittest.TestCase):
                          ["qualifying", "final"])
         self.assertIn("3 ronde kualifikasi", format_summary(fmt))
         self.assertIn("3 leg final", format_summary(fmt))
-        fmt2 = normalize_format("2h-final")
-        self.assertEqual(fmt2["phases"][0]["advance"]["mode"],
-                         "top_n_plus_fastest")
-        self.assertEqual(fmt2["phases"][1]["groups"]["count"], 2)
+
+    def test_legacy_heat_formats_are_rejected(self):
+        message = "heat / 2h-final"
+        for value in ("2h-final", {"id": "2h-final", "phases": []},
+                      {"phases": [{"kind": "heat"}]}):
+            with self.assertRaisesRegex(EventError, message):
+                normalize_format(value)
+        with self.assertRaisesRegex(EventError, message):
+            default_format("2h-final")
+        self.assertEqual(set(default_formats()), {"3q3f", "ifmar", "bump-up"})
 
     def test_regulation_sheet_matches_format_and_capacity(self):
         event = _event("bump-up", entries=12, min_size=2)
@@ -98,8 +105,60 @@ class EventFormatTests(unittest.TestCase):
                          for line in section["lines"])
         self.assertIn("2 final (A 10, B 4)", text)
         self.assertIn("2 bump per final", text)
-        self.assertIn("Hanya status FIN dan DNF yang dapat naik", text)
+        self.assertIn("Hanya status FIN dan DNF yang dapat naik. DNS dan DNQ "
+                      "tidak naik.", text)
+        self.assertNotIn("DSQ", text)
         self.assertIn("Klasemen akhir: seluruh finalis A", text)
+        english_text = "\n".join(
+            line for section in event_regulations(event, "en")["sections"]
+            for line in section["lines"])
+        self.assertIn("DNS and DNQ do not advance.", english_text)
+        self.assertNotIn("DSQ", english_text)
+
+    def test_regulation_capacity_and_bump_lines_use_their_own_phase_name(self):
+        event = _event("3q3f", entries=12, min_size=2)
+        sheet = event_regulations(event)
+        capacity = next(section for section in sheet["sections"]
+                        if section["title"] == "Peserta dan kapasitas")
+        qualifying = [line for line in capacity["lines"]
+                      if line.startswith("  Kualifikasi: ")]
+        final = [line for line in capacity["lines"]
+                 if line.startswith("  Final: ")]
+        self.assertTrue(qualifying)
+        self.assertTrue(final)
+        self.assertTrue(all("per ronde" in line for line in qualifying))
+        self.assertTrue(all("blok peringkat" in line for line in final))
+
+        english = event_regulations(event, "en")
+        capacity_en = next(section for section in english["sections"]
+                           if section["title"] == "Entrants and capacity")
+        self.assertTrue(any(line.startswith("  Qualifying: ")
+                            and "per round" in line
+                            for line in capacity_en["lines"]))
+        self.assertTrue(any(line.startswith("  Final: ")
+                            and "rank blocks" in line
+                            for line in capacity_en["lines"]))
+
+        bump = _event("bump-up", entries=12, min_size=2)
+        bump["format"]["phases"][0]["name"] = "Sprint"
+        bump["format"]["phases"][1]["name"] = "Grand Final"
+        bump_sheet = event_regulations(bump)
+        bump_capacity = next(section for section in bump_sheet["sections"]
+                             if section["title"] == "Peserta dan kapasitas")
+        self.assertTrue(any(line.startswith("  Sprint: ")
+                            and "per ronde" in line
+                            for line in bump_capacity["lines"]))
+        self.assertTrue(any(line.startswith("  Grand Final: 2 final")
+                            for line in bump_capacity["lines"]))
+        bump_rules = next(section for section in bump_sheet["sections"]
+                          if section["title"] == "Aturan bump-up")
+        self.assertTrue(bump_rules["lines"][0].startswith(
+            "Grand Final: 2 driver teratas"))
+        bump_en = event_regulations(bump, "en")
+        bump_rules_en = next(section for section in bump_en["sections"]
+                             if section["title"] == "Bump-up rules")
+        self.assertTrue(bump_rules_en["lines"][0].startswith(
+            "Grand Final: the top 2 drivers"))
 
     def test_min_cannot_exceed_max(self):
         raw = default_format("3q3f")
@@ -125,23 +184,15 @@ class EventFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(EventValidationError, "Pembagian grup"):
             split_groups(entries, 4, 8, sizing="nearest")
 
-    def test_group_sizing_defaults_and_legacy_documents(self):
+    def test_group_sizing_defaults_to_fill(self):
         fmt = normalize_format("3q3f")
         self.assertEqual(fmt["phases"][0]["groups"]["sizing"], "fill")
         self.assertEqual(fmt["phases"][1]["groups"]["sizing"], "fill")
-        heat = default_format("2h-final")
-        self.assertEqual(heat["phases"][0]["groups"]["sizing"], "even")
-        # A document saved before the key existed keeps the layout it used:
-        # qualification/finals filled, legacy heats balanced.
+        # A document saved before the key existed fills the first group.
         old_q = default_format("3q3f")
         old_q["phases"][0]["groups"].pop("sizing")
-        old_heat = default_format("2h-final")
-        old_heat["phases"][0]["groups"].pop("sizing")
         self.assertEqual(
             normalize_format(old_q)["phases"][0]["groups"]["sizing"], "fill")
-        self.assertEqual(
-            normalize_format(old_heat)["phases"][0]["groups"]["sizing"],
-            "even")
 
     def test_website_entry_sources_are_normalized_to_online(self):
         event = _event("3q3f", entries=2)
@@ -269,7 +320,7 @@ class EventLockTests(unittest.TestCase):
 
 class EventScoringTests(unittest.TestCase):
     def test_final_ab_uses_overall_offset(self):
-        phase = normalize_format("2h-final")["phases"][1]
+        phase = normalize_format("3q3f")["phases"][1]
         stage_a = {"group": "A", "entry_ids": ["a1", "a2"], "round": 1}
         stage_b = {"group": "B", "entry_ids": ["b1", "b2"], "round": 1}
         rows_a = [ _result("a1", 1), _result("a2", 2) ]
@@ -433,17 +484,6 @@ class EventStandingsModeTests(unittest.TestCase):
         rows = event_standings(event, results)
         self.assertEqual([row["entry_id"] for row in rows], ["e1", "e2"])
         self.assertEqual([row["position"] for row in rows], [1, 2])
-
-    def test_heat_only_event_keeps_points_order(self):
-        event = _event("2h-final", entries=2)
-        event["format"]["phases"] = [event["format"]["phases"][0]]
-        event["stages"] = build_stages(event)
-        h1 = event["stages"][0]
-        results = {h1["id"]: [_result("e1", 2, best_ms=11000),
-                              _result("e2", 1, best_ms=10000)]}
-        rows = event_standings(event, results)
-        self.assertEqual([row["entry_id"] for row in rows], ["e2", "e1"])
-
 
 class IfmarContractTests(unittest.TestCase):
     def test_winner_one_uses_plain_position_points(self):
@@ -878,19 +918,19 @@ class EventAdvancementTests(unittest.TestCase):
         with self.assertRaisesRegex(EventValidationError, "minimum 4"):
             advance_phase(event, results, "qualifying")
 
-    def test_heat_top_n_plus_fastest_fills_two_finals(self):
-        from app.events import advance_phase
-        event = _event("2h-final", entries=12, min_size=4)
-        event["stages"] = build_stages(event)
-        results = {}
-        self._saved_phase(event, "heat", results)
-        advance_phase(event, results, "heat")
-        finals = [stage for stage in event["stages"]
-                  if stage["kind"] == "final" and stage["round"] == 1]
-        self.assertEqual(len(finals), 2)
-        self.assertEqual([len(stage["entry_ids"]) for stage in finals], [8, 4])
-        self.assertEqual(len({entry for stage in finals
-                              for entry in stage["entry_ids"]}), 12)
+    def test_legacy_top_n_advance_is_normalized_to_rank(self):
+        raw = default_format("3q3f")
+        raw["phases"][0]["advance"] = {"mode": "top_n_plus_fastest",
+                                       "top_n": 4, "fastest": 4}
+        fmt = normalize_format(raw)
+        self.assertEqual(fmt["phases"][0]["advance"], {"mode": "rank"})
+        self.assertIsNone(fmt["phases"][1]["advance"])
+        event = _event(fmt, entries=12, min_size=4)
+        text = "\n".join(line for section in event_regulations(event)["sections"]
+                         for line in section["lines"])
+        self.assertIn("Ke final: semua peserta.", text)
+        self.assertNotIn("Ke final: top", text)
+        self.assertNotIn("pembalap tercepat", text)
 
     def test_seed_stage_preserves_final_stage_id(self):
         from app.events import seed_stage
@@ -1515,16 +1555,7 @@ class EventEntryEditTests(unittest.TestCase):
             self.assertEqual(reason,
                              "Peserta hanya dapat diubah sebelum sesi dimulai")
 
-    def test_manual_entries_blocked_for_heat_readonly_live_and_later_round(self):
-        heat_event = _event("2h-final", entries=4, min_size=4)
-        heat_event["stages"] = build_stages(heat_event)
-        heat = next(stage for stage in heat_event["stages"]
-                    if stage["kind"] == "heat")
-        heat["status"] = "ready"
-        allowed, reason = can_edit_stage_entries(heat_event, heat)
-        self.assertFalse(allowed)
-        self.assertIn("hanya tersedia untuk kualifikasi", reason)
-
+    def test_manual_entries_blocked_for_readonly_live_and_later_round(self):
         event = _event("3q3f", entries=4)
         event["stages"] = build_stages(event)
         q1 = next(stage for stage in event["stages"]

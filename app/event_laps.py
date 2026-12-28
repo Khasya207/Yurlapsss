@@ -16,10 +16,10 @@ import copy
 from typing import Optional
 
 from .events import (EventError, _active_class_roster, _clear_later_stages,
-                     _round_metric, auto_seed_stages, can_reset_stage,
-                     event_read_only, find_stage, phase_for_stage,
-                     promote_ready_stages, project_public_results,
-                     refresh_event_status, score_round)
+                     _row_status, _round_metric, auto_seed_stages,
+                     can_reset_stage, event_read_only, find_stage,
+                     phase_for_stage, promote_ready_stages,
+                     project_public_results, refresh_event_status, score_round)
 from .race_results import (SYNTHETIC_SOURCES, lap_warnings, merge_lap,
                            result_rows, split_lap)
 
@@ -33,15 +33,11 @@ def _ms(value):
         return None
 
 
-def _status(row: dict, laps: int) -> str:
-    raw = str(row.get("status") or row.get("result_status") or "").upper()
-    if raw in ("NC", "DSQ", "DNQ"):
-        return "DNQ"
-    if raw in ("FIN", "DNF", "DNS"):
-        return raw
-    if not laps:
-        return "DNS"
-    return "DNF"
+def _status(row: dict, laps: int, phase: dict) -> str:
+    """Saved-stage status via the shared Event rule (time target has no DNF)."""
+    probe = dict(row)
+    probe["laps"] = int(laps or 0)
+    return _row_status(probe, phase)
 
 
 def _entry_name(event: dict, entry_id: str) -> tuple:
@@ -96,7 +92,7 @@ def _lap_payload(entry_id: str, raw: Optional[dict], lap_ms, meta: dict,
 
 
 def _board_row(event: dict, entry_id: str, no: int, rows_by_entry: dict,
-               grouped: dict, can_correct: bool) -> dict:
+               grouped: dict, can_correct: bool, phase: dict) -> dict:
     raw = grouped.get(str(entry_id)) or []
     laps = [int(item.get("lap_ms") or 0) for item in raw]
     meta = [_meta_from_lap(item) for item in raw]
@@ -104,7 +100,8 @@ def _board_row(event: dict, entry_id: str, no: int, rows_by_entry: dict,
     name, nick = _entry_name(event, entry_id)
     real = [index for index, item in enumerate(meta)
             if item.get("source") not in SYNTHETIC_SOURCES]
-    status = _status(row, len(laps))
+    status = _status(row, len(laps) or int(row.get("laps") or row.get("n_lap") or 0),
+                     phase)
     return {
         "uid": str(entry_id),
         "name": name,
@@ -177,8 +174,9 @@ def stage_lap_board(store, event: dict, stage: dict) -> dict:
             entry_ids.append(entry_id)
     allowed, reason = can_reset_stage(event, stage_id)
     can_correct = bool(allowed and str(stage.get("status")) in SAVED_STATUSES)
+    phase = phase_for_stage(event, stage)
     board = [_board_row(event, entry_id, index, rows_by_entry, grouped,
-                        can_correct)
+                        can_correct, phase)
              for index, entry_id in enumerate(entry_ids, 1)]
     warnings = _warnings_for(event, entry_ids, grouped)
     return {
@@ -237,7 +235,9 @@ def _stats_row(entry_id: str, laps: list, meta: list, status: str,
         else:
             driver["last_race_crossing_ts"] = total
     stats = result_rows([driver], {"rank": phase.get("rank") or "result",
-                                   "start_mode": "grid"}, live=False)[0]
+                                   "start_mode": "grid",
+                                   "target": phase.get("target") or "time",
+                                   "value": phase.get("value")}, live=False)[0]
     return {
         "entry_id": entry_id,
         "position": int(existing.get("position") or 1),
@@ -412,7 +412,7 @@ def apply_lap_action(store, event: dict, stage_id: str, action: str, *,
     laps = [int(row.get("lap_ms") or 0) for row in raw_rows]
     meta = [_meta_from_lap(row) for row in raw_rows]
     old_total = _ms(existing.get("total_ms"))
-    status = _status(existing, len(laps))
+    status = _status(existing, len(laps), phase)
 
     if action == "plus":
         try:

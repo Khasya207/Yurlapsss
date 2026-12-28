@@ -715,7 +715,7 @@
     <div class="page" id="view-decoder" style="display:none">
       <div class="head">
         <div><h1>Decoder</h1>
-          <div class="lead">Status penerima dan pengaturan gain — seperti versi sebelumnya.</div></div>
+          <div class="lead">Status penerima, kualitas sinyal, noise decoder, dan lintasan terakhir.</div></div>
         <div class="right">
           <button class="btn" onclick="toast('Decoder dihentikan')">Stop</button>
           <button class="btn primary" onclick="toast('Decoder dijalankan ulang')">Mulai ulang</button>
@@ -725,7 +725,7 @@
       <div class="stat" style="margin-top:14px">
         <div class="cell"><span>Status</span><b style="font-size:13px"><span class="led"><i></i>aktif</span></b></div>
         <div class="cell"><span>Endpoint</span><b>tcp://*:5556</b></div>
-        <div class="cell"><span>Gain</span><b>1.41</b></div>
+        <div class="cell"><span>Noise decoder</span><b>−72.0 dB</b></div>
         <div class="cell"><span>Lintasan / menit</span><b>38</b></div>
       </div>
 
@@ -757,12 +757,6 @@
             <div class="kv"><span>Protokol</span><b>YLP-1</b></div>
             <div class="kv"><span>Mode</span><b>RTL-SDR</b></div>
             <div class="kv"><span>Frekuensi</span><b>900 MHz</b></div>
-          </div>
-          <div class="side-card">
-            <h3>Gain</h3>
-            <div class="kv"><span>Saat ini</span><b>1.41</b></div>
-            <div class="kv"><span>Saran</span><b style="color:#0b7a45">cukup</b></div>
-            <div class="note" style="margin-top:9px">Gain terlalu tinggi membuat RSSI jenuh dan lintasan bertetangga ikut terbaca.</div>
           </div>
           <div class="side-card">
             <h3>Ambang lintasan</h3>

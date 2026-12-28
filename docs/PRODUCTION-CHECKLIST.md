@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.6
+# Checklist produksi YurLaps 1.0.7
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -18,28 +18,28 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Preset lama | `rank=position`/`lapsTime`, `random_delay_min/max`, `finish_current_lap`, dan `countdown_step_ms` tetap dapat dibaca; preset baru tidak menawarkan Posisi lintasan | app/race_config.py, app/club.py |
 | Timing | Passing pertama baseline dan bukan lap 1; lap pertama adalah passing kedua; Grid memakai clock dan batas waktu global dari GO; Bergiliran memakai clock dan batas waktu pribadi dari passing pertama tanpa horn | app/race.py |
 | Countdown | Angka 5–15 berjarak tetap 1,5 detik. Loop server memakai deadline `next_tick_delay()` agar cek countdown, GO, dan panggilan stagger otomatis bangun tepat waktu. Tanpa GO acak horn/clock mulai tepat 1,5 detik setelah angka 1; dengan GO acak 1,5–3 detik setelah angka 1. Klien melakukan prewarm 15 angka, memutar nada lalu angka dengan jeda 140 ms di kanal khusus yang memotong pengumuman biasa, menahan antrean sampai GO, dan fallback tetap menunggu sisa jeda nada | app/race.py, app/main.py, app/static/sounds.js, app/static/quickrace.js, tests/test_ui.js |
-| Target waktu | Tidak ada pilihan berhenti tepat pada batas waktu; waktu habis selalu menyelesaikan lap yang sedang berjalan. Grid dengan driver yang sudah start tetap LIVE sampai crossing terakhir; non-starter menjadi DNS saat waktu habis jika ada driver yang sudah start. Tanpa driver start, race tidak menutup otomatis; operator menekan Stop dan semua menjadi DNS. Bergiliran tidak men-DNS non-starter secara otomatis; Stop operator yang menutup sesi | app/race.py |
+| Target waktu | Tidak ada pilihan berhenti tepat pada batas waktu; waktu habis selalu menyelesaikan lap yang sedang berjalan. Grid dengan driver yang sudah start tetap LIVE sampai crossing terakhir; non-starter menjadi DNS saat waktu habis jika ada driver yang sudah start. Tanpa driver start, race tidak menutup otomatis; operator menekan Stop dan semua menjadi DNS. Bergiliran tidak men-DNS non-starter secara otomatis; Stop operator yang menutup sesi. Saat sesi ditutup (waktu habis atau Stop), starter menjadi FIN bila memenuhi minimum lap ranking atau DNQ bila kurang; tidak ada DNF | app/race.py, app/race_results.py |
 | Target lap | Finis di lap berjalan hanya untuk Grid: driver pertama yang mencapai target memicu driver lain menyelesaikan lap mereka saat itu, dan non-starter menjadi DNS. Alternatif Selesaikan semua lap mewajibkan setiap driver mencapai jumlah lap target; non-starter menahan auto-end sampai Stop. Bergiliran dengan target lap selalu dipaksa Selesaikan semua lap; tidak ada pemicu finis lap berjalan | app/race.py, app/race_config.py, app/cloud_entities.py |
 | Preset | Nama, target, countdown 5–15, GO acak, aturan finis, format start, panggilan driver, jeda, peringkat, dan sakelar suara per preset. Preset aktif dikenali lewat id, bukan nama; preset yang dihapus dapat dihidupkan lagi oleh sinkronisasi. Pilihan preset belum disimpan setelah aplikasi ditutup | app/race_config.py, app/club.py, app/static/quickrace.js, app/cloud_entities.py |
-| Stop manual | Mengakhiri seluruh race. Driver yang sudah start tetapi belum selesai menjadi DNF; driver yang belum pernah start menjadi DNS. Tidak ada timer DNS/timeout otomatis; race hanya menutup sendiri saat semua driver final FIN/DNS dan minimal satu driver benar-benar finis. Tidak ada tombol DNF per driver | app/race.py, app/static/quickrace.js |
+| Stop manual | Mengakhiri seluruh race. Pada target waktu, starter yang memenuhi minimum lap ranking menjadi FIN dan yang kurang menjadi DNQ (tanpa DNF); non-starter menjadi DNS. Pada target jumlah lap, starter yang belum selesai menjadi DNF (atau DNQ bila lap kurang) dan yang belum pernah start menjadi DNS. Tidak ada timer DNS/timeout otomatis; race hanya menutup sendiri saat semua driver final FIN/DNS dan minimal satu driver benar-benar finis. Tidak ada tombol DNF per driver | app/race.py, app/race_results.py, app/static/quickrace.js |
 | Finish | Dialog tidak menghentikan race sebelum keputusan; Batal lanjut; Simpan/Buang lalu Reset | app/race.py, app/static/quickrace.js |
-| Leaderboard | Timing tower, bukan tabel: badge emas/perak/perunggu untuk posisi 1–3 dan angka biasa untuk 4+, perubahan posisi dianimasikan dari snapshot sebelumnya. Menampilkan lap, lap terakhir, total, gap ke leader, interval ke driver di depan, lap tercepat, dan konsistensi persentase. Default Rata3 + 3 berurutan; peringkat top5/consecutive5 memakai Rata5 + 5 berurutan. Enam peringkat: Total waktu, Lap tercepat, Rata-rata 3 lap tercepat, Rata-rata 5 lap tercepat, 3 lap berurutan terbaik, 5 lap berurutan terbaik; minimum lap nyata 1/1/3/5/3/5. Total waktu mengurutkan lap lalu total waktu race sampai crossing/finish terakhir; Grid dihitung dari GO, Bergiliran dari passing pertama masing-masing driver. DNS dan driver dengan lap nyata kurang dari minimum adalah NC di bawah; DNF dengan lap cukup tetap dinilai menurut pace. Detail driver full-width berisi koreksi lap di header, distribusi lap, dan tabel lap; ditutup lewat Tutup detail, Escape, atau klik baris yang sama. Status live: belum start tanpa label, sudah start belum finis LIVE, finis FIN; setelah sesi ditutup non-starter DNS dan starter tanpa finis DNF. FIN hanya muncul setelah crossing finis. Tooltip `?` menjelaskan FIN/LIVE/DNS/DNF/NC | app/race_config.py, app/race_results.py, app/static/quickrace.js, app/static/quickrace.html |
+| Leaderboard | Timing tower, bukan tabel: badge emas/perak/perunggu untuk posisi 1–3 dan angka biasa untuk 4+, perubahan posisi dianimasikan dari snapshot sebelumnya. Menampilkan lap, lap terakhir, total, gap ke leader, interval ke driver di depan, lap tercepat, dan konsistensi persentase. Default Rata3 + 3 berurutan; peringkat top5/consecutive5 memakai Rata5 + 5 berurutan. Enam peringkat: Total waktu, Lap tercepat, Rata-rata 3 lap tercepat, Rata-rata 5 lap tercepat, 3 lap berurutan terbaik, 5 lap berurutan terbaik; minimum lap nyata 1/1/3/5/3/5. Total waktu mengurutkan lap lalu total waktu race sampai crossing/finish terakhir; Grid dihitung dari GO, Bergiliran dari passing pertama masing-masing driver. DNS tampil sebagai NC di bawah tanpa medali; starter dengan lap nyata kurang dari minimum berstatus DNQ dan tidak diklasifikasikan. Detail driver full-width berisi koreksi lap di header, distribusi lap, dan tabel lap; ditutup lewat Tutup detail, Escape, atau klik baris yang sama. Status live: belum start tanpa label, sudah start belum finis LIVE, sudah finis FIN. Setelah sesi ditutup: non-starter DNS; target waktu memberi starter FIN bila memenuhi minimum lap ranking atau DNQ bila kurang (tanpa DNF); target jumlah lap memberi starter tanpa finis DNF atau DNQ bila lap kurang. Tooltip `?` menjelaskan FIN/LIVE/DNS/DNF/DNQ/NC | app/race_config.py, app/race_results.py, app/static/quickrace.js, app/static/quickrace.html |
 | Koreksi lap | +1 membagi lap panjang menjadi lap estimasi dan sisa lap nyata; −1 menghapus lintasan salah dan menggabungkannya ke lap berikutnya atau menghapus lap terakhir; Reset start menghapus data satu driver menjadi DNS; Undo membatalkan koreksi terakhir. Lap estimasi menambah jumlah lap/target tetapi tidak dihitung untuk best/top3/top5/consecutive; lap gabungan tetap nyata. Koreksi tersedia live/paused/done sebelum simpan atau buang | app/race.py, app/static/quickrace.js, app/webapp.py |
 | Notifikasi lap | Lap yang jauh lebih panjang/pendek dari median driver ditandai pada strip peringatan yang bertahan; operator memilih “Lap benar” (tersimpan, tidak muncul lagi setiap polling) atau mengoreksi. Tidak ada koreksi otomatis. Modal simpan tidak terbuka otomatis selama warning belum ditinjau | app/race.py, app/static/quickrace.js |
-| Passing simultan | Tidak ada kunci driver. Beberapa driver boleh berada di lintasan dan clock staggered berjalan sendiri-sendiri; setiap crossing dihitung untuk transponder yang melintas. Crossing yang terlalu cepat atau di bawah minimum lap tetap dicatat di log tanpa menggeser acuan. Mobil rusak dapat ditinggal sebagai DNF saat Stop atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/static/quickrace.js, app/webapp.py |
+| Passing simultan | Tidak ada kunci driver. Beberapa driver boleh berada di lintasan dan clock staggered berjalan sendiri-sendiri; setiap crossing dihitung untuk transponder yang melintas. Crossing yang terlalu cepat atau di bawah minimum lap tetap dicatat di log tanpa menggeser acuan. Mobil rusak dapat ditinggal saat Stop (DNF pada target lap bila lap cukup; FIN/DNQ pada target waktu) atau di-Reset menjadi DNS; tidak ada status baru | app/race.py, app/race_results.py, app/static/quickrace.js, app/webapp.py |
 | Hasil lama | Race lama tanpa `result_origin_ts` atau dengan ranking position memakai fallback posisi lintasan dan jumlah lap agar angka historis tidak berubah | app/race_results.py |
 | Impor eksternal dihapus | Halaman Hasil Quick Race tidak memiliki tombol/input impor; tidak ada endpoint API, handler impor di UI, maupun modul impor hasil eksternal. Hasil hanya berasal dari sesi yang dijalankan di aplikasi | app/static/quickrace.html, app/static/quickrace.js, app/webapp.py |
 | Lisensi decoder | `decoder/LICENSE` (MIT), `decoder/NOTICES.txt` (komponen + lisensi `rtlsdr.dll`, `libusb-1.0.dll`, `libzmq.dll`, `libsodium-26.dll`, runtime MinGW-w64), `decoder/licenses/` (teks lisensi lengkap + arsip source terpin + `SOURCES.md`); `tools/siapkan_lisensi_decoder.py` menyalin dan memverifikasi SHA-256 ke `vendor/decoder/` sebelum/sesudah PyInstaller; `LICENSE` dan `THIRD-PARTY.md` dibundel ke `_internal/licenses/` | decoder/NOTICES.txt, decoder/licenses/SOURCES.md, tools/siapkan_lisensi_decoder.py, tools/engine.spec, .github/workflows/build-windows.yml |
-| Event | Satu Event per club berisi Setup, Peserta, Sesi, Timing, dan Klasemen. Setup memilih track/kelas, template format, dan peserta; jadwal dibuat per kelas setelah check-in dan validasi transponder. Menambah peserta sebelum race mengosongkan jadwal lama dan menutup pendaftaran online; perubahan setelah sesi pertama dimulai ditolak `409`. Publikasi disembunyikan sampai kontrak website siap | app/events.py, app/webapp.py, app/static/quickrace.js |
+| Event | Satu Event per club berisi Setup, Peserta, Sesi, Timing, dan Klasemen. Setup memilih track/kelas, template format, dan peserta; jadwal dibuat per kelas setelah check-in dan validasi transponder. Format terkunci setelah jadwal dibuat; menambah peserta tidak mengosongkan jadwal dan peserta baru boleh ditambahkan kapan saja (tampil di belakang dengan ronde terlewat DNS). Perubahan setup yang dilarang setelah sesi mulai ditolak `409`. Tombol **Finalisasi Event** (`POST /api/event/publish`) mengirim hasil final ke website dan mengunci koreksi setelah semua sesi tersimpan | app/events.py, app/webapp.py, app/static/quickrace.js |
 | Detail lap Event | Hasil per driver di desktop (chip driver tab Sesi, baris timing tower tersimpan, baris klasemen ronde tersimpan) dan baris hasil website dapat dibuka untuk modal/tabel detail lap dan statistik lengkap (klasifikasi, status, poin, best round, Best/Total/Rata-rata/Top 3/Top 5/3-5 lap berurutan/Konsistensi, selisih terhadap best, sumber lap). Payload publik tetap menyimpan jumlah lap integer `laps` dan menambah `lap_details` hanya lap terukur valid serta `top3_ms`/`top5_ms`/`consecutive_ms`/`consecutive5_ms`; lap estimasi/sintetis dan metadata privat tidak ikut | app/events.py, app/event_laps.py, app/static/quickrace.js, app/static/quickrace.html, website `src/components/EventPublic.jsx`, `src/lib/eventLaps.js` |
 | Backfill Event final | Event final yang dipublikasikan sebelum v1.0.3 dapat dilengkapi `lap_details` dan statistiknya lewat migrasi website `20261226090000_event_lap_details_backfill.sql`: RPC hanya untuk `service_role`, audit table, guard dokumen tetap immutable di luar lima field hasil, validasi patch ketat, idempoten. Patch diekspor dari SQLite lokal hanya-baca oleh `tools/export_event_lap_backfill.py`; penerapan manual dengan service-role key sesuai runbook website `DEPLOY-EVENT-LAP-BACKFILL.md`. Backfill tidak berjalan otomatis | app/event_lap_backfill.py, tools/export_event_lap_backfill.py, website `supabase/migrations/20261226090000_event_lap_details_backfill.sql`, `scripts/apply-event-lap-backfill.mjs` |
-| Format Event | Template 3Q+3F, IFMAR, 2 heat+final (arsip), dan bump-up; pratinjau lapangan per kelas dihitung dari peserta aktif. Kualifikasi `ronde → drop → preset → seeding → scoring → tie-break`; final `leg → drop → preset → pembagian grup → scoring → tie-break`. Final selalu dihasilkan dari kualifikasi, tanpa override manual. Template terkunci setelah jadwal dibuat; pengaturan fase terkunci setelah fase itu aktif atau memiliki hasil | app/events.py, app/static/quickrace.js |
-| Bump-up | Format final bertingkat yang terlihat: default 2 driver FIN/DNF teratas naik ke final di atasnya dan start di belakang. Final dijalankan C→B→A; hanya final terbawah yang langsung siap, final atas menunggu feeder. Klasemen A → non-bumper B → non-bumper C, setiap driver sekali. Reset final bawah menghapus bumper dan mengembalikan final atas yang belum dimulai ke `planned`. DNS/DNQ/DSQ tidak naik | app/events.py, tests/test_events.py |
+| Format Event | Event hanya mengenal fase `qualifying` dan `final`; template 3Q+3F, IFMAR, dan bump-up; dokumen lama dengan `heat`/`2h-final` ditolak dengan pesan jelas. Pratinjau lapangan per kelas dihitung dari peserta aktif. Kualifikasi `ronde → drop → preset → seeding → scoring → tie-break`; final `leg → drop → preset → pembagian grup → scoring → tie-break`. Klasifikasi kualifikasi `points_drop` atau `best_result` (satu hasil terbaik mengikuti rank fase). Final selalu dihasilkan dari kualifikasi, tanpa override manual. Template terkunci setelah jadwal dibuat; pengaturan fase terkunci setelah fase itu aktif atau memiliki hasil | app/events.py, app/static/quickrace.js |
+| Bump-up | Format final bertingkat yang terlihat: default 2 driver FIN/DNF teratas naik ke final di atasnya dan start di belakang. Final dijalankan C→B→A; hanya final terbawah yang langsung siap, final atas menunggu feeder. Klasemen A → non-bumper B → non-bumper C, setiap driver sekali. Reset final bawah menghapus bumper dan mengembalikan final atas yang belum dimulai ke `planned`. DNS/DNQ tidak naik | app/events.py, tests/test_events.py |
 | Regulasi | Tombol header dan Setup membuka lembar regulasi dari format tersimpan: ringkasan, format/penilaian, kapasitas per kelas, aturan bump-up, dan catatan race day. Cetak/PDF hanya menampilkan lembar regulasi | app/events.py, app/webapp.py, app/static/quickrace.js, app/static/yurlaps-ui.css |
-| Publish Event | Backend menolak publish bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. UI publish tetap tersembunyi | app/events.py, app/webapp.py |
+| Publish Event | Tombol **Finalisasi Event** di UI muncul setelah semua sesi tersimpan dan memanggil `POST /api/event/publish`. Backend menolak finalisasi bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. Proyeksi publik live tetap diperbarui otomatis; finalisasi mengisi `published_at`, `results_state="final"`, status `completed`, menandai sesi `published`, dan mengunci semua koreksi | app/events.py, app/webapp.py, app/static/quickrace.js |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
-| Decoder | Biner dibundel, mulai otomatis, backoff 5–60 detik saat decoder gagal/tidak tersedia (bukan restart tiap 5 detik), status aktif/hijau hanya setelah decoder benar-benar mengirim data, sinyal dalam satuan fisik: MER/SNR dB dan RSSI/noise dBFS (tanpa persen), status noise/gain, log ID/nama/sinyal/hit/passing time | app/decoder_manager.py, app/signal_quality.py, app/main.py, app/static/quickrace.js |
+| Decoder | Biner dibundel, mulai otomatis, backoff 5–60 detik saat decoder gagal/tidak tersedia (bukan restart tiap 5 detik), status aktif/hijau hanya setelah decoder benar-benar mengirim data, sinyal dalam satuan fisik: MER/SNR dB dan RSSI/noise dBFS (tanpa persen), noise decoder realtime dari `noise_power`, gain decoder terkunci 49 dB tanpa kontrol/tampilan/endpoint gain di UI (`/api/decoder/gain` → 410), log ID/nama/sinyal/hit/passing time, kolom Lintasan terakhir **Kekuatan sinyal** memakai RSSI mentah (`rssi_dbfs`, fallback `rssi`) | app/decoder_manager.py, app/signal_quality.py, app/config.py, app/main.py, app/static/quickrace.js |
 | Driver WinUSB | Kartu status di halaman Decoder mendeteksi otomatis dua ID decoder yang didukung (`0BDA:2838` dan `0BDA:2832`), memakai VID/PID dan interface yang benar-benar terdeteksi, lalu menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** menjalankan seluruh proses `wdi-simple.exe` elevated lewat UAC (dari aplikasi per-user biasa) dengan `--dest` folder sementara unik yang absolut dan `--log 0`, menjeda decoder lalu memeriksa ulang; stdout/stderr dan hasilnya disimpan di `%APPDATA%\YurLaps\driver-install.log`. Pesan dibedakan per kode (UAC batal/timeout/perlu admin, akses folder, katalog hilang/tidak valid `-19` vs katalog valid ditolak, INF, perangkat sibuk, dll). Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
@@ -159,20 +159,25 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Uji GO acak aktif/nonaktif, Grid/Bergiliran, Panggilan driver manual/otomatis,
   target jumlah lap/batas waktu, aturan finis lap berjalan/semua lap, Stop manual,
   enam peringkat, Batal Finish, Simpan, Buang, Reset, dan buka ulang aplikasi.
-- Uji waktu habis: driver yang sudah start tetap LIVE sampai crossing terakhir;
-  driver Grid yang belum start menjadi DNS hanya setelah ada driver start;
-  tanpa driver start, race menunggu Stop dan semua menjadi DNS; Bergiliran
-  non-starter menahan auto-end sampai Stop. Driver yang belum selesai saat Stop
-  manual menjadi DNF.
+- Uji waktu habis (target waktu): driver yang sudah start tetap LIVE sampai
+  crossing terakhir; driver Grid yang belum start menjadi DNS hanya setelah ada
+  driver start; tanpa driver start, race menunggu Stop dan semua menjadi DNS;
+  Bergiliran non-starter menahan auto-end sampai Stop. Saat waktu habis atau
+  Stop manual, starter menjadi FIN bila memenuhi minimum lap ranking atau DNQ
+  bila kurang; tidak ada DNF. Pada target jumlah lap, Stop manual membuat starter
+  yang belum selesai menjadi DNF atau DNQ bila lap kurang.
 - Uji batas ranking dan NC: Best 1 lap, Top3/consecutive 3 lap, Top5/consecutive5
   5 lap; lap estimasi menambah jumlah lap tetapi tidak dipakai untuk pace dan
-  memutus rangkaian consecutive; DNF dengan lap cukup tetap masuk ranking,
-  sedangkan DNS/kurang lap menjadi NC di bawah tanpa medali.
+  memutus rangkaian consecutive; DNF/FIN dengan lap cukup tetap masuk ranking,
+  sedangkan DNS tampil sebagai NC di bawah tanpa medali dan starter dengan lap
+  nyata kurang berstatus DNQ tanpa klasifikasi.
 - Uji status live per driver: driver yang sudah menyelesaikan lap tetapi belum
   melewati garis finis harus tetap LIVE, bukan FIN; FIN baru muncul setelah
-  crossing finis. Satu driver FIN tidak mengubah driver lain yang masih LIVE.
-  Setelah Stop, non-starter DNS dan starter tanpa finis DNF. Buka tooltip `?`
-  di klasemen dan detail untuk memastikan penjelasan FIN/LIVE/DNS/DNF/NC.
+  crossing finis (atau penilaian target waktu saat sesi ditutup). Satu driver FIN
+  tidak mengubah driver lain yang masih LIVE. Setelah Stop: non-starter DNS;
+  target waktu memberi starter FIN/DNQ tanpa DNF; target jumlah lap memberi
+  starter tanpa finis DNF atau DNQ bila lap kurang. Buka tooltip `?` di klasemen
+  dan detail untuk memastikan penjelasan FIN/LIVE/DNS/DNF/DNQ/NC.
 - Uji Bergiliran + target lap dipaksa Selesaikan semua lap; Grid + target lap
   menyediakan kedua mode; non-starter Grid all_laps menahan auto-end.
 - Uji koreksi +1/−1, Reset start, Undo, “Lap benar”, warning strip yang tetap
@@ -182,8 +187,9 @@ tidak mengklaim pengujian yang belum dijalankan.
   menolak, dan setiap lap masuk ke transponder yang benar. Buka detail lewat
   baris klasemen, lalu tutup dengan Tutup detail, Escape, dan klik baris yang
   sama. Pastikan passing log tetap mencatat crossing yang diabaikan.
-- Uji mobil rusak: biarkan DNF lalu Stop, atau Reset start menjadi DNS; pastikan
-  tidak ada status baru dan hasil tersimpan tidak dapat dikoreksi lagi.
+- Uji mobil rusak: pada target jumlah lap biarkan DNF lalu Stop; pada target
+  waktu Stop memberi FIN/DNQ sesuai minimum lap; atau Reset start menjadi DNS.
+  Pastikan tidak ada status baru dan hasil tersimpan tidak dapat dikoreksi lagi.
 - Uji suara waktu habis dan sisa waktu pada batas 5 menit, 1 menit, 30 detik,
   10 detik, serta cakupan driver pertama/semua driver pada Bergiliran.
 - Uji countdown nyata di Windows dengan audio aktif: angka 5–15 (termasuk cd=15
@@ -221,8 +227,8 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.6 tetap
-memakai skema 21 seperti v1.0.3–v1.0.5. Token Windows memakai DPAPI. Installer tidak
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.7 tetap
+memakai skema 21 seperti v1.0.3–v1.0.6. Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
 atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
@@ -246,13 +252,20 @@ dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
 boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
 diklaim dari tes lokal.
 
-Desktop v1.0.6 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
-website baru; perubahan hanya penghapusan fitur impor eksternal, kelengkapan
-lisensi/atribusi decoder, dan kebersihan istilah insidental.
+Desktop v1.0.7 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
+website baru. Perubahan rilis ini: Event hanya mengenal fase `qualifying` dan
+`final` (dokumen `heat`/`2h-final` ditolak, kualifikasi `points_drop` atau
+`best_result`), publikasi tetap manual lewat **Finalisasi Event** dengan
+proyeksi live `results_state="live"` sampai finalisasi, gain decoder dikunci
+49 dB tanpa kontrol/endpoint (noise realtime, kolom Kekuatan sinyal memakai
+RSSI mentah), target waktu tidak pernah menghasilkan DNF (FIN/DNQ/DNS; DNF
+hanya target lap), serta perbaikan hasil audit dan sinkronisasi dokumentasi.
+Kontrak v1.0.6 (impor eksternal dihapus, lisensi/sumber decoder lengkap) tetap
+dipertahankan.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar
 (termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
-release, dan deploy website. Push tag `v1.0.6` hanya membangun artifact;
+release, dan deploy website. Push tag `v1.0.7` hanya membangun artifact;
 publikasi ke R2 dan penulisan manifest dilakukan manual lewat workflow_dispatch
 dengan `publish_release=true` pada tag `v*` setelah artifact diuji.
 `latest.yml` dan `manifest.json` tetap berada di

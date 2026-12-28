@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from app.engine import Engine, Passing
 from app.signal_quality import (
-    gain_status,
     noise_stability,
     noise_status,
     signal_label,
@@ -47,15 +46,6 @@ class SignalQualityTests(unittest.TestCase):
         self.assertEqual(noise_stability([-70, -61, -69])["label"], "Berubah")
         self.assertEqual(noise_stability([-70, -69])["level"], "unknown")
 
-    def test_gain_status_guides_without_becoming_a_score(self):
-        self.assertEqual(gain_status(-2, 26, 24)["label"], "Clip risk")
-        self.assertTrue(gain_status(-2, 26, 24)["clip"])
-        self.assertEqual(gain_status(-30, 24, 20)["label"], "Optimal")
-        self.assertEqual(gain_status(-45, 8, 4)["label"], "Cek gain/antena")
-        self.assertEqual(gain_status(-30, 16, 8)["label"], "Cek noise")
-        self.assertEqual(gain_status(None, None, None)["label"],
-                         "Menunggu passing")
-
     def test_metrics_keep_raw_db_values_and_never_expose_percent(self):
         metrics = signal_metrics(-40, 21, -70, noise_values=[-70, -69, -70])
         self.assertEqual(metrics["rssi_dbfs"], -40.0)
@@ -67,9 +57,7 @@ class SignalQualityTests(unittest.TestCase):
         self.assertEqual(metrics["noise"]["label"], "Bersih")
         self.assertEqual(metrics["noise"]["dbfs"], -70.0)
         self.assertEqual(metrics["noise"]["stable"], "Stabil")
-        self.assertEqual(metrics["gain"]["label"], "Optimal")
-        self.assertFalse(metrics["clip"])
-        for key in ("percent", "level_percent"):
+        for key in ("percent", "level_percent", "gain", "clip"):
             self.assertNotIn(key, metrics)
         self.assertNotIn("percent", metrics["noise"])
 
@@ -104,9 +92,14 @@ class EngineSignalTests(unittest.TestCase):
         self.assertEqual(signal["snr_db"], 25.0)
         self.assertEqual(signal["noise"]["label"], "Bersih")
         self.assertNotIn("percent", signal)
+        self.assertNotIn("gain", signal)
         snapshot = engine.snapshot()["decoder"]["signal"]
         self.assertEqual(snapshot["mer_db"], 24.0)
         self.assertNotIn("percent", snapshot)
+        self.assertNotIn("gain", snapshot)
+        decoder = engine.snapshot()["decoder"]
+        self.assertNotIn("gain", decoder)
+        self.assertEqual(decoder["status"]["noise_power"], -65.0)
 
     def test_saved_lap_fallback_to_snr_keeps_db(self):
         from app.config import Config

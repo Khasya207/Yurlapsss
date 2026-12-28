@@ -18,6 +18,8 @@ EXACT = {**_CORE, **_MESSAGES}
 # newlines or double spaces.
 PATTERNS: list[tuple[str, str]] = [
     # Counts and units -----------------------------------------------------
+    (r"^Realtime dari status decoder(.*)$",
+     "Realtime from decoder status{1}"),
     (r"^1 lap$", "1 lap"),
     (r"^([0-9]+) lap$", "{1} laps"),
     (r"^1 putaran$", "1 lap"),
@@ -425,10 +427,10 @@ PATTERNS: list[tuple[str, str]] = [
     ('^(.+) · Grup (.+) · Ronde ([0-9]+) · maks ([0-9]+) peserta$', '{?1} · Group {2} · Round {3} · max {4} entrants'),
     ('^(.+) · Grup (.+) · Ronde ([0-9]+) · min ([0-9]+)$', '{?1} · Group {2} · Round {3} · min {4}'),
     ('^(.+) · Grup (.+) · Ronde ([0-9]+)$', '{?1} · Group {2} · Round {3}'),
-    ('^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$', '{?1} · {?2} · {?3} · {?4} · waiting for final {5}'),
-    ('^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · menunggu final (.+)$', '{?1} · {?2} · {?3} · waiting for final {4}'),
-    ('^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper)$', '{?1} · {?2} · {?3} · {?4}'),
-    ('^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta)$', '{?1} · {?2} · {?3}'),
+    ('^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$', '{?1} · {?2} · {?3} · {?4} · waiting for final {5}'),
+    ('^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · menunggu final (.+)$', '{?1} · {?2} · {?3} · waiting for final {4}'),
+    ('^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · ([0-9]+ bumper)$', '{?1} · {?2} · {?3} · {?4}'),
+    ('^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta)$', '{?1} · {?2} · {?3}'),
 
     # Event session subtitle and check-in warning
     (r"^(Kualifikasi [0-9]+|Final [A-Za-z0-9]+|Grup [A-Za-z0-9]+|Ronde [0-9]+) · Kelas (.+) · ([0-9]+ peserta)$",
@@ -568,8 +570,8 @@ PATTERNS: list[tuple[str, str]] = [
      "{?1} · {?2} · {?3}"),
 
     # Remaining event setup and standings composites
-    (r"^Final dijalankan dari tingkat terbawah ke A\. Pemenang ([0-9]+|N) teratas naik ke final di atasnya dan start di belakang\. DNS, DNQ, dan DSQ tidak naik\.$",
-     "Finals run from the lowest tier up to A. The top {1} finishers advance to the final above and start at the back. DNS, DNQ, and DSQ do not advance."),
+    (r"^Final dijalankan dari tingkat terbawah ke A\. Pemenang ([0-9]+|N) teratas naik ke final di atasnya dan start di belakang\. DNS dan DNQ tidak naik\.$",
+     "Finals run from the lowest tier up to A. The top {1} finishers advance to the final above and start at the back. DNS and DNQ do not advance."),
     (r"^Tidak dipakai dalam mode (.+)$", "Not used in mode {?1}"),
     (r"^Jumlah poin dari hasil yang dihitung\. (.+)$",
      "The points from the counted results. {?1}"),

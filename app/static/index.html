@@ -97,18 +97,6 @@
     font-variant-numeric:tabular-nums}
   .metric b small{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
 
-  .gain{padding:20px;margin-bottom:16px}
-  .gain-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-  .gain-top label{font-size:9px;letter-spacing:1.2px;color:var(--muted2);font-weight:700}
-  .gain-val{font-size:30px;font-weight:800;color:var(--ink);letter-spacing:-1.4px;
-    font-variant-numeric:tabular-nums}
-  .gain-val small{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
-  input[type=range]{width:100%;accent-color:var(--blue);height:22px;margin:12px 0 2px}
-  .scale{display:flex;justify-content:space-between;font-size:10px;color:var(--muted2)}
-  .presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
-  .presets button{border:1px solid var(--line);background:#fff;border-radius:999px;
-    padding:5px 12px;font-size:12.5px;color:#61758c;font-weight:600}
-  .presets button.on{border-color:var(--blue);color:var(--blue);background:var(--blue-xl)}
   .hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.6}
 
   table.pass td{font-size:13px;padding:11px 18px}
@@ -267,23 +255,6 @@
           <label>NOISE</label>
           <b id="mNoise">—<small> dBFS</small></b>
         </div>
-      </div>
-
-      <div class="card gain">
-        <div class="gain-top">
-          <label>GAIN TUNER</label>
-          <div class="gain-val" id="gVal">20<small> dB</small></div>
-        </div>
-        <input type="range" id="gain" min="0" max="49.6" step="0.1" value="20">
-        <div class="scale"><span>0</span><span>10</span><span>20</span><span>30</span>
-          <span>40</span><span>49,6</span></div>
-        <div class="presets" id="presets">
-          <button data-g="0">0</button><button data-g="8.7">8,7</button>
-          <button data-g="16.6">16,6</button><button data-g="20">20</button>
-          <button data-g="28">28</button><button data-g="32">32</button>
-          <button data-g="40">40</button><button data-g="49.6">49,6</button>
-        </div>
-        <div class="hint">Lepas slider → YurLaps Decoder dijalankan ulang dengan gain baru.</div>
       </div>
 
       <div class="card">
@@ -560,15 +531,6 @@ async function driverAction(act, key, tr) {
 }
 
 /* ---------------- Decoder ---------------- */
-function paintGain(value) {
-  const g = Number(value) || 0;
-  $('#gVal').innerHTML = `${String(g).replace('.', ',')}<small> dB</small>`;
-  $('#gain').value = g;
-  document.querySelectorAll('#presets button').forEach((b) => {
-    b.classList.toggle('on', Math.abs(Number(b.dataset.g) - g) < 0.05);
-  });
-}
-
 function renderDecoder() {
   const dec = state?.decoder || {};
   const mgr = dec.manager || {};
@@ -604,9 +566,6 @@ function renderDecoder() {
       </tr>`;
     }).join('');
   }
-
-  const g = state?.settings?.decoder_gain;
-  if (document.activeElement !== $('#gain')) paintGain(g == null ? 20 : g);
 }
 
 /* ---------------- render & sinkron ---------------- */
@@ -677,23 +636,6 @@ $('#mSave').onclick = async () => {
 };
 $('#mName').onkeydown = (e) => { if (e.key === 'Enter') $('#mSave').click(); };
 $('#modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
-
-let gainTimer = null;
-function sendGain(value) {
-  clearTimeout(gainTimer);
-  gainTimer = setTimeout(async () => {
-    try {
-      await api('/api/decoder/gain', { gain: Number(value) });
-      toast(`Gain ${String(value).replace('.', ',')} dB · decoder dijalankan ulang`);
-      await refresh();
-    } catch (e) { toast('Gagal mengubah gain: ' + e.message, true); }
-  }, 350);
-}
-$('#gain').oninput = (e) => paintGain(e.target.value);
-$('#gain').onchange = (e) => sendGain(e.target.value);
-document.querySelectorAll('#presets button').forEach((b) => {
-  b.onclick = () => { paintGain(b.dataset.g); sendGain(b.dataset.g); };
-});
 
 /* ---------------- start ---------------- */
 (async () => {

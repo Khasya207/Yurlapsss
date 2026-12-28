@@ -162,8 +162,10 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         signal = state["decoder"]["signal"]
         for key in ("rssi_dbfs", "mer_db", "snr_db", "noise_dbfs",
-                    "label", "source", "noise", "gain"):
+                    "label", "source", "noise"):
             self.assertIn(key, signal)
+        self.assertNotIn("gain", signal)
+        self.assertNotIn("clip", signal)
         self.assertEqual(signal["mer_db"], 24.0)
         self.assertEqual(signal["rssi_dbfs"], -40.0)
         self.assertEqual(signal["noise_dbfs"], -65.0)
@@ -173,6 +175,59 @@ class EventApiTests(unittest.TestCase):
         self.assertNotIn("percent", signal)
         self.assertNotIn("level_percent", signal)
         self.assertNotIn("rssi_percent", signal)
+        self.assertEqual(state["decoder"]["status"]["noise_power"], -65.0)
+        self.assertNotIn("gain", state["decoder"])
+        self.assertNotIn("gain", state["decoder"]["status"])
+        self.assertNotIn("decoder_gain", state["settings"])
+
+    def test_decoder_gain_is_locked_and_rejected_by_api(self):
+        status, state = self.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertNotIn("gain", state["decoder"])
+        self.assertNotIn("decoder_gain", state["settings"])
+        self.assertNotIn("gain", state["decoder"]["manager"])
+        for device in state["decoder"].get("devices", []):
+            self.assertNotIn("gain", device)
+        status, device = self.get("/api/device")
+        self.assertEqual(status, 200)
+        self.assertNotIn("decoder_gain", device)
+        self.assertEqual(device["decoder_args"][:2], ["-g", "49"])
+        self.assertEqual(device["decoder_args"].count("-g"), 1)
+
+        status, rejected = self.post("/api/decoder/gain", {"gain": 28})
+        self.assertEqual(status, 410)
+        self.assertIn("49 dB", rejected["error"])
+        for body in ({"decoder_gain": 28}, {"gain": 28}):
+            status, rejected = self.post("/api/settings", body)
+            self.assertEqual(status, 400)
+            self.assertIn("49 dB", rejected["error"])
+        status, rejected = self.post("/api/decoder/select", {
+            "serial": "YD0001", "enabled": True, "gain": 28})
+        self.assertEqual(status, 400)
+        self.assertIn("49 dB", rejected["error"])
+        status, rejected = self.post("/api/decoder/select", {
+            "serial": "YD0001", "enabled": True, "decoder_gain": 28})
+        self.assertEqual(status, 400)
+        self.assertEqual(Config.load().effective_decoder_args()[:2],
+                         ["-g", "49"])
+        self.assertFalse(hasattr(Config.load(), "decoder_gain"))
+
+    def test_decoder_status_publishes_realtime_noise_over_sse(self):
+        queue = self.ctx.bus.subscribe()
+        self.addCleanup(self.ctx.bus.unsubscribe, queue)
+        self.engine.decoder_status_message(
+            ["S", "1234", "-71.5", "4.25", "77", "52", "2.5"])
+        event = queue.get_nowait()
+        self.assertEqual(event["kind"], "decoder_noise")
+        self.assertEqual(event["noise_power"], -71.5)
+        self.assertEqual(event["dc_offset"], 4.25)
+        self.assertEqual(event["frames_received"], 77)
+        self.assertEqual(event["frames_processed"], 52)
+        self.assertEqual(event["jitter_p95_ms"], 2.5)
+        self.assertEqual(event["timecode"], 1234)
+        status, state = self.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["decoder"]["status"]["noise_power"], -71.5)
 
     def test_flyer_endpoint_accepts_a_body_above_the_small_json_limit(self):
         # A 5 MB flyer becomes ~6.7 MB of base64.  The generic 1 MB JSON cap
@@ -245,7 +300,9 @@ class EventApiTests(unittest.TestCase):
         saved_stage = result["event"]["stages"][0]
         self.assertEqual(saved_stage["status"], "saved")
         self.assertTrue(saved_stage["result_id"])
-        self.assertEqual(result["result"]["rows"][1]["status"], "DNF")
+        # Event phases default to target=time: a starter with laps is FIN,
+        # never DNF, even when the submitted row still says DNF.
+        self.assertEqual(result["result"]["rows"][1]["status"], "FIN")
         self.assertEqual(self.store.races(), [])
         self.assertEqual(len(self.store.event_stage_results("event-1")), 1)
         laps = self.store.event_laps("event-1", track_id="track-1")
@@ -728,6 +785,50 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(self.store.event_stage_results("event-1"), [])
         self.assertEqual(self.store.event_laps("event-1"), [])
 
+    def _save_group_result(self, event_id, stage, entry_id):
+        document = self.store.event(event_id)
+        for item in document["stages"]:
+            if item["id"] == stage["id"]:
+                item["status"] = "saved"
+                item["result_id"] = "result-" + stage["id"]
+        self.store.save_event(document)
+        self.store.save_event_stage_result(
+            event_id, stage["id"], "c1", [{
+                "entry_id": entry_id, "position": 1, "status": "FIN",
+                "best_ms": 9000, "total_ms": 45000, "laps": 5,
+            }])
+
+    def test_force_reset_clears_sibling_results_in_same_round(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.assertLess(qa["sequence"], qb["sequence"])
+        self._save_group_result("event-1", qa, "entry-a")
+        self._save_group_result("event-1", qb, "entry-c")
+
+        status, reset = self.post("/api/event/reset", {
+            "event_id": "event-1", "stage_id": qb["id"], "force": True})
+        self.assertEqual(status, 200, reset)
+        self.assertEqual(self.store.event_stage_results("event-1"), [])
+        stages = {stage["id"]: stage for stage in reset["event"]["stages"]}
+        self.assertEqual(stages[qa["id"]]["status"], "ready")
+        self.assertEqual(stages[qb["id"]]["status"], "ready")
+
+    def test_normal_reset_keeps_sibling_result_rows(self):
+        generated = self.grouped_qualifying_event()
+        qa, qb = self.grouped_stages(generated)
+        self.assertLess(qa["sequence"], qb["sequence"])
+        self._save_group_result("event-1", qa, "entry-a")
+        self._save_group_result("event-1", qb, "entry-c")
+
+        status, reset = self.post("/api/event/reset", {
+            "event_id": "event-1", "stage_id": qa["id"]})
+        self.assertEqual(status, 200, reset)
+        remaining = self.store.event_stage_results("event-1")
+        self.assertEqual([item["stage_id"] for item in remaining], [qb["id"]])
+        self.assertIsNone(self.store.event_stage_result("event-1", qa["id"]))
+        stages = {stage["id"]: stage for stage in reset["event"]["stages"]}
+        self.assertEqual(stages[qb["id"]]["status"], "saved")
+
     def test_save_keeps_server_owned_stage_state(self):
         event = self.save_and_generate()
         tampered = json.loads(json.dumps(event))
@@ -951,7 +1052,9 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 200, minus)
         beta = next(row for row in minus["board"] if row["uid"] == "entry-b")
         self.assertEqual(beta["n_lap"], 4)
-        self.assertEqual(beta["result_status"], "DNF")
+        # Time-target Event: removing the finish lap keeps FIN while the
+        # driver still meets the minimum laps for the ranking.
+        self.assertEqual(beta["result_status"], "FIN")
         self.assertEqual(beta["total_ms"], 56400 - 11500)
 
         status, reset = self.post("/api/event/lap", {
@@ -1362,6 +1465,172 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(started["event"]["stages"][0]["status"], "live")
         self.assertEqual((self.ctx.active_event or {}).get("stage_id"),
                          stage["id"])
+
+    def test_time_target_event_stop_never_archives_dnf(self):
+        event = self.save_and_generate(self.single_qualifying_event())
+        stage = event["stages"][0]
+        self.activate("event-1", stage["id"])
+        status, started = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"], "force": True})
+        self.assertEqual(status, 200, started)
+        race = self.ctx.race
+        race.observe_clock(10000)
+        race._go_due = 0
+        race.go()
+        # entry-a completes one lap; entry-b only crosses the baseline and
+        # never completes a lap before the operator stops the session.
+        race.catat(11, decoder_ts=11000)
+        race.catat(11, decoder_ts=21000)
+        race.catat(22, decoder_ts=12000)
+        status, stopped = self.post("/api/race/finish",
+                                    {"alasan": "Dihentikan operator"})
+        self.assertEqual(status, 200, stopped)
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage["id"]})
+        self.assertEqual(status, 200, result)
+        rows = {row["entry_id"]: row for row in result["result"]["rows"]}
+        self.assertEqual(rows["entry-a"]["status"], "FIN")
+        self.assertEqual(rows["entry-b"]["status"], "DNQ")
+        self.assertFalse(any(row["status"] == "DNF"
+                             for row in result["result"]["rows"]))
+        status, board = self.get(
+            f"/api/event/stage-laps?event_id=event-1&stage_id={stage['id']}")
+        self.assertEqual(status, 200, board)
+        self.assertTrue(all(row["result_status"] != "DNF"
+                            for row in board["board"]))
+
+    def _store_raw_event(self, document, updated_at=1.0):
+        with self.store.lock:
+            self.store._conn.execute(
+                "INSERT INTO event_meet (id, club_id, document_json, updated_at)"
+                " VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET"
+                " document_json=excluded.document_json, updated_at=excluded.updated_at",
+                (document["id"], "", json.dumps(document), float(updated_at)))
+            self.store._conn.commit()
+
+    def test_legacy_heat_document_is_rejected_with_clear_message(self):
+        # Simulate an Event stored by an older release.
+        document = self.event(event_id="legacy-1")
+        legacy_format = default_format("3q3f")
+        legacy_format["id"] = "2h-final"
+        legacy_format["phases"][0]["kind"] = "heat"
+        legacy_format["phases"][0]["name"] = "Heat"
+        legacy_format["phases"][0]["id"] = "heat"
+        document["format"] = legacy_format
+        self._store_raw_event(document)
+
+        for path in ("/api/event?id=legacy-1",
+                     "/api/event/regulations?id=legacy-1",
+                     "/api/event/stage-laps?event_id=legacy-1&stage_id=x"):
+            status, body = self.get(path)
+            if path.endswith("stage_id=x"):
+                # Sesi yang tidak ada tetap 404; dokumen lama ditolak saat
+                # board benar-benar dibangun.
+                self.assertEqual(status, 404, body)
+                continue
+            self.assertEqual(status, 400, (path, body))
+            self.assertIn("heat / 2h-final", body["error"], path)
+            self.assertIn("tidak didukung lagi", body["error"], path)
+
+        status, body = self.post("/api/event/save", {"event": document})
+        self.assertEqual(status, 400, body)
+        self.assertIn("heat / 2h-final", body["error"])
+
+        status, body = self.post("/api/event/generate-stage",
+                                 {"event_id": "legacy-1"})
+        self.assertIn(status, (400, 409), body)
+        self.assertIn("heat / 2h-final", body["error"])
+
+        status, listing = self.get("/api/event/list")
+        self.assertEqual(status, 200, listing)
+        self.assertIn("legacy-1", [item["id"] for item in listing["events"]])
+
+        # A locked legacy document still reports the legacy format message.
+        locked = dict(document, published_at=123.0, status="published")
+        self._store_raw_event(locked)
+        status, body = self.post("/api/event/save", {"event": locked})
+        self.assertEqual(status, 400, body)
+        self.assertIn("heat / 2h-final", body["error"])
+
+    def test_reconcile_skips_legacy_event_and_recovers_other_events(self):
+        self.save_and_generate()
+        stored = self.store.event("event-1")
+        stored["stages"][0]["status"] = "live"
+        self.store.save_event(stored)
+        legacy = self.event(event_id="legacy-reconcile")
+        legacy_format = default_format("3q3f")
+        legacy_format["id"] = "2h-final"
+        legacy_format["phases"][0]["kind"] = "heat"
+        legacy["format"] = legacy_format
+        legacy["stages"] = [{"id": "old-stage", "status": "live",
+                             "class_id": "c1", "phase_id": "heat"}]
+        # Sort the legacy document first so the old loop would abort on it.
+        self._store_raw_event(legacy, updated_at=1e12)
+
+        self.ctx.reconcile_event_state()
+
+        fixed = self.store.event("event-1")
+        self.assertNotEqual(fixed["stages"][0]["status"], "live")
+        self.assertEqual(
+            self.store.event("legacy-reconcile")["stages"][0]["status"], "live")
+
+    def test_result_rejects_laps_for_entries_outside_the_stage(self):
+        event = self.save_and_generate()
+        stage_id = event["stages"][0]["id"]
+        self.activate("event-1", stage_id)
+        status, started = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage_id, "force": True})
+        self.assertEqual(status, 200, started)
+        rows = [
+            {"entry_id": "entry-a", "position": 1, "status": "FIN",
+             "best_ms": 10000, "total_ms": 50000, "laps": 5},
+            {"entry_id": "entry-b", "position": 2, "status": "FIN",
+             "best_ms": 11000, "total_ms": 55000, "laps": 5},
+        ]
+        for laps in ("bukan-daftar",
+                     [{"entry_id": "ghost", "lap_ms": 9000}],
+                     [{"lap_ms": 9000}]):
+            status, refused = self.post("/api/event/result", {
+                "event_id": "event-1", "stage_id": stage_id,
+                "rows": rows, "laps": laps})
+            self.assertEqual(status, 400, refused)
+            self.assertIn("lap", refused["error"].lower())
+        self.assertEqual(self.store.event_stage_results("event-1"), [])
+        self.assertEqual(self.store.event_laps("event-1"), [])
+
+    def test_legacy_heat_phase_save_is_rejected(self):
+        document = self.event(event_id="legacy-2")
+        document["format"] = default_format("3q3f")
+        document["format"]["phases"][0]["kind"] = "heat"
+        status, body = self.post("/api/event/save", {"event": document})
+        self.assertEqual(status, 400, body)
+        self.assertIn("heat / 2h-final", body["error"])
+
+    def test_lap_target_event_keeps_dnf_with_enough_laps(self):
+        fmt = default_format("3q3f")
+        fmt["phases"] = [fmt["phases"][0]]
+        fmt["phases"][0].update({"sessions": 1, "drop": {"worst": 0},
+                                 "target": "laps", "value": 3})
+        fmt["phases"][0]["groups"]["min"] = 1
+        event = self.save_and_generate(self.event(format_data=fmt))
+        stage = event["stages"][0]
+        self.activate("event-1", stage["id"])
+        status, started = self.post("/api/event/start", {
+            "event_id": "event-1", "stage_id": stage["id"], "force": True})
+        self.assertEqual(status, 200, started)
+        status, result = self.post("/api/event/result", {
+            "event_id": "event-1", "stage_id": stage["id"],
+            "rows": [
+                {"entry_id": "entry-a", "position": 1, "status": "FIN",
+                 "best_ms": 10000, "total_ms": 30000, "laps": 3},
+                {"entry_id": "entry-b", "position": 2, "status": "DNF",
+                 "best_ms": 11000, "total_ms": 22000, "laps": 2},
+            ],
+        })
+        self.assertEqual(status, 200, result)
+        rows = {row["entry_id"]: row for row in result["result"]["rows"]}
+        self.assertEqual(rows["entry-a"]["status"], "FIN")
+        self.assertEqual(rows["entry-b"]["status"], "DNF")
 
 
 if __name__ == "__main__":

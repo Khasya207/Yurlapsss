@@ -513,7 +513,7 @@ test('practice flattens session drivers and uses immutable names, real top speed
  session.drivers[0].laps_ms.push(9000);assert.equal(p.practiceRows(session)[0].top3,10000);
 });
 test('signal quality renders decoder dB values and never a percent score',()=>{
- const p=pure(['finiteDb','signalInfo','signalDb','dbText','signalCell','noiseStability','numeric'],{esc:s=>String(s==null?'':s)});
+ const p=pure(['finiteDb','signalInfo','signalDb','dbText','signalCell','strengthCell','noiseStability','numeric'],{esc:s=>String(s==null?'':s)});
  const mer={signal:{mer_db:24,rssi_dbfs:-40,snr_db:25,noise_dbfs:-65,label:'Sangat baik',level:'good'}};
  assert.match(p.signalCell(mer),/MER 24\.0 dB/);
  assert.match(p.signalCell(mer),/signal-score good/);
@@ -523,45 +523,71 @@ test('signal quality renders decoder dB values and never a percent score',()=>{
  assert.doesNotMatch(p.signalCell(mer),/%/);
  assert.equal(p.signalCell({signal:{percent:80,label:'Sangat baik',level:'good'}}),'—','legacy percent is never shown');
  assert.equal(p.signalCell({signal:null}),'—');
+ assert.match(p.strengthCell(mer),/RSSI -40\.0 dBFS/,'latest passings use raw RSSI');
+ assert.doesNotMatch(p.strengthCell(mer),/MER|SNR/,'latest passings never use MER/SNR');
+ assert.match(p.strengthCell({rssi:-25,mer:18}),/RSSI -25\.0 dBFS/);
+ assert.equal(p.strengthCell({signal:{mer_db:24,snr_db:30}}),'—','no RSSI shows a dash');
+ assert.equal(p.strengthCell({signal:{rssi:null,mer_db:24}}),'—');
+ assert.equal(p.strengthCell({signal:null}),'—');
  assert.equal(p.noiseStability([-70,-69,-70]),'Stabil');
  assert.equal(p.noiseStability([-70,-61,-69]),'Berubah');
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- for(const id of ['decSignal','decSignalLabel','decSignalSource','decRssi','decMer','decSnr','decNoise','decNoiseStable','decGainState','gainHealth'])
+ for(const id of ['decSignal','decSignalLabel','decNoise','decNoiseMeta'])
   assert.match(html,new RegExp(`id="${id}"`));
+ for(const id of ['decSignalSource','decRssi','decMer','decSnr','decNoiseStable','decGainState','gainHealth'])
+  assert.doesNotMatch(html,new RegExp(`id="${id}"`));
  assert.doesNotMatch(html,/id="decSignalBar"/);
  assert.doesNotMatch(html,/signal-meter"><i id="decSignal/);
  assert.match(html,/Kualitas sinyal/);
- assert.match(html,/<span>RSSI<\/span>/);
- assert.match(html,/<span>MER<\/span>/);
- assert.match(html,/<span>SNR<\/span>/);
+ assert.doesNotMatch(html,/<span>RSSI<\/span>|<span>MER<\/span>|<span>SNR<\/span>/);
 });
-test('decoder overview keeps technical diagnostics behind optional details',()=>{
+test('decoder overview omits technical details and gain controls but keeps realtime noise',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- const detailsStart=html.indexOf('id="decoderDetails"');
- assert.ok(detailsStart>=0,'decoder technical details exists');
- assert.match(html,/id="decoderDetails"[^>]*>[\s\S]*?<summary>Detail teknis decoder<\/summary>/);
- const detailsEnd=html.indexOf('</details>',detailsStart);
- assert.ok(detailsEnd>detailsStart);
- const details=html.slice(detailsStart,detailsEnd);
- for(const id of ['decSignalSource','decRssi','decMer','decSnr','decNoise','decNoiseStable','decDiagnostic',
-   'decSelectedSerial','driverService','noiseChart','decTimingBody'])
-  assert.ok(details.includes(`id="${id}"`),`${id} lives inside optional details`);
- for(const id of ['decLed','decSignal','decSignalLabel','decGain',
-   'decGainState','decRate'])
-  assert.ok(html.includes(`id="${id}"`)&&!details.includes(`id="${id}"`),`${id} stays in the plain overview`);
+ const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
+ for(const id of ['decoderDetails','decDiagnostic','noiseChart','decTimingBody','decSelectedSerial',
+   'driverService','decGain','gainRange','gainVal','gainStatus','gainHealth','gainDev'])
+  assert.doesNotMatch(html,new RegExp(`id="${id}"`),`${id} is removed from the UI`);
+ assert.doesNotMatch(html,/Detail teknis decoder/);
+ assert.doesNotMatch(html,/Gain penerima|Gain tuner/);
+ assert.doesNotMatch(quick,/decoder\/gain|apply_gain|gainRange/);
+ for(const id of ['decLed','decSignal','decSignalLabel','decNoise','decNoiseMeta','decRate'])
+  assert.ok(html.includes(`id="${id}"`),`${id} stays in the plain overview`);
  const logBody=html.indexOf('id="decLogBody"');
  const mainTable=logBody<0?'':html.slice(html.lastIndexOf('<table',logBody),html.indexOf('</table>',logBody)+8);
  assert.ok(mainTable,'main passing table exists');
  const mainHeads=[...mainTable.matchAll(/<th(?=\s|>)[^>]*>([\s\S]*?)<\/th>/g)].map(m=>m[1].trim());
- assert.deepEqual(mainHeads,['Transponder','Pembalap','Kualitas sinyal']);
+ assert.deepEqual(mainHeads,['Transponder','Pembalap','Kekuatan sinyal']);
  assert.doesNotMatch(mainTable,/RSSI|Hit|Timestamp/);
- assert.match(details,/<th[^>]*>Transponder<\/th>[\s\S]*?<th[^>]*>Hit<\/th>[\s\S]*?Passing · µs[\s\S]*?Timestamp · ms/);
  const card=html.slice(html.indexOf('id="driverCard"'),html.indexOf('id="decSerialList"'));
  assert.match(card,/id="driverTitle"/);
  assert.match(card,/id="driverMessage"/);
  assert.match(card,/id="btnDriverCheck"/);
  assert.match(card,/id="btnDriverInstall"[^>]*hidden/);
  assert.doesNotMatch(card,/id="driverService"/);
+});
+test('decoder page shows realtime status noise and raw RSSI strength only',async()=>{
+ const decoder={online:true,status:{noise_power:-65,dc_offset:1.25,jitter_p95_ms:2.5},
+  counters:{P:2},passes:[
+   {transponder_id:11,driver:'Alpha',rssi:-42,mer:24,signal:{rssi_dbfs:-42,mer_db:24},hit_count:3},
+   {transponder_id:22,driver:'Beta',signal:{mer_db:20,snr_db:28},hit_count:2}]};
+ let onDecoderNoise=null;
+ const events={onDecoderNoise(fn){onDecoderNoise=fn;return()=>{};},onRaceEvent(){return()=>{};}};
+ const h=appHarness({},{events,decoder});
+ for(let i=0;i<12;i++)await settle();
+ assert.equal(typeof onDecoderNoise,'function','quickrace subscribes to SSE decoder noise');
+ assert.equal(h.nodes.get('decNoise').textContent,'-65.0 dBFS','state fallback seeds decoder noise');
+ assert.match(h.nodes.get('decNoiseMeta').textContent,/Realtime dari status decoder/);
+ assert.match(h.nodes.get('decNoiseMeta').textContent,/DC 1\.25/);
+ assert.match(h.nodes.get('decLogBody').innerHTML,/RSSI -42\.0 dBFS/,'raw RSSI shown in latest passings');
+ assert.doesNotMatch(h.nodes.get('decLogBody').innerHTML,/MER 24\.0 dB/,'MER is not shown in latest passings');
+ assert.doesNotMatch(h.nodes.get('decLogBody').innerHTML,/RSSI -38/, 'missing RSSI is not guessed');
+ const rows=[...h.nodes.get('decLogBody').innerHTML.matchAll(/<tr>[\s\S]*?<\/tr>/g)].map(m=>m[0]);
+ assert.equal(rows.length,2);
+ assert.match(rows[0],/>—</,'passing without RSSI shows a dash');
+ onDecoderNoise({noise_power:-71.5,dc_offset:0.5,jitter_p95_ms:1.5,frames_received:9});
+ assert.equal(h.nodes.get('decNoise').textContent,'-71.5 dBFS','SSE noise updates every status message');
+ assert.match(h.nodes.get('decNoiseMeta').textContent,/DC 0\.50/);
+ assert.match(h.nodes.get('decNoiseMeta').textContent,/jitter 1\.5 ms/);
 });
 test('race log shows the dB signal instead of a percent column',async()=>{
  const h=appHarness({log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,
@@ -602,7 +628,7 @@ function appHarness(overrides={},options={}){
   else if(route==='/api/practice/history')data.sessions=[];
   else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};
   else if(route==='/api/races')data.races=[];
-  else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[],device:clone(currentDevice)};
+  else if(route==='/api/state')data.decoder={online:true,status:{noise_power:-65},counters:{},passes:[],device:clone(currentDevice),...(options.decoder||{})};
   else if(route==='/api/event/stage-laps'){stageLapCalls.push(url);
    const fixture=typeof options.stageLaps==='function'?options.stageLaps(url):options.stageLaps;
    data=clone(fixture||{ok:true,laps:[],board:[],warnings:[],can_correct:false,can_undo:false,reason:''});}
@@ -1207,7 +1233,7 @@ test('driver card shows a ready plain-language state without an install action',
  assert.equal(h.nodes.get('driverCard').dataset.state,'ok');
  assert.equal(h.nodes.get('driverTitle').textContent,'Decoder siap dipakai');
  assert.equal(h.nodes.get('driverMessage').textContent,'Decoder siap menerima data passing.');
- assert.equal(h.nodes.get('driverService').textContent,'WinUSB');
+ assert.equal(h.nodes.get('driverService'),undefined,'technical driver service details stay removed');
  assert.equal(h.nodes.get('btnDriverInstall').hidden,true);
  assert.equal(h.nodes.get('btnDriverCheck').disabled,false);
 });
@@ -1441,8 +1467,10 @@ test('Event format picker, bump-up controls, regulations sheet, and recovery UI 
  assert.match(quick,/function eventFormatPreview\(/);
  assert.match(quick,/function evPhasePreview\(/);
  assert.match(quick,/function evBumpLayout\(/);
- for(const label of ['3 ronde kualifikasi','Standar IFMAR','Format lama','final bertingkat'])
+ for(const label of ['3 ronde kualifikasi','Standar IFMAR','final bertingkat'])
   assert.ok(quick.includes(label),`deskripsi template ${label}`);
+ for(const legacy of ['2h-final','Klasemen Heat','Format lama','phase.kind === \'heat\''])
+  assert.ok(!quick.includes(legacy),`UI tidak lagi memuat format/fase lama ${legacy}`);
  assert.match(quick,/Format terkunci karena jadwal sudah dibuat/);
 
  assert.match(quick,/function eventBumpControls\(/);
@@ -1465,9 +1493,9 @@ test('Event format picker, bump-up controls, regulations sheet, and recovery UI 
  assert.match(quick,/data-ev-regulations/);
  assert.match(html,/Cetak \/ PDF/);
 
- assert.match(quick,/schedule_cleared/);
- assert.match(quick,/Jadwal lama dikosongkan/);
- assert.match(quick,/toast\([^)]*6500\)/);
+ assert.doesNotMatch(quick,/schedule_cleared/);
+ assert.doesNotMatch(quick,/Jadwal lama dikosongkan/);
+ assert.doesNotMatch(quick,/toast\([^)]*6500\)/);
 
  assert.match(css,/\.ev-template-grid/);
  assert.match(css,/\.ev-template\.on/);
@@ -1478,6 +1506,28 @@ test('Event format picker, bump-up controls, regulations sheet, and recovery UI 
  assert.match(css,/@media print/);
  assert.match(css,/body > #modalRegulations/);
  assert.match(css,/#modalRegulations \.foot \{ display: none; \}/);
+});
+test('status help, Stop dialog, and bump rule avoid time-target DNF and stale DSQ',()=>{
+ const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
+ const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
+ const helps=[...html.matchAll(/class="help"[^>]*data-help="([^"]+)"/g)]
+  .map(match=>match[1]).filter(text=>/^FIN:/.test(text));
+ assert.equal(helps.length,2);
+ for(const text of helps){
+  assert.match(text,/target waktu/);
+  assert.match(text,/DNS: tidak pernah start/);
+  assert.match(text,/DNF: khusus target jumlah lap/);
+  assert.match(text,/DNQ/);
+  assert.match(text,/NC/);
+  assert.doesNotMatch(text,/sudah melewati garis finis/);
+ }
+ const stop=html.match(/id="modalFinish"[\s\S]*?<div class="sub">([\s\S]*?)<\/div>/);
+ assert.ok(stop,'Stop dialog copy exists');
+ assert.match(stop[1],/Pada target waktu/);
+ assert.match(stop[1],/Pada target jumlah lap/);
+ assert.match(stop[1],/DNF \(atau DNQ bila lap kurang\)/);
+ assert.match(quick,/DNS dan DNQ tidak naik/);
+ assert.doesNotMatch(quick,/DNS, DNQ, dan DSQ/);
 });
 test('Event standings renderer mirrors classes, bump-up rounds, matrix, charts, and rules',async()=>{
  const entry=(id,class_id,name,nick,transponder)=>({id,class_id,name,nick,transponder,status:'checked_in'});
@@ -2039,7 +2089,7 @@ test('i18n recursive patterns preserve raw names, bound depth and translate date
   ['^([0-9]+ sesi) · ([0-9]+ tersimpan)$','{?1} · {?2}'],
   ['^([0-9]+) peserta$','{1} entrants'],
   ['^([0-9]+) bumper$','{1} bumpers'],
-  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
+  ['^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
   ['^([0-9]+) Championship$','{1} Championships'],
   ['^([0-9]+) draft$','{1} drafts'],
   ['^([0-9]+) kelas$','{1} classes'],
@@ -2268,10 +2318,10 @@ test('i18n translates Decoder and Event Sesi drilldown and stage strings',()=>{
   ['^Kualifikasi ([0-9]+)$','Qualifying {1}'],
   ['^Kelas ([0-9]+)$','Class {1}'],
   ['^(Kualifikasi [0-9]+|Final [A-Za-z0-9]+|Grup [A-Za-z0-9]+|Ronde [0-9]+) · Kelas (.+) · ([0-9]+ peserta)$','{?1} · Class {2} · {?3}'],
-  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
-  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · menunggu final (.+)$','{?1} · {?2} · {?3} · waiting for final {4}'],
-  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta) · ([0-9]+ bumper)$','{?1} · {?2} · {?3} · {?4}'],
-  ['^(.+) · (Kualifikasi|Final|Heat) · ([0-9]+ peserta)$','{?1} · {?2} · {?3}'],
+  ['^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · ([0-9]+ bumper) · menunggu final (.+)$','{?1} · {?2} · {?3} · {?4} · waiting for final {5}'],
+  ['^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · menunggu final (.+)$','{?1} · {?2} · {?3} · waiting for final {4}'],
+  ['^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta) · ([0-9]+ bumper)$','{?1} · {?2} · {?3} · {?4}'],
+  ['^(.+) · (Kualifikasi|Final) · ([0-9]+ peserta)$','{?1} · {?2} · {?3}'],
   ['^(.+) · (.+)$','{?1} · {?2}']
  ]);
  const expected={

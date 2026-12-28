@@ -1,4 +1,4 @@
-# YurLaps 1.0.6
+# YurLaps 1.0.7
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -17,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.6.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-1.0.7.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -41,8 +41,8 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   time dalam detik. Hasil lama memakai snapshot track dan peserta.
 - **Decoder**: status driver WinUSB dengan tombol **Pasang driver** dan
   **Periksa ulang**, nilai sinyal dalam satuan fisik: MER/SNR dalam dB dan
-  RSSI/noise dalam dBFS (tanpa persen), status noise relatif terhadap sinyal,
-  status gain, diagnostik perangkat, status koneksi yang jujur (aktif hanya
+  RSSI/noise dalam dBFS (tanpa persen), noise decoder realtime, gain decoder
+  terkunci 49 dB tanpa kontrol di UI, status koneksi yang jujur (aktif hanya
   setelah decoder benar-benar mengirim data), dan passing log.
 - **Suara**: lima tombol tes terpisah (beep passing, beep diabaikan, countdown,
   horn, pengumuman TTS); Supertonic 3 TTS lokal offline untuk bahasa Indonesia
@@ -72,9 +72,10 @@ Event adalah satu hari lomba untuk satu club. Alurnya lima tab: **Setup**,
 
 1. Buat Event, pilih track dan kelas, lalu tambahkan peserta dari member atau
    guest.
-2. Di Setup, pilih template format: **3Q + 3 Final**, **IFMAR**, **2 Heat +
-   Final** (arsip), atau **Bump-Up**. Setiap template menampilkan perkiraan
-   jumlah grup, final, dan sesi per kelas dari peserta yang sudah ada.
+2. Di Setup, pilih template format: **3Q + 3 Final**, **IFMAR**, atau
+   **Bump-Up**. Setiap template menampilkan perkiraan jumlah grup, final, dan
+   sesi per kelas dari peserta yang sudah ada. Dokumen Event lama yang masih
+   memakai fase `heat`/`2h-final` ditolak dengan pesan jelas.
 3. Periksa dan sesuaikan tiap fase: jumlah ronde/leg, drop, preset, grup,
    seeding, poin, dan tie-breaker. Tombol **Regulasi** menghasilkan lembar
    aturan siap cetak/PDF dari setup yang sama.
@@ -83,10 +84,11 @@ Event adalah satu hari lomba untuk satu club. Alurnya lima tab: **Setup**,
    ronde atau final berikutnya.
 6. Klasemen Event dihitung dari hasil final dan diperbarui otomatis.
 
-Format dikunci setelah jadwal dibuat. Menambah peserta sebelum race dimulai
-akan mengosongkan jadwal lama supaya tidak ada sesi yang basi; setelah sesi
-pertama dimulai, peserta baru tidak dapat ditambahkan. Publikasi ke website
-masih disembunyikan sampai kontrak website siap.
+Format dikunci setelah jadwal dibuat. Menambah peserta tidak mengosongkan
+jadwal: peserta baru boleh ditambahkan kapan saja dan yang terlambat tampil di
+belakang dengan ronde terlewat tercatat DNS. Setelah semua sesi tersimpan,
+tombol **Finalisasi Event** mengirim hasil final ke website dan mengunci
+seluruh koreksi.
 
 Hasil per driver dapat dibuka untuk detail lap dan statistik lengkap: klik/chip
 driver di tab Sesi, baris timing tower tersimpan, atau baris klasemen ronde di
@@ -116,7 +118,7 @@ website. Backfill tidak berjalan otomatis.
 Template **Bump-Up** menjalankan 3 ronde kualifikasi lalu final dari tingkat
 terbawah ke A. Default 2 driver teratas dari setiap final naik ke final di
 atasnya dan start di belakang finalis langsung. Hanya status **FIN** dan
-**DNF** yang dapat naik; DNS, DNQ, dan DSQ tidak. Klasemen akhir berurutan:
+**DNF** yang dapat naik; DNS dan DNQ tidak. Klasemen akhir berurutan:
 seluruh finalis A, lalu non-bumper B, lalu non-bumper C.
 
 Contoh 24 peserta dengan maksimal 8 driver per final dan bump 2: final C 8,
@@ -125,6 +127,40 @@ setelah B selesai, 2 bumper masuk ke A. Kartu sesi menampilkan nama bumper dan
 final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
 masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
 Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
+
+## Perubahan 1.0.7
+
+- Event hanya mengenal fase `qualifying` dan `final`. Template `2h-final`
+  dan dokumen lama yang masih memuat fase `heat`/`2h-final` ditolak dengan
+  pesan jelas (tanpa migrasi/arsip). Klasifikasi kualifikasi memakai
+  `points_drop` atau `best_result` (satu hasil terbaik; mode lama `best_lap`/
+  `best_round` dinormalisasi ke `best_result`).
+- Publikasi hasil Event tetap manual lewat **Finalisasi Event**
+  (`POST /api/event/publish`). Proyeksi live tetap `results_state="live"`
+  sampai finalisasi eksplisit, meski semua sesi sudah tersimpan; finalisasi
+  mengisi `published_at`, `results_state="final"`, status `completed`, dan
+  mengunci koreksi.
+- Gain decoder dikunci 49 dB di backend: kontrol, tampilan, dan endpoint gain
+  dihapus (`/api/decoder/gain` → `410`; `decoder_gain`/`gain` di API → `400`).
+  Noise decoder ditampilkan realtime dari `noise_power` (SSE `decoder_noise`
+  dengan fallback `/api/state`), dan kolom **Kekuatan sinyal** pada Lintasan
+  terakhir memakai RSSI mentah (`rssi_dbfs`, fallback `rssi`).
+- Target waktu tidak pernah menghasilkan DNF: starter yang memenuhi minimum
+  lap ranking menjadi FIN, yang kurang menjadi DNQ, dan non-starter menjadi
+  DNS; DNF hanya berlaku pada target jumlah lap. Status kanonik dipusatkan
+  di `race_results.canonical_status()`, baris `DSQ`/`NC` lama di Event
+  dilipat ke `DNQ`, dan aturan bump-up menjadi “DNS dan DNQ tidak naik”.
+- Perbaikan hasil audit: nama fase pada regulasi tidak basi, reset mereset ID
+  stage saudara, rekonsiliasi state tahan dokumen rusak, validasi `laps` pada
+  `POST /api/event/result`, validasi dokumen legacy sebelum lock, teks
+  regulasi bump-up ID/EN tanpa DSQ, dan dead toast `schedule_cleared` dihapus.
+  Dokumentasi (`README`, `docs/EVENT-SPEC.md`, `docs/OFFLINE-TIMING.md`,
+  `docs/PRODUCTION-CHECKLIST.md`) serta mockup disinkronkan dengan perilaku
+  terbaru.
+- Versi naik ke 1.0.7; skema SQLite tetap 21 tanpa migrasi baru. Kontrak
+  v1.0.6 dipertahankan: impor hasil race eksternal dihapus dan
+  lisensi/sumber decoder lengkap. Biner decoder tetap dari release
+  `decoder-v0.2.1`; publikasi R2 tetap manual setelah build CI.
 
 ## Perubahan 1.0.6
 
@@ -193,11 +229,14 @@ Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
 
 Passing pertama menjadi titik awal waktu driver, bukan lap 1. Passing berikutnya
 menghasilkan lap. Grid memakai clock global dari GO; Staggered memakai clock
-pribadi dari passing pertama. Saat target waktu habis, driver yang sudah start
-menyelesaikan lap berjalan; driver yang belum start menjadi DNS. Stop manual
-mengakhiri seluruh race dan driver yang belum selesai menjadi DNF. Passing
-terlalu cepat tidak menjadi lap tetapi tetap tercatat di log dan berbunyi ignore. Gangguan timing tidak boleh menghasilkan lap yang
-melintasi restart decoder; lihat checklist untuk skenario pengujian perangkat.
+pribadi dari passing pertama. Pada target waktu, driver yang sudah start dan
+memenuhi minimum lap ranking menjadi FIN (termasuk saat Stop operator), yang
+kurang menjadi DNQ, dan yang belum start menjadi DNS; tidak ada DNF. Pada target
+jumlah lap, starter yang tidak finis menjadi DNF (atau DNQ bila lap kurang) dan
+non-starter menjadi DNS. Passing terlalu cepat tidak menjadi lap tetapi tetap
+tercatat di log dan berbunyi ignore. Gangguan timing tidak boleh menghasilkan lap
+yang melintasi restart decoder; lihat checklist untuk skenario pengujian
+perangkat.
 
 ### Driver WinUSB
 

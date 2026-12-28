@@ -39,6 +39,7 @@ let ttsGeneration=0;
 let prewarmToken=0;
 let countdownToken=0,countdownActive=false,countdownHold=false,countdownUsingSpeech=false,countdownTimer=null,countdownSource=null,countdownAudio=null,countdownAudioUrl=null,countdownSpeechSession=null;
 let raceUiHandler=null;
+let decoderNoiseHandler=null;
 const bufferedRaceEvents=[];
 let supertonicStatus=null;
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
@@ -928,6 +929,10 @@ function notifyRaceUi(env){
   if(typeof raceUiHandler!=='function')return;
   try{raceUiHandler(env);}catch(_){}
 }
+function notifyDecoderNoise(env){
+  if(typeof decoderNoiseHandler!=='function')return;
+  try{decoderNoiseHandler(env);}catch(_){}
+}
 function applySseRaceEvent(env){
   const sid=env.session_id;
   if(sid!=null&&sid!==sessionId)resetRaceSession(sid);
@@ -1174,6 +1179,8 @@ function connectEvents(){
       const language=currentTtsLanguage();
       say(practiceEndPhrase(language),language);
     }
+  }else if(e.kind==='decoder_noise'){
+    notifyDecoderNoise(e);
   }}catch(_){}};
 }
 let ready=false;
@@ -1202,7 +1209,8 @@ const poll=async()=>{
 window.YurLapsSound={enqueue,say,testPassingBeep,testIgnoredBeep,testCountdown,testHorn,testSpeech,load,processEvents,refreshSupertonicStatus};
 window.YurLapsEvents={
   race:(race,activeEvent)=>{if(ready)processEvents(race,activeEvent);},
-  onRaceEvent:handler=>{raceUiHandler=typeof handler==='function'?handler:null;return()=>{if(raceUiHandler===handler)raceUiHandler=null;};}
+  onRaceEvent:handler=>{raceUiHandler=typeof handler==='function'?handler:null;return()=>{if(raceUiHandler===handler)raceUiHandler=null;};},
+  onDecoderNoise:handler=>{decoderNoiseHandler=typeof handler==='function'?handler:null;return()=>{if(decoderNoiseHandler===handler)decoderNoiseHandler=null;};}
 };
 const startSounds=()=>{connectEvents();load().then(poll);setInterval(poll,250);};
 const pendingAuth=whenAuth();

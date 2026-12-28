@@ -1,4 +1,4 @@
-"""Uji UI native (Tkinter) tanpa klik manual: dialog nama, Driver, gain, CSV.
+"""Uji UI native (Tkinter) tanpa klik manual: dialog nama, Driver, noise decoder, CSV.
 
 Jalankan:  python tests/native_check.py
 Butuh layar (Linux: xvfb-run). Tidak butuh decoder sungguhan.
@@ -81,12 +81,22 @@ def main() -> int:
     check(not (eng.drivers[1615544].driver or "").strip(),
           "nama dilepas dari transponder (lap tetap ada)")
 
-    # ---- gain: preset 28 dB tersimpan + restart dijadwalkan
-    win._set_gain(28)
+    # ---- gain dikunci 49 dB: tidak ada kontrol/tampilan gain di UI native
+    check(not hasattr(win, "lbl_gain") and not hasattr(win, "_set_gain"),
+          "UI native tanpa kontrol atau label gain")
+    check(not hasattr(app.cfg, "decoder_gain"),
+          "konfigurasi tanpa setelan decoder_gain")
+    check(app.cfg.effective_decoder_args()[:2] == ["-g", "49"],
+          "decoder selalu memakai gain 49 dB")
+
+    # ---- noise decoder realtime dari status terakhir
+    eng.decoder_status_message(["S", "1234", "-65.5", "0.25", "10", "9", "1.5"])
+    win.render_decoder()
     root.update()
-    check(abs(float(app.cfg.decoder_gain) - 28) < 0.01,
-          f"gain 28 dB tersimpan ({app.cfg.decoder_gain})")
-    check("28" in win.lbl_gain.cget("text"), "label gain ikut berubah")
+    check(win.lbl_noise.cget("text") == "-65.5 dBFS",
+          f"noise realtime tampil di UI native: {win.lbl_noise.cget('text')}")
+    check("Realtime dari status decoder" in win.lbl_noise_sub.cget("text"),
+          "keterangan noise menyebut status decoder realtime")
 
     # ---- log Decoder memakai timestamp mentah ms
     eng.log_pass(eng.driver(999123), "lap") if False else None

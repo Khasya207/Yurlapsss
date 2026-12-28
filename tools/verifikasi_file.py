@@ -124,6 +124,10 @@ CHECKS = [
     (".github/workflows/build-windows.yml", "tools/siapkan_lisensi_decoder.py",
      "lisensi decoder disalin sebelum PyInstaller"),
     ("tools/engine.spec", "THIRD-PARTY.md", "lisensi aplikasi ikut dibundel"),
+    # v1.0.7: Event hanya qualifying/final, gain decoder terkunci, target waktu tanpa DNF.
+    ("app/events.py", "LEGACY_HEAT_MESSAGE", "penolakan format heat/2h-final"),
+    ("app/config.py", "DECODER_GAIN_DB = 49.0", "gain decoder terkunci 49 dB"),
+    ("app/race_results.py", "def canonical_status", "status hasil kanonik tanpa DNF target waktu"),
 ]
 
 
@@ -434,9 +438,27 @@ def check_app_offline() -> bool:
         if "segarkanDecoder" not in t:
             print("  GAGAL   halaman Decoder tidak membaca keadaan mesin (/api/state)")
             ok = False
-        # gain harus bisa diatur dari layar, bukan hanya ditampilkan
-        if "gainRange" not in html or "/api/decoder/gain" not in t:
-            print("  GAGAL   pengatur gain tidak tersambung ke /api/decoder/gain")
+        # gain dikunci 49 dB: kontrol/tampilan gain dan detail teknis decoder
+        # harus hilang dari UI; noise realtime tetap tampil di ringkasan.
+        for ident in ("gainRange", "gainVal", "gainStatus", "decGain",
+                      "decoderDetails", "decDiagnostic", "noiseChart"):
+            if f'id="{ident}"' in html:
+                print(f"  GAGAL   quickrace.html masih memuat kontrol/panel terhapus ({ident})")
+                ok = False
+        for pola, sebab in (
+            (r"/api/decoder/gain", "endpoint gain decoder"),
+            (r"gainRange", "slider gain decoder"),
+            (r"Detail teknis decoder", "detail teknis decoder"),
+        ):
+            if _re.search(pola, t):
+                print(f"  GAGAL   quickrace.js masih memuat {sebab}")
+                ok = False
+        for ident in ("decNoise", "decNoiseMeta"):
+            if f'id="{ident}"' not in html:
+                print(f"  GAGAL   quickrace.html tidak memuat noise decoder realtime ({ident})")
+                ok = False
+        if "Kekuatan sinyal" not in html:
+            print("  GAGAL   quickrace.html tidak memakai kolom Kekuatan sinyal")
             ok = False
         # membuka ulang aplikasi di tengah balapan tidak boleh memaksa SIAP
         if "setInterval(refreshRace" not in t or "Jangan menimpa keadaan sesi" not in t:
@@ -805,6 +827,135 @@ def check_update_url() -> bool:
         print(f"  ok       URL pembaruan memakai domain publik {expected}")
     return ok
 
+def check_decoder_gain_lock() -> bool:
+    """Gain decoder dikunci 49 dB di backend; tidak ada jalur ubah dari UI/API."""
+    ok = True
+
+    def fail(message: str):
+        nonlocal ok
+        print(f"  GAGAL    {message}")
+        ok = False
+
+    def read(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+    config = read("app/config.py")
+    if "DECODER_GAIN_DB = 49.0" not in config:
+        fail("app/config.py: DECODER_GAIN_DB harus 49.0")
+    if "decoder_gain:" in config:
+        fail("app/config.py: field decoder_gain harus dihapus")
+    if "def effective_decoder_args" not in config:
+        fail("app/config.py: effective_decoder_args hilang")
+
+    manager = read("app/decoder_manager.py")
+    if "def apply_gain" not in manager or "dikunci" not in manager:
+        fail("app/decoder_manager.py: apply_gain harus menolak perubahan gain")
+    if "effective_decoder_args" not in manager:
+        fail("app/decoder_manager.py: perintah decoder harus memakai effective_decoder_args")
+    webapp_py = read("app/webapp.py")
+    if '"/api/decoder/gain"' not in webapp_py or "410" not in webapp_py:
+        fail("app/webapp.py: /api/decoder/gain harus ditolak (410)")
+    if "decoder_gain" not in webapp_py or '"gain"' not in webapp_py:
+        fail("app/webapp.py: API harus menolak decoder_gain/gain di settings")
+
+    signal = read("app/signal_quality.py")
+    for banned in ("gain_status", "def grade"):
+        if banned in signal:
+            fail(f"app/signal_quality.py: penilaian gain ({banned}) harus dihapus")
+    native = read("app/native.py")
+    for banned in ("decoder_gain", "lbl_gain", "def _set_gain"):
+        if banned in native:
+            fail(f"app/native.py: kontrol/tampilan gain ({banned}) harus dihapus")
+    if "lbl_noise" not in native or "Realtime dari status decoder" not in native:
+        fail("app/native.py: noise decoder realtime harus tampil")
+    if "KEKUATAN SINYAL" not in native:
+        fail("app/native.py: kolom Lintasan terakhir harus KEKUATAN SINYAL")
+    sounds = read("app/static/sounds.js")
+    if "decoder_noise" not in sounds or "onDecoderNoise" not in sounds:
+        fail("app/static/sounds.js: SSE decoder_noise harus diteruskan ke UI")
+
+    if ok:
+        print("  ok       gain decoder terkunci 49 dB; noise realtime + kekuatan sinyal RSSI")
+    return ok
+
+
+def check_event_contract() -> bool:
+    """Kontrak Event: hanya qualifying/final, heat ditolak, target waktu tanpa DNF."""
+    ok = True
+
+    def fail(message: str):
+        nonlocal ok
+        print(f"  GAGAL    {message}")
+        ok = False
+
+    def read(rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+    events_py = read("app/events.py")
+    if 'PHASE_KINDS = ("qualifying", "final")' not in events_py:
+        fail("app/events.py: PHASE_KINDS harus hanya qualifying dan final")
+    if "LEGACY_HEAT_MESSAGE" not in events_py:
+        fail("app/events.py: LEGACY_HEAT_MESSAGE hilang")
+    if "heat / 2h-final" not in events_py:
+        fail("app/events.py: pesan penolakan format heat/2h-final hilang")
+    for banned in ("DSQ tidak naik", "and DSQ do not advance"):
+        if banned in events_py:
+            fail(f"app/events.py: aturan bump masih menyebut DSQ ({banned})")
+    quickrace_js = read("app/static/quickrace.js")
+    if "DSQ tidak naik" in quickrace_js or "DNS, DNQ, dan DSQ" in quickrace_js:
+        fail("app/static/quickrace.js: aturan bump masih menyebut DSQ")
+    quickrace_html = read("app/static/quickrace.html")
+    for label, text in (("app/static/quickrace.js", quickrace_js),
+                        ("app/static/quickrace.html", quickrace_html)):
+        for banned in ("2h-final", "Klasemen Heat", "kind === 'heat'"):
+            if banned in text:
+                fail(f"{label}: template masih memuat format/fase lama ({banned})")
+    if "khusus target jumlah lap" not in quickrace_html:
+        fail("app/static/quickrace.html: tooltip DNF harus menyebut khusus target jumlah lap")
+    if "Pada target waktu" not in quickrace_html:
+        fail("app/static/quickrace.html: dialog Stop harus menjelaskan target waktu")
+
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from app.events import EventError, normalize_format
+        for legacy in ("2h-final", {"id": "2h-final", "phases": []},
+                       {"phases": [{"kind": "heat"}]}):
+            try:
+                normalize_format(legacy)
+            except EventError as exc:
+                if "heat / 2h-final" not in str(exc):
+                    fail(f"normalize_format menolak legacy tanpa pesan jelas: {exc}")
+            else:
+                fail(f"normalize_format harus menolak format lama: {legacy!r}")
+
+        from app.race_results import canonical_status
+        cases = [
+            (("DNF",), {"started": True, "finished": False, "eligible": True,
+                        "target": "time", "live": False}, "FIN"),
+            (("DNQ",), {"started": True, "finished": False, "eligible": False,
+                        "target": "time", "live": False}, "DNQ"),
+            (("",), {"started": False, "finished": False, "eligible": False,
+                     "target": "time", "live": False}, "DNS"),
+            (("",), {"started": True, "finished": False, "eligible": True,
+                     "target": "time", "live": True}, "LIVE"),
+            (("DNF",), {"started": True, "finished": False, "eligible": True,
+                        "target": "laps", "live": False}, "DNF"),
+            (("DNF",), {"started": True, "finished": False, "eligible": False,
+                        "target": "laps", "live": False}, "DNQ"),
+        ]
+        for args, kwargs, expected in cases:
+            actual = canonical_status(*args, **kwargs)
+            if actual != expected:
+                fail(f"canonical_status{args} {kwargs}: {actual!r} != {expected!r}")
+    except Exception as exc:
+        fail(f"cek kontrak Event dinamis gagal: {exc}")
+
+    if ok:
+        print("  ok       kontrak Event: hanya qualifying/final, heat/2h-final ditolak, target waktu tanpa DNF")
+    return ok
+
+
 def check_v103_features() -> bool:
     """Guard perilaku rilis v1.0.4 (termasuk kontrak v1.0.3) yang tidak cukup dibuktikan satu penanda file."""
     ok = True
@@ -974,8 +1125,8 @@ def check_v105_features() -> bool:
     return ok
 
 
-def check_v106_features() -> bool:
-    """Guard rilis v1.0.6: impor eksternal dihapus, lisensi/sumber decoder lengkap."""
+def check_v107_features() -> bool:
+    """Guard rilis v1.0.7: versi/penanda konsisten; kontrak v1.0.6 dipertahankan."""
     ok = True
 
     def fail(message: str):
@@ -986,7 +1137,7 @@ def check_v106_features() -> bool:
     def read(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
-    expected = "1.0.6"
+    expected = "1.0.7"
     config_version = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
                                read("app/config.py"), re.M)
     if not config_version or config_version.group(1) != expected:
@@ -1198,7 +1349,7 @@ def check_v106_features() -> bool:
         fail("THIRD-PARTY.md: baris libzmq harus menyebut MPL-2.0")
 
     if ok:
-        print("  ok       fitur rilis 1.0.6: impor dihapus, versi 1.0.6 konsisten, lisensi/sumber decoder lengkap")
+        print("  ok       fitur rilis 1.0.7: versi/penanda 1.0.7 konsisten; impor dihapus dan lisensi/sumber decoder v1.0.6 dipertahankan")
     return ok
 
 
@@ -1216,9 +1367,11 @@ def main() -> int:
     ok = check_single_workflow() and ok
     ok = check_data_update_rules() and ok
     ok = check_app_offline() and ok
+    ok = check_decoder_gain_lock() and ok
+    ok = check_event_contract() and ok
     ok = check_v103_features() and ok
     ok = check_v105_features() and ok
-    ok = check_v106_features() and ok
+    ok = check_v107_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

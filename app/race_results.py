@@ -208,18 +208,37 @@ def _best_consecutive(values, real_flags, size):
     return best
 
 
-def _inferred_status(driver, laps, live=False):
-    status = str(driver.get('result_status') or '').upper()
-    if status in ('FIN', 'DNF', 'DNS', 'DSQ', 'DNQ', 'LIVE'):
-        return status
-    started = driver.get('first_decoder_ts') is not None or bool(laps)
+def canonical_status(raw, *, started, finished=False, eligible=False,
+                     target="laps", live=False):
+    """Return the single canonical result status for a driver.
+
+    - ``DNS``: the driver never started.
+    - ``LIVE``: only while the session is still running and the driver has
+      not finished.
+    - Time-target sessions never produce ``DNF``: every starter is ``FIN``
+      when they meet the minimum real laps for the ranking, otherwise
+      ``DNQ``.  This also applies when the operator stops the session early.
+    - Lap-target sessions keep ``DNF`` for a starter without a finish.
+    - ``DSQ`` is preserved here; Event scoring folds it into ``DNQ``.
+    """
+    status = str(raw or '').upper()
+    if status == 'NC':
+        status = ''
+    if status == 'DSQ':
+        return 'DSQ'
+    if status == 'DNS':
+        return 'DNS'
     if not started:
         return '' if live else 'DNS'
-    if driver.get('finish_decoder_ts') is not None:
-        return 'FIN'
-    # A lap only proves the driver started; FIN requires a finish crossing.
-    # Live snapshots expose LIVE while the driver is still on track.
-    return 'LIVE' if live else 'DNF'
+    if live and not finished:
+        return 'LIVE'
+    if status == 'FIN' or finished:
+        return 'FIN' if eligible else 'DNQ'
+    if status == 'DNQ':
+        return 'DNQ'
+    if str(target or 'laps').lower() == 'time':
+        return 'FIN' if eligible else 'DNQ'
+    return 'DNF' if eligible else 'DNQ'
 
 
 def result_rows(drivers, cfg, live=False):
@@ -228,10 +247,15 @@ def result_rows(drivers, cfg, live=False):
     if rank not in RANK_MIN_LAPS:
         rank = 'result'
     minimum_laps = RANK_MIN_LAPS.get(rank, 1)
+    # Missing target keeps the lap-target contract (legacy tests/archives);
+    # RaceEngine always normalizes cfg with the explicit target.
+    target = str(cfg.get('target') or 'laps').lower()
     rows = []
     for i, source in enumerate(drivers):
         d = dict(source)
         laps = list(d.get('laps') or [])
+        raw_status = str(d.get('result_status') or d.get('status') or '').upper()
+        finished = d.get('finish_decoder_ts') is not None
         # RaceEngine stores only completed laps. The first grid crossing is
         # kept as a baseline and is never appended to ``laps``, so removing
         # another element here would incorrectly discard the driver's first
@@ -245,13 +269,16 @@ def result_rows(drivers, cfg, live=False):
         speeds = [p['speed_kmh'] for p in d.get('passings', []) if p.get('speed_kmh') is not None]
         race_ms = _race_time_ms(d)
         total_ms = race_ms if race_ms is not None else (sum(laps) if laps else None)
-        status = _inferred_status(d, laps, live=live)
-        started = status not in ('DNS', '') or bool(laps)
         eligible = len(real) >= minimum_laps
-        # DNQ: the driver started but does not have enough real laps for the
-        # chosen ranking. DNF with enough laps stays classified (and scores).
-        if status in ('FIN', 'DNF') and not eligible:
-            status = 'DNQ'
+        # A DNS placeholder from a time deadline has finish_decoder_ts set but
+        # no first_decoder_ts/laps, so finish_decoder_ts alone never proves a
+        # start.
+        started_evidence = (d.get('first_decoder_ts') is not None or bool(laps)
+                            or raw_status in ('FIN', 'DNF', 'DNQ', 'LIVE'))
+        status = canonical_status(raw_status, started=started_evidence,
+                                  finished=finished, eligible=eligible,
+                                  target=target, live=live)
+        started = status not in ('DNS', '') or bool(laps)
         classified = status in ('FIN', 'DNF', 'LIVE') and eligible
         d.update(no=d.get('no', i+1), n_lap=len(laps), real_laps=len(real),
                  synthetic_laps=len(laps) - len(real), lap_meta=meta,

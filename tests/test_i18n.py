@@ -272,12 +272,21 @@ class TranslationTests(unittest.TestCase):
             "Memeriksa decoder…": "Checking decoder…",
             "Memeriksa sambungan YurLaps Decoder…":
                 "Checking the YurLaps Decoder connection…",
-            "Detail teknis decoder": "Decoder technical details",
             "Perangkat decoder": "Decoder device",
-            "Waktu passing, nomor decoder, dan status teknis lain ada di "
-            "Detail teknis decoder.":
-                "Passing times, decoder numbers, and other technical status "
-                "are in Decoder technical details.",
+            "Kekuatan sinyal": "Signal strength",
+            "Noise decoder": "Decoder noise",
+            "Realtime dari status decoder": "Realtime from decoder status",
+            "Realtime dari status decoder · DC 0.05 · jitter 1.2 ms":
+                "Realtime from decoder status · DC 0.05 · jitter 1.2 ms",
+            "Menunggu status decoder": "Waiting for decoder status",
+            "Decoder dikelola otomatis oleh YurLaps.":
+                "The decoder is managed automatically by YurLaps.",
+            "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.":
+                "Decoder gain is locked at 49 dB and cannot be changed.",
+            "Decoder berhasil terhubung ke YurLaps Decoder. Kalau lap masih "
+            "belum terbaca, periksa loop dan antena.":
+                "Decoder connected to YurLaps Decoder successfully. If laps "
+                "are still not read, check the loop and antenna.",
             "Terdeteksi, belum aktif": "Detected, not active",
             "Aktif otomatis saat tersambung":
                 "Activates automatically when connected",
@@ -668,6 +677,43 @@ process.stdin.on('end', () => {
         self.assertIn([r"^([0-9]+) putaran$", "{1} laps"],
                       tables["patterns"])
 
+    def test_no_dnf_stop_and_status_help_translate(self):
+        stop_source = (
+            "Driver yang belum start menjadi DNS. Pada target waktu, starter "
+            "yang memenuhi minimum lap ranking menjadi FIN dan yang kurang "
+            "menjadi DNQ. Pada target jumlah lap, starter tanpa finish menjadi "
+            "DNF (atau DNQ bila lap kurang). Jika dibatalkan, sesi tetap "
+            "berjalan.")
+        self.assertEqual(
+            translate(stop_source, "en"),
+            "Drivers who have not started become DNS. On a time target, "
+            "starters who meet the ranking minimum laps become FIN and those "
+            "below it become DNQ. On a lap-count target, starters without a "
+            "finish become DNF (or DNQ when laps are below the minimum). If "
+            "cancelled, the session continues.")
+        help_source = (
+            "FIN: finis; pada target waktu juga starter yang memenuhi minimum "
+            "lap ranking saat sesi ditutup. LIVE: sudah start dan masih di "
+            "lintasan. DNS: tidak pernah start. DNF: khusus target jumlah lap, "
+            "sudah start tetapi tidak finis. DNQ: start tetapi lap nyata "
+            "kurang dari minimum peringkat. NC: tidak diklasifikasikan.")
+        self.assertEqual(
+            translate(help_source, "en"),
+            "FIN: has finished; on a time target, a starter who meets the "
+            "ranking minimum laps when the session closes also counts as FIN. "
+            "LIVE: has started and is still on track. DNS: never started. "
+            "DNF: lap-count targets only, started but did not finish. DNQ: "
+            "started but real laps are below the ranking minimum. NC: not "
+            "classified.")
+        bump = ("Final dijalankan dari tingkat terbawah ke A. Pemenang 2 "
+                "teratas naik ke final di atasnya dan start di belakang. DNS "
+                "dan DNQ tidak naik.")
+        self.assertEqual(
+            translate(bump, "en"),
+            "Finals run from the lowest tier up to A. The top 2 finishers "
+            "advance to the final above and start at the back. DNS and DNQ do "
+            "not advance.")
+
 
 class EnglishDomainTests(unittest.TestCase):
     def _event(self, format_data=None, *, format_name=None,
@@ -694,8 +740,6 @@ class EnglishDomainTests(unittest.TestCase):
     def test_format_summary_and_event_summary_english(self):
         expected = {
             "3q3f": "3 qualifying rounds, drop 1 → 3 final legs, drop 1",
-            "2h-final": ("2 heats (legacy), drop 1 → "
-                         "3 final legs (2 groups)"),
             "ifmar": "3 qualifying rounds, drop 1 → 3 final legs, drop 1",
             "bump-up": ("3 qualifying rounds, drop 1 → "
                         "1 final leg, bump 2"),
@@ -724,7 +768,6 @@ class EnglishDomainTests(unittest.TestCase):
     def test_event_regulations_english_default_formats(self):
         expected_formats = {
             "3q3f": "3 Qualifying + 3 Finals",
-            "2h-final": "2 Heats + Final A/B (legacy)",
             "ifmar": "IFMAR Electric — 3Q + 3 Finals",
             "bump-up": "IFMAR Bump-Up — 3Q + Tiered Finals",
         }
@@ -745,7 +788,7 @@ class EnglishDomainTests(unittest.TestCase):
                              f"Format: {expected_formats[key]}")
             self.assertEqual(overview[4], "Classes: Kelas 1")
             format_lines = sheet["sections"][1]["lines"]
-            self.assertTrue(any(line.startswith(("Qualifying: ", "Heat: "))
+            self.assertTrue(any(line.startswith("Qualifying: ")
                                 for line in format_lines), key)
             self.assertTrue(any(line.startswith(("Final: ",
                                                  "Bump-Up Final: "))

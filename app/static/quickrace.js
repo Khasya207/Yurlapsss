@@ -988,6 +988,12 @@ function signalCell(value){
     s.noise != null ? 'Noise ' + dbText(s.noise) + ' dBFS' : ''].filter(Boolean).join(' · ');
   return `<span class="signal-score ${esc(s.level)}" title="${esc(title)}">${db.source} ${dbText(db.value)} ${db.unit}</span>`;
 }
+function strengthCell(value){
+  const sig = value && typeof value.signal === 'object' && value.signal ? value.signal : {};
+  const rssi = finiteDb(sig.rssi_dbfs ?? value?.rssi);
+  if(rssi == null) return '—';
+  return `<span class="signal-score">RSSI ${dbText(rssi)} dBFS</span>`;
+}
 function noiseStability(values){
   const clean = (values || []).filter(v => Number.isFinite(Number(v))).slice(-12).map(Number);
   if(clean.length < 3) return '—';
@@ -1808,6 +1814,7 @@ $('guestForm').onsubmit=async e=>{
 
 let decOnline = false;
 let decoderBusy = false;
+let decoderNoise = null;
 let driverBusy = false;
 let driverDevice = null;
 let driverNotice = '';
@@ -1844,14 +1851,42 @@ function renderDriver(device){
     message = driverNotice;
   }
   $('driverMessage').textContent = message;
-  const service = driverDevice.service ? String(driverDevice.service) : '—';
-  $('driverService').textContent = service;
   const install = $('btnDriverInstall');
   install.hidden = !(canInstall && present && status !== 'ok');
   install.disabled = driverBusy || sedangJalan();
   install.title = canInstall ? 'Memasang driver membutuhkan izin administrator (UAC).'
                              : (driverDevice.install_reason || 'Pemasang driver tidak tersedia.');
   $('btnDriverCheck').disabled = driverBusy;
+}
+function renderDecoderNoise(){
+  const value = $('decNoise'), meta = $('decNoiseMeta');
+  if(!value) return;
+  if(!decoderNoise || decoderNoise.noise_power == null){
+    value.textContent = '—';
+    if(meta) meta.textContent = 'Menunggu status decoder';
+    return;
+  }
+  value.textContent = dbText(decoderNoise.noise_power) + ' dBFS';
+  if(meta){
+    const parts = ['Realtime dari status decoder'];
+    if(decoderNoise.dc_offset != null) parts.push('DC ' + dbText(decoderNoise.dc_offset, 2));
+    if(decoderNoise.jitter_p95_ms != null) parts.push('jitter ' + dbText(decoderNoise.jitter_p95_ms) + ' ms');
+    meta.textContent = parts.join(' · ');
+  }
+}
+function setDecoderNoise(event){
+  if(!event) return;
+  const noise = finiteDb(event.noise_power);
+  if(noise == null) return;
+  decoderNoise = {
+    noise_power: noise,
+    dc_offset: finiteDb(event.dc_offset),
+    jitter_p95_ms: finiteDb(event.jitter_p95_ms),
+    frames_received: event.frames_received ?? null,
+    frames_processed: event.frames_processed ?? null,
+    timecode: event.timecode ?? null,
+  };
+  renderDecoderNoise();
 }
 async function segarkanDecoder(){
   if(decoderBusy || driverBusy) return;
@@ -1862,14 +1897,12 @@ async function segarkanDecoder(){
     renderDriver(d.device || {});
     decOnline = !!d.online;
     $('decDev').textContent = 'YurLaps Decoder';
-    $('decSelectedSerial').textContent = d.selected_serial || 'Belum dipilih';
     const devices = d.devices || [];
     const listMarkup = devices.length ? devices.map(device => {
       const serial = device.serial || '';
       const description = device.problem || (device.active ? 'Aktif otomatis saat tersambung' : 'Terdeteksi, belum aktif');
       return `<div style="display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #e8edf2;flex-wrap:wrap">
         <div style="flex:1;min-width:180px"><b class="mono">${esc(serial || 'ID belum terbaca')}</b><small style="display:block;color:#64748b">YurLaps Decoder · ${esc(description)}</small></div>
-        <span class="note">Gain ${Number(device.gain ?? 20).toFixed(1)} dB</span>
         <button type="button" class="btn sm ${device.active ? '' : 'primary'}" data-dec-serial="${esc(serial)}" data-dec-enabled="${device.active ? 'false' : 'true'}" ${(!device.selectable && !device.active) || sedangJalan() ? 'disabled' : ''}>${device.active ? 'Nonaktifkan' : 'Aktifkan decoder'}</button>
       </div>`;
     }).join('') : '<div class="note">Belum ada YurLaps Decoder terdeteksi.</div>';
@@ -1886,48 +1919,26 @@ async function segarkanDecoder(){
     const qualityLabel = sig.label && sig.label !== '—' ? sig.label : '';
     $('decSignal').textContent = primary ? `${primary.source} ${dbText(primary.value)} ${primary.unit}` : '—';
     $('decSignalLabel').textContent = primary ? (qualityLabel || 'Nilai dB decoder') : 'Menunggu passing';
-    $('decSignalSource').textContent = sig.source === 'snr' ? 'SNR' : sig.source === 'mer' ? 'MER' : '—';
-    if($('decRssi')) $('decRssi').textContent = sig.rssi == null ? '—' : dbText(sig.rssi) + ' dBFS';
-    if($('decMer')) $('decMer').textContent = sig.mer == null ? '—' : dbText(sig.mer) + ' dB';
-    if($('decSnr')) $('decSnr').textContent = sig.snr == null ? '—' : dbText(sig.snr) + ' dB';
-    const noiseLabel = signal.noise?.label || '—';
-    const noiseStable = signal.noise?.stable || noiseStability((d.noise_history || []).map(x => x.noise));
-    $('decNoise').textContent = sig.noise == null ? '—'
-      : dbText(sig.noise) + ' dBFS' + (noiseLabel && noiseLabel !== '—' ? ' · ' + noiseLabel : '');
-    $('decNoiseStable').textContent = noiseStable;
-    const gainLabel = signal.gain?.label || '—';
-    $('decGainState').textContent = gainLabel;
-    $('gainHealth').textContent = signal.gain
-      ? gainLabel + (sig.rssi == null ? '' : ' · RSSI ' + dbText(sig.rssi) + ' dBFS')
-      : 'Menunggu passing untuk menilai gain.';
-    $('decDiagnostic').textContent = decOnline
-      ? `Menerima data passing (${d.counters.P || 0} terbaca)`
-      : manager.state === 'error' && (manager.last_error || manager.message)
-        ? (manager.last_error || manager.message)
-        : deviceSeen ? 'Decoder terdeteksi, belum ada data passing.'
-        : 'Decoder belum terhubung. Periksa sambungan USB.';
-    const g = Number(d.gain ?? 20);
-    $('decGain').textContent = g.toFixed(1) + ' dB';
-    gainTersimpan = g;
-    if(document.activeElement !== $('gainRange') && !gainSibuk){$('gainRange').value=g;$('gainVal').textContent=g.toFixed(1)+' dB';}
-    $('gainRange').disabled = sedangJalan() || !d.selected_serial;
+    const statusNoise = finiteDb(status.noise_power);
+    if(statusNoise != null){
+      decoderNoise = {
+        noise_power: statusNoise,
+        dc_offset: finiteDb(status.dc_offset),
+        jitter_p95_ms: finiteDb(status.jitter_p95_ms),
+        frames_received: status.frames_received ?? null,
+        frames_processed: status.frames_processed ?? null,
+        timecode: status.timecode ?? null,
+      };
+    }else if(!decoderNoise){
+      decoderNoise = null;
+    }
+    renderDecoderNoise();
     $('btnDecStart').disabled = sedangJalan() || !d.selected_serial;
     const passes = allPasses.slice().reverse();
     $('decLogN').textContent = passes.length + ' terakhir';
     $('decLogBody').innerHTML = passes.map(p=>`<tr><td class="mono">${esc(p.transponder_id)}</td><td class="nm">${esc(p.driver || 'Belum terdaftar')}</td>
-      <td class="num r">${signalCell(p)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Belum ada passing. Transponder yang belum terdaftar juga akan muncul di sini.</td></tr>';
-    const timingBody = $('decTimingBody');
-    if(timingBody){
-      timingBody.innerHTML = passes.map(p=>`<tr><td class="mono">${esc(p.transponder_id)}</td>
-        <td class="num r">${p.hit_count ?? '—'}</td><td class="num r">${p.pass_duration_us ?? p.dur_us ?? '—'}</td>
-        <td class="num r">${p.decoder_timecode ?? '—'}</td></tr>`).join('') ||
-        '<tr><td colspan="4" class="empty">Belum ada data waktu passing.</td></tr>';
-    }
-    const values = (d.noise_history || []).map(x=>x.noise).filter(Number.isFinite);
-    if(values.length){const low=Math.min(...values)-2, high=Math.max(...values)+2;
-      $('noiseChart').innerHTML=`<polyline fill="none" stroke="#278bc7" stroke-width="2" points="${values.map((v,i)=>`${80+i*800/Math.max(1,values.length-1)},${100-(v-low)/(high-low)*90}`).join(' ')}"/>`;
-    }else $('noiseChart').innerHTML='<text x="20" y="60" fill="#64748b">Belum ada status noise dari decoder</text>';
-  }catch(e){$('decDiagnostic').textContent=e.message;}finally{decoderBusy=false;}
+      <td class="num r">${strengthCell(p)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Belum ada passing. Transponder yang belum terdaftar juga akan muncul di sini.</td></tr>';
+  }catch(e){ /* polling error ignored; UI stays on last state */ }finally{decoderBusy=false;}
 }
 function renderDecoderLog(){segarkanDecoder();}
 function catatDecoder(){segarkanDecoder();}
@@ -1988,63 +1999,6 @@ $('btnDriverCheck').onclick = async () => {
     await segarkanDecoder();
   }
 };
-/* Gain: geser = angka di layar; lepas = konfirmasi lalu simpan.
-   Tanpa jeda/debounce: satu gerakan = satu konfirmasi (sebelumnya konfirmasi
-   bisa muncul dua kali karena nilai dikirim dari dua jalur). */
-let gainSibuk = false;
-let gainTersimpan = null;
-
-$('gainRange').oninput = e => {
-  $('gainVal').textContent = Number(e.target.value).toFixed(1) + ' dB';
-  if(gainTersimpan == null || Number(e.target.value) !== Number(gainTersimpan)){
-    $('gainStatus').textContent = 'belum disimpan';
-  }
-};
-
-$('gainRange').onchange = async e => {
-  const nilai = Number(e.target.value);
-  if(gainSibuk) return;
-  if(gainTersimpan != null && nilai === Number(gainTersimpan)){
-    if(!$('gainStatus').textContent.startsWith('disimpan')){
-      $('gainStatus').textContent = 'tidak berubah';
-    }
-    return;
-  }
-  if(sesi && sesi.status === 'live'){
-    toast('Sesi sedang berjalan — gain tidak diubah. Selesaikan sesi dulu.');
-    // kembalikan tampilan ke nilai yang benar-benar tersimpan
-    if(gainTersimpan != null){
-      $('gainRange').value = gainTersimpan;
-      $('gainVal').textContent = Number(gainTersimpan).toFixed(1) + ' dB';
-    }
-    $('gainStatus').textContent = 'tidak diubah saat sesi berjalan';
-    return;
-  }
-  const ya = await uiConfirm('Ubah gain ke ' + nilai.toFixed(1) + ' dB?\n\n'
-    + 'YurLaps Decoder akan dijalankan ulang dengan gain baru. '
-    + 'Sebaiknya lakukan saat tidak ada pembalap di lintasan.', {
-      title:'Ubah gain decoder?', okLabel:'Ubah gain'
-    });
-  if(!ya){ segarkanDecoder(); return; }
-
-  gainSibuk = true;
-  $('gainStatus').textContent = 'menyimpan…';
-  try{
-    const r = await api('/api/decoder/gain', { gain: nilai });
-    gainTersimpan = Number(r.gain == null ? nilai : r.gain);
-    $('gainStatus').textContent = r.restarted
-      ? 'disimpan · decoder dijalankan ulang'
-      : 'disimpan · decoder tidak sedang dikelola YurLaps';
-    toast(r.message || ('Gain ' + nilai.toFixed(1) + ' dB disimpan'));
-  }catch(err){
-    $('gainStatus').textContent = 'gagal disimpan';
-    gagal(err);
-  }finally{
-    gainSibuk = false;
-  }
-  setTimeout(segarkanDecoder, 1200);
-};
-
 $('btnDecStart').onclick = async () => {
   try{
     await api('/api/decoder/restart', {});
@@ -3073,7 +3027,7 @@ const EVENT_ENTRY_LABEL = {
   withdrawn:'Mundur', rejected:'Ditolak'
 };
 const EVENT_ENTRY_INACTIVE = ['withdrawn', 'rejected'];
-const EVENT_PHASE_KIND = {qualifying:'Kualifikasi', final:'Final', heat:'Heat (lama)'};
+const EVENT_PHASE_KIND = {qualifying:'Kualifikasi', final:'Final'};
 const EVENT_CLASSIFICATION_LABEL = {
   points_drop:'Poin + drop terburuk', best_result:'1 hasil terbaik'
 };
@@ -3269,7 +3223,7 @@ function eventFormatPreview(event){
   if(!classes.length)
     return '<div class="event-empty-soft">Tambahkan kelas untuk melihat perkiraan lapangan.</div>';
   const entries = eventActiveEntries(event);
-  const phases = (event.format?.phases || []).filter(phase => phase.kind !== 'heat');
+  const phases = event.format?.phases || [];
   const rows = classes.map(klass => {
     const total = entries.filter(entry =>
       String(entry.class_id) === String(klass.id)).length;
@@ -3309,7 +3263,6 @@ function eventTemplateCards(event){
   const descriptions = {
     '3q3f':'3 ronde kualifikasi + 3 leg final. Pilihan aman untuk lomba club.',
     'ifmar':'Standar IFMAR: 3 kualifikasi + 3 final, drop hasil terburuk.',
-    '2h-final':'Format lama: 2 heat + final A/B. Tetap terbaca untuk arsip.',
     'bump-up':'3 kualifikasi + final bertingkat. Dua teratas naik ke final atas.'
   };
   return Object.entries(DATA.eventFormats || {}).map(([id, fmt]) => {
@@ -4236,7 +4189,7 @@ function eventBumpControls(phase, index, lock){
       Final bertingkat (bump-up)</label>
     <p class="note">Final dijalankan dari tingkat terbawah ke A. Pemenang
       ${enabled ? count : 'N'} teratas naik ke final di atasnya dan start di
-      belakang. DNS, DNQ, dan DSQ tidak naik.</p>
+      belakang. DNS dan DNQ tidak naik.</p>
     ${enabled ? `<div class="ev-form two">
       <label class="ev-field"><span>Jumlah bump per final ${evHelp('Banyaknya driver dari final bawah yang naik ke final di atasnya. Harus lebih kecil dari max driver per final.')}</span>
         ${evNumber(`format.phases.${index}.bump_up.count`, count,
@@ -4379,9 +4332,6 @@ function eventPhaseScoring(phase, index, lock){
 }
 
 function renderEventPhase(event, phase, index, lock){
-  if(phase.kind === 'heat'){
-    return `<p class="ev-legacy-line">Format lama memakai Heat dan tidak dapat diubah. Hasil lama tetap terbaca.</p>`;
-  }
   const isFinal = phase.kind === 'final';
   const bump = isFinal && !!phase.bump_up?.enabled;
   const classification = eventClassificationMode(phase);
@@ -5166,8 +5116,7 @@ function renderEventSesi(){
         const canActivate = status === 'ready';
         const canDeactivate = status === 'active';
         const canView = ['review','saved','locked','published'].includes(status);
-        const kindLabel = stage.kind === 'qualifying' ? 'Kualifikasi'
-          : stage.kind === 'final' ? 'Final' : 'Heat';
+        const kindLabel = stage.kind === 'qualifying' ? 'Kualifikasi' : 'Final';
         const bumpers = stage.bumpers || [];
         const phase = eventPhaseById(event, stage.phase_id);
         const bump = stage.kind === 'final' && phase?.bump_up?.enabled;
@@ -5440,9 +5389,7 @@ async function saveEventDraft(silent){
     await muatEventList();
     updateEventHeader();
     renderEventTabContent();
-    if(data.schedule_cleared){
-      toast('Peserta baru masuk. Jadwal lama dikosongkan — tekan Buat jadwal untuk menyusun ulang.', 6500);
-    } else if(!silent){
+    if(!silent){
       toast('Setup Event disimpan');
     }
     return true;
@@ -6162,7 +6109,6 @@ const EVENT_TIEBREAK_HINT = {
 const EVENT_DEFAULT_TIEBREAK = {
   qualifying: ['points', 'second_points', 'third_points', 'best_round_time',
     'second_round_time', 'best_lap', 'second_best_lap', 'third_best_lap', 'seed'],
-  heat: ['points', 'wins', 'best_finish', 'best_lap', 'second_best_lap'],
   final: ['best_finish', 'best_finish_time', 'second_finish_time', 'wins', 'seed']
 };
 
@@ -6184,14 +6130,12 @@ function eventRoundCode(kind, round, group, phase){
   if(kind === 'final' && eventIsBumpUp(phase))
     return 'F' + String(group || 'A').toUpperCase();
   if(kind === 'qualifying') return 'Q' + (Number(round) || 1);
-  if(kind === 'heat') return 'H' + (Number(round) || 1);
   return 'F' + (Number(round) || 1);
 }
 function eventRoundLabel(kind, round, group, phase){
   if(kind === 'final' && eventIsBumpUp(phase))
     return 'Final ' + String(group || 'A').toUpperCase();
   if(kind === 'qualifying') return 'Kualifikasi ' + (Number(round) || 1);
-  if(kind === 'heat') return 'Heat ' + (Number(round) || 1);
   return 'Final ' + (Number(round) || 1);
 }
 function eventRankBasis(rank){
@@ -7552,17 +7496,14 @@ function eventStandingsBlockHtml(event, model, options){
   block.roundKey = activeGroup ? activeGroup.key : '';
   const finished = eventStandingsEventFinished(event);
   const timeMode = Boolean(model.timeMode || model.rules?.timeMode);
-  const title = model.kind === 'final' ? 'Klasemen Event'
-    : model.kind === 'qualifying'
-      ? (options?.primary ? 'Klasemen Kualifikasi' : 'Kualifikasi (TQ)')
-      : 'Klasemen Heat';
-  const subtitle = model.kind === 'final'
-    ? 'Urutan resmi dari hasil final, lengkap dengan rincian per ronde.'
-    : model.kind === 'qualifying'
-      ? (timeMode
-        ? `Klasifikasi 1 hasil terbaik — ${model.modeLabel}. Menentukan TQ dan grid final.`
-        : 'Urutan sementara dari poin kualifikasi. Menentukan TQ dan grid final.')
-      : 'Urutan dari hasil heat terakhir, lengkap dengan rincian per ronde.';
+  const title = model.kind === 'qualifying'
+    ? (options?.primary ? 'Klasemen Kualifikasi' : 'Kualifikasi (TQ)')
+    : 'Klasemen Event';
+  const subtitle = model.kind === 'qualifying'
+    ? (timeMode
+      ? `Klasifikasi 1 hasil terbaik — ${model.modeLabel}. Menentukan TQ dan grid final.`
+      : 'Urutan sementara dari poin kualifikasi. Menentukan TQ dan grid final.')
+    : 'Urutan resmi dari hasil final, lengkap dengan rincian per ronde.';
   const ruleChips = model.rules ? [
     model.rules.pointsText,
     timeMode ? 'Tanpa drop' : model.rules.dropText,
@@ -7662,18 +7603,15 @@ function renderEventStandings(){
   const showQualifying = !!(primary && primary.kind !== 'qualifying'
     && primary.available && qualifyingModel?.available);
   const title = !primary?.available ? 'Klasemen Event'
-    : primary.kind === 'final' ? 'Klasemen Event'
-      : primary.kind === 'qualifying' ? 'Klasemen Kualifikasi'
-        : 'Klasemen Heat';
+    : primary.kind === 'qualifying' ? 'Klasemen Kualifikasi'
+      : 'Klasemen Event';
   const subtitle = !primary?.available
     ? 'Klasemen, hasil per ronde, dan best lap valid tampil otomatis begitu sesi pertama disimpan dari aplikasi YurLaps. Tidak perlu tombol publikasi.'
     : primary.kind === 'final'
       ? 'Klasemen dihitung dari hasil final. Rincian tiap ronde dan poin ada di bawah.'
-      : primary.kind === 'qualifying'
-        ? (primary.timeMode
-          ? `Klasifikasi 1 hasil terbaik — ${primary.modeLabel}. Sementara ini urutan kualifikasi yang ditampilkan.`
-          : 'Klasemen Event tampil setelah hasil final tersedia. Sementara ini urutan kualifikasi yang ditampilkan.')
-        : 'Klasemen dihitung dari fase terakhir yang tersimpan. Rincian tiap ronde ada di bawah.';
+      : (primary.timeMode
+        ? `Klasifikasi 1 hasil terbaik — ${primary.modeLabel}. Sementara ini urutan kualifikasi yang ditampilkan.`
+        : 'Klasemen Event tampil setelah hasil final tersedia. Sementara ini urutan kualifikasi yang ditampilkan.');
   const roundCount = primary?.groups?.length || 0;
   const driverCount = primary?.matrix?.length || 0;
 
@@ -9278,6 +9216,8 @@ $('championshipSetup').addEventListener('click', handleChampionshipClick);
     if(sesi && sesi.status === 'done') raceFinishedNotice = sesi.session_id;
     if(window.YurLapsEvents && typeof window.YurLapsEvents.onRaceEvent === 'function')
       window.YurLapsEvents.onRaceEvent(applyRaceUiEvent);
+    if(window.YurLapsEvents && typeof window.YurLapsEvents.onDecoderNoise === 'function')
+      window.YurLapsEvents.onDecoderNoise(setDecoderNoise);
     await renderHistory();
     show(DATA.activeEvent ? 'quickrace' : 'practice');
     // Jangan menimpa keadaan sesi: kalau aplikasi dibuka ulang di tengah

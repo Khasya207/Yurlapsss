@@ -1,7 +1,7 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.6 (Electron)
+PAKET       : 1.0.7 (Electron)
 DIBUAT      : 2026-12-28
 PATCH       : decoder-v0.2.1-v4-lite
 
@@ -13,6 +13,35 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 1.0.7
+---------------------
+* Event hanya mengenal fase qualifying dan final. Template 2h-final dan
+  dokumen lama dengan fase heat/2h-final ditolak dengan pesan jelas (tanpa
+  migrasi/arsip). Klasifikasi kualifikasi memakai points_drop atau
+  best_result (satu hasil terbaik; mode lama best_lap/best_round
+  dinormalisasi ke best_result).
+* Publikasi hasil Event tetap manual lewat Finalisasi Event
+  (POST /api/event/publish). Proyeksi live tetap results_state="live"
+  meski semua sesi tersimpan, sampai finalisasi mengisi published_at,
+  results_state="final", status completed, dan mengunci koreksi.
+* Gain decoder dikunci 49 dB di backend; kontrol, tampilan, dan endpoint gain
+  dihapus (/api/decoder/gain -> 410; decoder_gain/gain di API -> 400). Noise
+  decoder tampil realtime dari noise_power; kolom Kekuatan sinyal pada
+  Lintasan terakhir memakai RSSI mentah (rssi_dbfs, fallback rssi).
+* Target waktu tidak pernah menghasilkan DNF: starter yang memenuhi minimum
+  lap ranking menjadi FIN, yang kurang DNQ, non-starter DNS; DNF hanya untuk
+  target jumlah lap. Status kanonik dipusatkan di
+  race_results.canonical_status(), baris DSQ/NC lama di Event dilipat ke DNQ,
+  aturan bump-up menjadi "DNS dan DNQ tidak naik".
+* Perbaikan audit: regulasi memakai nama fase terbarui, reset mereset ID
+  stage saudara, rekonsiliasi state tahan dokumen rusak, validasi laps pada
+  POST /api/event/result, validasi dokumen legacy sebelum lock, regulasi
+  bump-up ID/EN tanpa DSQ, dead toast schedule_cleared dihapus, dan
+  dokumentasi/mockup disinkronkan.
+* Versi 1.0.7; skema SQLite tetap 21 tanpa migrasi baru. Kontrak v1.0.6
+  dipertahankan: fitur impor hasil race eksternal dihapus, lisensi/sumber
+  decoder lengkap. Biner decoder tetap dari release decoder-v0.2.1.
 
 Yang berubah di 1.0.6
 ---------------------
@@ -198,34 +227,46 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.6-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-1.0.7-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-1.0.7-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.6-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-1.0.7-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-1.0.7-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-1.0.7-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
+  unzip -p yurlaps-1.0.7-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
       -> harus ADA
 
-  unzip -l yurlaps-1.0.6-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
+  unzip -l yurlaps-1.0.7-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip app/race.py | grep "def next_tick_delay"
+  unzip -p yurlaps-1.0.7-full.zip app/race.py | grep "def next_tick_delay"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+  unzip -p yurlaps-1.0.7-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.6-full.zip app/tts.py | grep "def sanitize_tts_text"
+  unzip -p yurlaps-1.0.7-full.zip app/tts.py | grep "def sanitize_tts_text"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.7-full.zip app/events.py | grep "LEGACY_HEAT_MESSAGE"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.7-full.zip app/config.py | grep "DECODER_GAIN_DB = 49.0"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.7-full.zip app/race_results.py | grep "def canonical_status"
+      -> harus ADA
+
+  unzip -p yurlaps-1.0.7-full.zip docs/EVENT-SPEC.md | grep "results_state"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

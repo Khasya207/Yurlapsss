@@ -697,7 +697,6 @@ class Engine:
                 "beep_volume": self.cfg.beep_volume,
                 "manage_decoder": self.cfg.manage_decoder,
                 "decoder_args": self.cfg.decoder_args,
-                "decoder_gain": self.cfg.decoder_gain,
                 "decoder_bias_tee": self.cfg.decoder_bias_tee,
                 "decoder_direct_sampling": self.cfg.decoder_direct_sampling,
                 "decoder_device_serial": self.cfg.decoder_device_serial,

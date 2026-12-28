@@ -285,10 +285,17 @@ EXACT = {
     # Decoder
     "Penerima lintasan": "Passing receiver",
     "Mulai ulang": "Restart",
-    "Gain": "Gain",
     "Passing diterima": "Accepted passings",
     "Noise": "Noise",
     "Kualitas sinyal": "Signal quality",
+    "Kekuatan sinyal": "Signal strength",
+    "Noise decoder": "Decoder noise",
+    "NOISE DECODER": "DECODER NOISE",
+    "Realtime dari status decoder": "Realtime from decoder status",
+    "Menunggu status decoder": "Waiting for decoder status",
+    "Menunggu status decoder.": "Waiting for decoder status.",
+    "Decoder dikelola otomatis oleh YurLaps.":
+        "The decoder is managed automatically by YurLaps.",
     "MER": "MER",
     "Sangat baik": "Excellent",
     "Baik": "Good",
@@ -300,28 +307,18 @@ EXACT = {
     "Tidak terbaca": "Unreadable",
     "Berubah": "Changing",
     "Stabil": "Stable",
-    "Clip risk": "Clipping risk",
-    "Optimal": "Optimal",
-    "Cek gain/antena": "Check gain/antenna",
-    "Cek noise": "Check noise",
     "Level": "Level",
     "tulis nama": "enter name",
     "Tersimpan": "Saved",
     "Nama": "Name",
     "Menunggu passing": "Waiting for a passing",
     "Menunggu YurLaps Decoder…": "Waiting for YurLaps Decoder…",
-    "Riwayat noise": "Noise history",
     "Status driver WinUSB": "WinUSB driver status",
     "Memeriksa driver YurLaps Decoder…": "Checking the YurLaps Decoder driver…",
     "Periksa ulang": "Check again",
     "Pasang driver": "Install driver",
     "Perangkat tersedia": "Device available",
     "Satu decoder aktif": "One decoder active",
-    "Gain penerima": "Receiver gain",
-    "Gain tuner": "Tuner gain",
-    "20.0 dB": "20.0 dB",
-    "dibaca dari pengaturan": "read from settings",
-    "Menunggu passing untuk menilai gain.": "Waiting for a passing to assess gain.",
     "Lintasan terakhir": "Latest passings",
     "Pembalap": "Driver",
     "Sinyal": "Signal",
@@ -329,7 +326,6 @@ EXACT = {
     "Passing · µs": "Passing · µs",
     "Timestamp · ms": "Timestamp · ms",
     "Perangkat": "Device",
-    "Decoder ID": "Decoder ID",
 
     # Modals: entrants, presets, save, correction
     "Peserta Quick Race": "Quick Race entrants",
@@ -470,8 +466,8 @@ EXACT = {
         "Use the same account as the YurLaps website. The password is only sent for authentication and is not stored.",
     "Login": "Sign in",
     "Stop quick race?": "Stop Quick Race?",
-    "Driver yang belum start menjadi DNS, driver yang sudah start tanpa finish menjadi DNF. Jika dibatalkan, sesi tetap berjalan.":
-        "Drivers who have not started become DNS; drivers who started but did not finish become DNF. If cancelled, the session continues.",
+    "Driver yang belum start menjadi DNS. Pada target waktu, starter yang memenuhi minimum lap ranking menjadi FIN dan yang kurang menjadi DNQ. Pada target jumlah lap, starter tanpa finish menjadi DNF (atau DNQ bila lap kurang). Jika dibatalkan, sesi tetap berjalan.":
+        "Drivers who have not started become DNS. On a time target, starters who meet the ranking minimum laps become FIN and those below it become DNQ. On a lap-count target, starters without a finish become DNF (or DNQ when laps are below the minimum). If cancelled, the session continues.",
     "Hapus lap sesi ini": "Delete this session's laps",
     "Simpan sesi": "Save session",
     "Masuk ke history & antrean sync": "Add to history & sync queue",
@@ -503,11 +499,7 @@ EXACT = {
         "No saved drivers yet. Click + Add driver, or enter a name with the pencil icon in the Practice menu.",
     "Pilih baris lalu Edit / Hapus. Nama yang disimpan langsung dipakai di Practice.":
         "Select a row, then Edit / Delete. A saved name is used immediately in Practice.",
-    "KUALITAS SINYAL": "SIGNAL QUALITY",
-    "SINYAL": "SIGNAL",
-    "GAIN TUNER": "TUNER GAIN",
-    "Lepas slider → YurLaps Decoder dijalankan ulang dengan gain baru.":
-        "Release the slider → YurLaps Decoder restarts with the new gain.",
+    "KEKUATAN SINYAL": "SIGNAL STRENGTH",
     "Log aktivitas": "Activity log",
     "ms sejak YurLaps Decoder dijalankan · 20 lintasan terakhir":
         "ms since YurLaps Decoder started · last 20 passings",
@@ -603,8 +595,8 @@ EXACT = {
     "Contoh: Jl. Gatot Subroto, Medan":
         "Example: Jl. Gatot Subroto, Medan",
     "4 tikungan, aspal": "4 corners, asphalt",
-    "FIN: sudah melewati garis finis. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: sudah start tetapi tidak finis saat race dihentikan. NC: lap nyata kurang dari minimum peringkat.":
-        "FIN: has crossed the finish line. LIVE: has started and is still on track. DNS: never started. DNF: started but did not finish when the race was stopped. NC: completed laps are below the ranking minimum.",
+    "FIN: finis; pada target waktu juga starter yang memenuhi minimum lap ranking saat sesi ditutup. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: khusus target jumlah lap, sudah start tetapi tidak finis. DNQ: start tetapi lap nyata kurang dari minimum peringkat. NC: tidak diklasifikasikan.":
+        "FIN: has finished; on a time target, a starter who meets the ranking minimum laps when the session closes also counts as FIN. LIVE: has started and is still on track. DNS: never started. DNF: lap-count targets only, started but did not finish. DNQ: started but real laps are below the ranking minimum. NC: not classified.",
     "Nama ini muncul di pemilih preset dan judul sesi.":
         "This name appears in the preset picker and the session title.",
     "Total waktu: urutan dari jumlah lap lalu total waktu race.":
@@ -901,11 +893,8 @@ EXACT = {
     "Track:": "Track:",
     "Transponder atau akun sudah dipakai peserta lokal.":
         "The transponder or account is already used by a local entrant.",
-    "Ubah gain ke": "Change gain to",
     "Urutan awal dari pendaftaran atau kualifikasi.":
         "The initial order from registration or qualifying.",
-    "Urutan dari hasil heat terakhir, lengkap dengan rincian per ronde.":
-        "The order from the latest heat results, with per-round details.",
     "Urutan kriteria saat poin sama. Kriteria pertama yang membedakan menentukan posisi.":
         "The tie-break order when points are equal. The first differing criterion sets the position.",
     "Urutan peserta ronde pertama. Tidak ada nilai awal, jadi hanya urutan pendaftaran atau acak.":
@@ -923,8 +912,6 @@ EXACT = {
     "Waktu habis": "Time is up",
     "Windows akan menampilkan dialog izin administrator (UAC). Setujui agar":
         "Windows will show an administrator permission dialog (UAC). Approve it so",
-    "YurLaps Decoder akan dijalankan ulang dengan gain baru.":
-        "YurLaps Decoder will restart with the new gain.",
     "akun belum masuk": "account not signed in",
     "belum disimpan": "not saved yet",
     "belum disinkronkan": "not synchronized yet",
@@ -933,8 +920,6 @@ EXACT = {
     "dan terkunci": "and locked",
     "dari Event?": "from the Event?",
     "dari website": "from the website",
-    "disimpan · decoder tidak sedang dikelola YurLaps":
-        "saved · the decoder is not managed by YurLaps",
     "driver dapat dipasang. Decoder akan dijeda sebentar.":
         "the driver can be installed. The decoder will pause briefly.",
     "driver teratas naik ke final di atasnya.":
@@ -985,7 +970,6 @@ EXACT = {
     'Online': 'Online',
     'Format': 'Format',
     'Speed': 'Speed',
-    'Heat': 'Heat',
     'Guest': 'Guest',
     'Default': 'Default',
     'TOTAL': 'TOTAL',
@@ -1083,13 +1067,12 @@ EXACT = {
     'Peserta final': 'Final entrants',
     'Mode klasifikasi': 'Classification mode',
     'Satu lap tercepat sah': 'One valid fastest lap',
-    'Lap tercepat dari sesi yang sah; DSQ/DNS tidak dihitung.': 'Fastest lap from a valid session; DSQ/DNS are not counted.',
+    'Lap tercepat dari sesi yang sah; DNS/DNQ tidak dihitung.': 'Fastest lap from a valid session; DNS/DNQ are not counted.',
     'Satu ronde penuh tercepat': 'One fastest complete round',
     'Ronde dengan lap terbanyak lalu total waktu tercepat; ronde tanpa waktu penuh tidak dihitung.': 'The round with the most laps, then the fastest total time; rounds without a complete time are not counted.',
     'Poin penalti': 'Penalty points',
     'Posisi terakhir': 'Last position',
     'Posisi klasemen akhir Event: poin diambil dari posisi akhir pembalap di klasemen Event memakai tabel poin kustom. Total poin akhir Event: jumlahkan poin akhir Event apa adanya.': "Final Event standings position: points come from the driver's final position in the Event standings using the custom points table. Final Event total points: sum the final Event points as they are.",
-    'Format lama memakai Heat dan tidak dapat diubah. Hasil lama tetap terbaca.': 'Legacy formats use Heat and cannot be changed. Old results remain readable.',
     'Leg final': 'Final legs',
     '· per grup': '· per group',
     'Mode 1 hasil terbaik hanya memakai satu hasil terbaik; poin dan drop diabaikan.': 'Best 1 result mode uses only one best result; points and drop are ignored.',
@@ -1280,7 +1263,7 @@ EXACT = {
     'Jeda': 'Pause',
     'Poin kecil menang.': 'Lower points win.',
     'Poin besar menang.': 'Higher points win.',
-    'Mode 1 hasil terbaik memakai satu hasil terbaik dari semua ronde kualifikasi. Lap tercepat dari sesi yang sah; DSQ/DNS tidak dihitung. Poin ronde dan drop tidak dipakai; pengaturan poin di bawah tetap tersimpan untuk mode Poin + drop terburuk.': 'Best 1 result mode uses one best result from all qualifying rounds. Fastest lap from a valid session; DSQ/DNS are not counted. Round points and drop are not used; the points settings below stay stored for Points + worst drop mode.',
+    'Mode 1 hasil terbaik memakai satu hasil terbaik dari semua ronde kualifikasi. Lap tercepat dari sesi yang sah; DNS/DNQ tidak dihitung. Poin ronde dan drop tidak dipakai; pengaturan poin di bawah tetap tersimpan untuk mode Poin + drop terburuk.': 'Best 1 result mode uses one best result from all qualifying rounds. Fastest lap from a valid session; DNS/DNQ are not counted. Round points and drop are not used; the points settings below stay stored for Points + worst drop mode.',
     'Mode 1 hasil terbaik memakai satu hasil terbaik dari semua ronde kualifikasi. Ronde dengan lap terbanyak lalu total waktu tercepat; ronde tanpa waktu penuh tidak dihitung. Poin ronde dan drop tidak dipakai; pengaturan poin di bawah tetap tersimpan untuk mode Poin + drop terburuk.': 'Best 1 result mode uses one best result from all qualifying rounds. Fastest full round with the most laps, then fastest total time; rounds without a full time are not counted. Round points and drop are not used; the points settings below stay stored for Points + worst drop mode.',
 
     # Supertonic, Decoder, Event Sesi, and tie-break coverage
@@ -1305,17 +1288,11 @@ EXACT = {
     'Pria 3': 'Male 3',
     'Pria 4': 'Male 4',
     'Pria 5': 'Male 5',
-    'Detail teknis decoder': 'Decoder technical details',
-    'Sumber sinyal': 'Signal source',
     'Sumber': 'Source',
-    'Layanan driver': 'Driver service',
-    'Waktu passing terakhir': 'Last passing time',
     'Memeriksa decoder…': 'Checking decoder…',
     'Memeriksa sambungan YurLaps Decoder…': 'Checking the YurLaps Decoder connection…',
     'Perangkat decoder': 'Decoder device',
     'Pilih satu decoder aktif': 'Select one active decoder',
-    'Waktu passing, nomor decoder, dan status teknis lain ada di Detail teknis decoder.': 'Passing times, decoder numbers, and other technical status are in Decoder technical details.',
-    'Status data': 'Data status',
     'Status decoder belum dapat dipastikan': 'Decoder status cannot be determined yet',
     'Periksa sambungan YurLaps Decoder lalu coba lagi.': 'Check the YurLaps Decoder connection and try again.',
     'Decoder siap dipakai': 'Decoder is ready to use',

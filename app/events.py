@@ -18,15 +18,18 @@ from typing import Any, Optional
 from .race_config import RANK_ALIASES, RANK_MIN_LAPS
 from .race_results import SYNTHETIC_SOURCES
 
-PHASE_KINDS = ("qualifying", "heat", "final")  # heat kept for legacy documents
-ACTIVE_PHASE_KINDS = ("qualifying", "final")
+PHASE_KINDS = ("qualifying", "final")
+ACTIVE_PHASE_KINDS = PHASE_KINDS
+LEGACY_HEAT_MESSAGE = (
+    "Format lama dengan heat / 2h-final tidak didukung lagi. "
+    "Event hanya mengenal fase Kualifikasi dan Final.")
 EVENT_STATUSES = ("draft", "registration", "registration_closed", "scheduled",
                   "paused", "running", "completed")
 ENTRY_STATUSES = ("registered", "approved", "checked_in", "withdrawn",
                   "rejected")
 INACTIVE_ENTRY_STATUSES = ("withdrawn", "rejected")
 SAVED_STAGE_STATUSES = ("saved", "locked", "published")
-PHASE_PREFIX = {"qualifying": "Q", "heat": "H", "final": "F"}
+PHASE_PREFIX = {"qualifying": "Q", "final": "F"}
 CLASSIFICATION_MODES = ("points_drop", "best_result")
 LEGACY_CLASSIFICATION_MODES = {"best_lap": "best", "best_round": "result"}
 CLASSIFICATION_LABELS = {
@@ -37,8 +40,6 @@ TIEBREAK_OPTIONS = {
     "qualifying": ["points", "second_points", "third_points",
                    "best_round_time", "second_round_time", "best_lap",
                    "second_best_lap", "third_best_lap", "seed"],
-    "heat": ["points", "wins", "best_finish", "best_lap", "second_best_lap",
-             "seed"],
     "final": ["best_finish", "best_finish_time", "second_finish_time",
               "wins", "best_lap", "second_best_lap", "seed"],
 }
@@ -104,7 +105,6 @@ DEFAULT_TIEBREAK = {
     "qualifying": ["points", "second_points", "third_points",
                    "best_round_time", "second_round_time", "best_lap",
                    "second_best_lap", "third_best_lap", "seed"],
-    "heat": ["points", "wins", "best_finish", "best_lap", "second_best_lap"],
     "final": ["best_finish", "best_finish_time", "second_finish_time",
               "wins", "seed"],
 }
@@ -219,13 +219,15 @@ def _points_table(value):
 
 def _default_phase(kind: str, index: int) -> dict:
     kind = kind.lower()
+    if kind == "heat":
+        raise EventError(LEGACY_HEAT_MESSAGE)
     if kind not in PHASE_KINDS:
         raise EventError("Jenis fase harus kualifikasi atau final")
     is_final = kind == "final"
-    sessions = 3 if kind in ("qualifying", "final") else 2
+    sessions = 3
     return {
         "id": kind,
-        "name": {"qualifying": "Kualifikasi", "heat": "Heat", "final": "Final"}[kind],
+        "name": {"qualifying": "Kualifikasi", "final": "Final"}[kind],
         "kind": kind,
         "enabled": True,
         "sessions": sessions,
@@ -254,7 +256,7 @@ def _default_phase(kind: str, index: int) -> dict:
             "max": 10 if is_final else 8,
             "count": None,
             "distribution": "block" if is_final else "snake",
-            "sizing": "even" if kind == "heat" else "fill",
+            "sizing": "fill",
             "reseed": "all" if kind == "qualifying" else "none",
             "reseed_scope": "round",
             "reseed_format": "snake" if kind == "qualifying" else "rank",
@@ -284,22 +286,6 @@ def _default_3q3f() -> dict:
         "name": "3 Kualifikasi + 3 Final",
         "version": 2,
         "phases": [qualifying, final],
-    }
-
-
-def _default_2h_final() -> dict:
-    """Legacy heat format, kept so old Events still open read-only."""
-    heat = _default_phase("heat", 0)
-    heat["sessions"] = 2
-    heat["advance"] = {"mode": "top_n_plus_fastest", "top_n": 4, "fastest": 4}
-    final = _default_phase("final", 1)
-    final["groups"]["count"] = 2
-    final["drop"]["worst"] = 0
-    return {
-        "id": "2h-final",
-        "name": "2 Heat + Final A/B (lama)",
-        "version": 2,
-        "phases": [heat, final],
     }
 
 
@@ -421,7 +407,6 @@ def _default_ifmar() -> dict:
 
 DEFAULT_FORMATS = {
     "3q3f": _default_3q3f,
-    "2h-final": _default_2h_final,
     "ifmar": _default_ifmar,
     "bump-up": _default_bump_up,
 }
@@ -434,6 +419,8 @@ def default_formats() -> dict:
 
 def default_format(key: str = "3q3f") -> dict:
     key = str(key or "3q3f").lower()
+    if key == "2h-final":
+        raise EventError(LEGACY_HEAT_MESSAGE)
     if key not in DEFAULT_FORMATS:
         raise EventError("Format default tidak dikenal")
     return normalize_format(DEFAULT_FORMATS[key]())
@@ -443,8 +430,10 @@ def _normalize_phase(raw: dict, index: int) -> dict:
     if not isinstance(raw, dict):
         raise EventError("Fase harus berupa objek")
     kind = str(raw.get("kind") or "").strip().lower()
+    if kind == "heat":
+        raise EventError(LEGACY_HEAT_MESSAGE)
     if kind not in PHASE_KINDS:
-        raise EventError("Jenis fase harus kualifikasi, heat, atau final")
+        raise EventError("Jenis fase harus kualifikasi atau final")
     base = _default_phase(kind, index)
     phase = _copy(base)
     phase["id"] = _text(raw.get("id") or kind, "ID fase", maxlen=40)
@@ -532,8 +521,8 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         classification_mode = "best_result"
     if classification_mode not in CLASSIFICATION_MODES:
         raise EventError("Mode klasifikasi tidak dikenal")
-    # Only qualification has a selectable classification mode. Finals and
-    # legacy heats always use points with drop.
+    # Only qualification has a selectable classification mode. Finals always
+    # use points with drop.
     if kind != "qualifying":
         classification_mode = "points_drop"
     phase["classification"] = {"mode": classification_mode}
@@ -566,10 +555,8 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         distribution = "block"
     sizing_raw = groups_raw.get("sizing")
     if sizing_raw in (None, ""):
-        # Old documents keep the layout they already used: qualification and
-        # finals fill the first group, while legacy heats stay balanced.
-        sizing = ("fill" if kind in ("qualifying", "final")
-                  or distribution == "block" else "even")
+        # Qualification and finals fill the first group by default.
+        sizing = "fill"
     else:
         sizing = str(sizing_raw).lower()
         if sizing not in GROUP_SIZING:
@@ -733,9 +720,17 @@ def normalize_format(data: Any = None) -> dict:
     if data in (None, ""):
         data = "ifmar"
     if isinstance(data, str):
+        if str(data).strip().lower() == "2h-final":
+            raise EventError(LEGACY_HEAT_MESSAGE)
         data = default_format(data)
     if not isinstance(data, dict):
         raise EventError("Format harus objek atau nama template")
+    if str(data.get("id") or "").strip().lower() == "2h-final":
+        raise EventError(LEGACY_HEAT_MESSAGE)
+    if any(isinstance(phase, dict)
+           and str(phase.get("kind") or "").strip().lower() == "heat"
+           for phase in (data.get("phases") or [])):
+        raise EventError(LEGACY_HEAT_MESSAGE)
     raw = _copy(data)
     name = _text(raw.get("name") or "Format Lomba", "Nama format", maxlen=100)
     phases_raw = raw.get("phases")
@@ -834,9 +829,6 @@ def format_summary(data: Any, language: str = "id") -> str:
                 label = f"{sessions} ronde kualifikasi"
                 if mode == "best_result":
                     label += f" (1 hasil terbaik · {rank_label(phase['rank'])})"
-        elif phase["kind"] == "heat":
-            label = (f"{sessions} heat" + ("" if sessions == 1 else "s")
-                     + " (legacy)") if english else f"{sessions} heat (lama)"
         else:
             if english:
                 label = (f"{sessions} final "
@@ -916,9 +908,6 @@ def event_regulations(event: dict, language: str = "id") -> dict:
                          + ("round" if sessions == 1 else "rounds"))
             else:
                 label = f"{phase_name}: {sessions} ronde kualifikasi"
-        elif phase["kind"] == "heat":
-            label = (f"{phase_name}: {sessions} heat (legacy format)" if en
-                     else f"{phase_name}: {sessions} heat (format lama)")
         else:
             if en:
                 label = (f"{phase_name}: {sessions} final "
@@ -1094,8 +1083,9 @@ def event_regulations(event: dict, language: str = "id") -> dict:
             (f"{name}: {len(ids)} entrant" + ("" if len(ids) == 1 else "s")
              + ".") if en else f"{name}: {len(ids)} peserta.")
         for phase in phases:
-            if phase["kind"] == "heat":
-                continue
+            phase_name = str(phase.get("name") or "")
+            if en:
+                phase_name = translate(phase_name, "en")
             groups_cfg = phase["groups"]
             if phase["kind"] == "final" and bump_up_enabled(phase):
                 bump = int((phase.get("bump_up") or {}).get("count") or 0)
@@ -1157,6 +1147,9 @@ def event_regulations(event: dict, language: str = "id") -> dict:
     if bump_phases:
         bump_rules = []
         for phase in bump_phases:
+            phase_name = str(phase.get("name") or "")
+            if en:
+                phase_name = translate(phase_name, "en")
             bump = int((phase.get("bump_up") or {}).get("count") or 0)
             bump_rules.append(
                 f"{phase_name}: the top {bump} drivers from each final "
@@ -1167,7 +1160,7 @@ def event_regulations(event: dict, language: str = "id") -> dict:
             bump_rules.extend([
                 "Finals run from the lowest tier up to A. A higher final only "
                 "becomes ready after the lower final's result is saved.",
-                "Only FIN and DNF statuses can advance. DNS, DNQ, and DSQ do "
+                "Only FIN and DNF statuses can advance. DNS and DNQ do "
                 "not advance.",
                 "Bump-up drivers start behind direct finalists; direct "
                 "finalists keep their qualifying order.",
@@ -1179,7 +1172,7 @@ def event_regulations(event: dict, language: str = "id") -> dict:
             bump_rules.extend([
                 "Final dijalankan dari tingkat terbawah ke A. Final di atas baru "
                 "siap setelah hasil final bawahnya disimpan.",
-                "Hanya status FIN dan DNF yang dapat naik. DNS, DNQ, dan DSQ tidak naik.",
+                "Hanya status FIN dan DNF yang dapat naik. DNS dan DNQ tidak naik.",
                 "Pembalap bump start di belakang pembalap langsung; urutan pembalap "
                 "langsung tetap mengikuti klasemen kualifikasi.",
                 "Klasemen akhir: seluruh finalis A, lalu non-bumper B, lalu "
@@ -2050,7 +2043,7 @@ def _advance_selection(phase_stages: list, results_by_stage: dict,
 
     ``None`` means the phase is manual and the next phase must be seeded by
     the operator.  ``top_n_plus_fastest`` reads the last round's groups so a
-    club can take the top N from each heat plus fastest non-qualifiers.
+    club can take the top N from each group plus fastest non-qualifiers.
     """
     advance = phase.get("advance") or {"mode": "all"}
     mode = str(advance.get("mode") or "all").lower()
@@ -2541,9 +2534,9 @@ def can_edit_stage_entries(event: dict, event_stage: dict, *,
     """Guard manual participant edits.
 
     Manual seeding is only available for qualification rounds before the race
-    starts.  Finals always come from advancement, and legacy heats are not
-    manually editable.  Every driver may appear in only one group per round;
-    the API enforces that invariant when entries are moved between groups.
+    starts.  Finals always come from advancement.  Every driver may appear in
+    only one group per round; the API enforces that invariant when entries are
+    moved between groups.
     """
     if event_read_only(event):
         return False, "Event sudah dipublikasikan atau final"
@@ -2791,17 +2784,12 @@ def reset_stage(event: dict, stage_id: str, *, force: bool = False) -> dict:
     return event
 
 
-def _clear_later_stages(event: dict, stage: dict, *,
-                        include_siblings: bool = False) -> None:
-    """Clear unstarted later sessions of the same class.
-
-    Later rounds and phases were seeded from this result; keeping their stale
-    entrants after a reset would make a re-run use the old classification.
-    Group siblings in the same round stay untouched unless a forced reset
-    explicitly clears the whole round.
-    """
+def _later_stages_to_clear(event: dict, stage: dict, *,
+                           include_siblings: bool = False) -> list:
+    """Stages that ``_clear_later_stages`` clears for ``stage``."""
     order = _stage_order(event, stage)
     class_id = str(stage.get("class_id") or "")
+    targets = []
     for item in (event.get("stages") or []):
         if str(item.get("class_id") or "") != class_id:
             continue
@@ -2812,6 +2800,40 @@ def _clear_later_stages(event: dict, stage: dict, *,
             continue
         if _stage_started(item) and not include_siblings:
             continue
+        targets.append((item, item_order))
+    return targets
+
+
+def reset_clears_stage_ids(event: dict, stage_id: str, *,
+                           force: bool = False) -> list:
+    """Stage IDs whose saved result rows a reset discards.
+
+    Mirrors the mutations performed by :func:`reset_stage` so API callers
+    delete exactly the stored results that belong to the cleared stages.
+    """
+    stage = find_stage(event, stage_id)
+    ids = [str(stage.get("id"))]
+    phase = phase_for_stage(event, stage)
+    if bump_up_enabled(phase):
+        return ids
+    ids.extend(
+        str(item.get("id")) for item, _order in
+        _later_stages_to_clear(event, stage, include_siblings=force))
+    return ids
+
+
+def _clear_later_stages(event: dict, stage: dict, *,
+                        include_siblings: bool = False) -> None:
+    """Clear unstarted later sessions of the same class.
+
+    Later rounds and phases were seeded from this result; keeping their stale
+    entrants after a reset would make a re-run use the old classification.
+    Group siblings in the same round stay untouched unless a forced reset
+    explicitly clears the whole round.
+    """
+    order = _stage_order(event, stage)
+    for item, item_order in _later_stages_to_clear(
+            event, stage, include_siblings=include_siblings):
         _clear_stage(item, clear_entries=item_order > order)
 
 
@@ -3229,27 +3251,39 @@ def _row_status(row: dict, phase: dict) -> str:
     """Infer FIN/DNF/DNQ/DNS for an Event result row.
 
     DNS means the driver never started.  DNQ means the driver started but did
-    not complete enough laps for the selected ranking.  DSQ was removed from
-    the Event contract; legacy rows are folded into DNQ so old Events still
-    open and score consistently.
+    not complete enough laps for the selected ranking.  A time-target Event
+    phase never produces DNF (including an operator stop), so a starter is FIN
+    when they meet the minimum laps and DNQ otherwise.  A lap-target phase
+    keeps DNF for a starter without a finish.  DSQ was removed from the Event
+    contract; legacy rows are folded into DNQ so old Events still open and
+    score consistently.
     """
+    from .race_results import canonical_status
     raw = str(row.get("status") or row.get("result_status") or "").upper()
     if raw in ("NC", "DSQ"):
-        raw = "DNQ"
+        return "DNQ"
     if raw == "DNS":
+        return "DNS"
+    laps = int(row.get("laps") or row.get("n_lap") or 0)
+    started = (bool(laps)
+               or row.get("best_ms") not in (None, "")
+               or row.get("total_ms") not in (None, "")
+               or raw in ("FIN", "DNF", "DNQ", "LIVE"))
+    if not started:
         return "DNS"
     if raw == "DNQ":
         return "DNQ"
-    laps = int(row.get("laps") or row.get("n_lap") or 0)
-    started = bool(laps) or row.get("best_ms") not in (None, "") \
-        or row.get("total_ms") not in (None, "")
-    if not started:
-        return "DNS"
-    if laps < _minimum_laps(phase):
-        return "DNQ"
-    if raw == "DNF":
-        return "DNF"
-    return "FIN"
+    target = str(phase.get("target") or "time").lower()
+    eligible = laps >= _minimum_laps(phase)
+    if target == "time":
+        # Re-derive from actual laps: old archives may still say DNF/LIVE.
+        return "FIN" if eligible else "DNQ"
+    if raw in ("DNF", "LIVE"):
+        return "DNF" if eligible else "DNQ"
+    # FIN (or a legacy row without status) means the finish was recorded.
+    return canonical_status(raw or "FIN", started=True,
+                            finished=raw in ("FIN", ""), eligible=eligible,
+                            target="laps", live=False)
 
 
 def _row_laps(row: dict) -> int:
@@ -3400,7 +3434,7 @@ def score_round(phase_stages: list, results_by_stage: dict, phase: dict,
                 stage, results_by_stage.get(str(stage.get("id"))) or [], phase)
             for stage in phase_stages
         }
-    if phase.get("kind") in ("qualifying", "heat"):
+    if phase.get("kind") == "qualifying":
         return _combined_round_points(phase_stages, results_by_stage, phase,
                                       roster=roster)
     sizes = {str(stage.get("group") or "A"): len(stage.get("entry_ids") or [])
@@ -3417,7 +3451,7 @@ def stage_points(stage: dict, rows: list, phase: dict, *,
                  group_sizes: Optional[dict] = None,
                  round_stages: Optional[list] = None) -> list:
     """Assign points to one stage's result rows."""
-    if round_stages and phase.get("kind") in ("qualifying", "heat"):
+    if round_stages and phase.get("kind") == "qualifying":
         results = {}
         for item in round_stages:
             if isinstance(item, dict) and "stage" in item:
@@ -3731,7 +3765,7 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
             str(stage.get("group") or "A")] = len(stage.get("entry_ids") or [])
 
     scored_by_stage = {}
-    if kind in ("qualifying", "heat"):
+    if kind == "qualifying":
         rounds = sorted({int(stage.get("round") or 0) for stage in phase_stages})
         for round_no in rounds:
             round_stages = [stage for stage in phase_stages

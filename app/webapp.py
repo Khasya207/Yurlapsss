@@ -425,6 +425,17 @@ class AppContext:
                 if previous_event:
                     previous_event(event)
                 return
+            if event.get("kind") == "noise":
+                self.bus.publish({
+                    "kind": "decoder_noise",
+                    "at": time.time(),
+                    "noise_power": event.get("noise_power"),
+                    "dc_offset": event.get("dc_offset"),
+                    "frames_received": event.get("frames_received"),
+                    "frames_processed": event.get("frames_processed"),
+                    "jitter_p95_ms": event.get("jitter_p95_ms"),
+                    "timecode": event.get("timecode"),
+                })
             # All paths acquire club before practice, including account
             # switches. This keeps callbacks from saving into the next club.
             with self._club_lock:
@@ -628,22 +639,27 @@ class AppContext:
         a previous process cannot be resumed.  Return it to ``ready`` and let
         the normal readiness promotion reopen the next valid session.
         """
-        from .events import promote_ready_stages, refresh_event_status
+        from .events import EventError, promote_ready_stages, refresh_event_status
         for event in self.club.events(archived=False):
-            changed = False
-            for stage in event.get("stages") or []:
-                status = str(stage.get("status") or "")
-                if (status in ("live", "active")
-                        or (status == "review" and not stage.get("result_id"))):
-                    stage["status"] = "ready"
-                    stage["active_at"] = None
-                    stage["race_started_at"] = None
-                    changed = True
-            if not changed:
+            try:
+                changed = False
+                for stage in event.get("stages") or []:
+                    status = str(stage.get("status") or "")
+                    if (status in ("live", "active")
+                            or (status == "review" and not stage.get("result_id"))):
+                        stage["status"] = "ready"
+                        stage["active_at"] = None
+                        stage["race_started_at"] = None
+                        changed = True
+                if not changed:
+                    continue
+                promote_ready_stages(event)
+                refresh_event_status(event)
+                self.club.save_event(event)
+            except (EventError, ValueError, TypeError):
+                # A damaged or legacy Event must not block reconciling the
+                # other Events stored in the same club database.
                 continue
-            promote_ready_stages(event)
-            refresh_event_status(event)
-            self.club.save_event(event)
 
 
 def _event_ms(value):
@@ -747,19 +763,18 @@ def _event_entry_for_transponder(store, event: dict, transponder) -> str:
 
 
 def _event_rows_from_race(event: dict, stage: dict, snapshot: dict) -> list:
+    from .events import _row_status as event_row_status, phase_for_stage
     allowed = {str(value) for value in (stage.get("entry_ids") or [])}
+    phase = phase_for_stage(event, stage)
     rows = []
     for index, driver in enumerate(snapshot.get("klasemen") or [], 1):
         entry_id = _event_entry_for_driver(event, driver)
         if entry_id not in allowed:
             continue
-        status = str(driver.get("result_status") or "").upper()
-        if not status:
-            status = "FIN" if driver.get("finish_decoder_ts") is not None else "DNF"
-        rows.append({
+        row = {
             "entry_id": entry_id,
             "position": driver.get("pos") or index,
-            "status": status,
+            "status": str(driver.get("result_status") or "").upper(),
             "best_ms": _event_ms(driver.get("best_ms")),
             "total_ms": _event_ms(driver.get("total_ms")),
             "laps": int(driver.get("n_lap") or 0),
@@ -767,7 +782,10 @@ def _event_rows_from_race(event: dict, stage: dict, snapshot: dict) -> list:
             "top5_ms": _event_ms(driver.get("top5_ms")),
             "consecutive_ms": _event_ms(driver.get("consecutive_ms")),
             "consecutive5_ms": _event_ms(driver.get("consecutive5_ms")),
-        })
+        }
+        # Event phase contract: DSQ folds into DNQ and time target has no DNF.
+        row["status"] = event_row_status(row, phase)
+        rows.append(row)
     return rows
 
 
@@ -799,10 +817,15 @@ def _event_laps_from_race(event: dict, stage: dict, snapshot: dict,
 
 
 def _event_state(store, event_id: str):
-    from .events import EventError, event_standings, qualifying_standings
+    from .events import (EventError, event_standings, normalize_format,
+                         qualifying_standings)
     event = store.event(event_id)
     if not event:
         raise ValueError("Event tidak ditemukan")
+    # Stored documents are validated on read.  Legacy heat / 2h-final Events
+    # are rejected with a clear message instead of being migrated or opened
+    # read-only.
+    normalize_format(event.get("format"))
     results = store.event_stage_results(event_id)
     by_stage = {str(result.get("stage_id")): result.get("rows") or []
                 for result in results}
@@ -1004,6 +1027,13 @@ def make_handler(ctx: AppContext):
             self._send(204, b"", "text/plain")
 
         def do_GET(self):
+            from .events import EventError
+            try:
+                return self._do_GET()
+            except EventError as exc:
+                return self._err(400, str(exc))
+
+        def _do_GET(self):
             if not self._host_ok():
                 return self._err(403, "Host tidak diizinkan")
             parsed = urlparse(self.path)
@@ -1071,7 +1101,6 @@ def make_handler(ctx: AppContext):
                          if m.get("status") == "active" for tp in m["transponder"]}
                 snap["decoder"]["passes"] = [dict(p, driver=names.get(p["transponder_id"], p.get("driver", "")))
                                               for p in snap["decoder"]["passes"]]
-                snap["decoder"]["gain"] = cfg.decoder_gain
                 snap["decoder"]["name"] = "YurLaps Decoder"
                 snap["decoder"]["selected_serial"] = cfg.decoder_device_serial
                 visible_devices = list(snap["decoder"].get("device", {}).get("devices", []))
@@ -1083,8 +1112,7 @@ def make_handler(ctx: AppContext):
                                             "present": False,
                                             "problem": "Tersimpan · menunggu perangkat terdeteksi"})
                 snap["decoder"]["devices"] = [
-                    dict(device, gain=(cfg.decoder_devices.get(device["serial"], {})
-                                       .get("gain", cfg.decoder_gain)),
+                    dict(device,
                          active=device["serial"] == cfg.decoder_device_serial and
                                 bool(cfg.decoder_devices.get(device["serial"], {}).get("enabled")))
                     for device in visible_devices]
@@ -1104,7 +1132,6 @@ def make_handler(ctx: AppContext):
                 return self._json({
                     "ok": True, "device": payload,
                     "decoder_args": cfg.effective_decoder_args(),
-                    "decoder_gain": cfg.decoder_gain,
                     "can_install": payload["can_install"],
                     "install_reason": payload["install_reason"],
                     "help": windows_driver_help(),
@@ -1307,12 +1334,15 @@ def make_handler(ctx: AppContext):
                 })
 
             if path == "/api/event":
+                from .events import EventError
                 event_id = (qs.get("id") or [""])[0]
                 if not event_id:
                     return self._err(400, "id Event wajib diisi")
                 try:
                     event, results, _, standings, qualifying = _event_state(
                         ctx.club, event_id)
+                except EventError as exc:
+                    return self._err(400, str(exc))
                 except ValueError as exc:
                     return self._err(404, str(exc))
                 except Exception as exc:
@@ -1404,7 +1434,10 @@ def make_handler(ctx: AppContext):
                 payload = {"ok": True, "laps": laps}
                 if (str(stage.get("status")) in SAVED_STAGE_STATUSES
                         and ctx.club.event_stage_result(event_id, stage_id)):
-                    payload.update(stage_lap_board(ctx.club, event, stage))
+                    try:
+                        payload.update(stage_lap_board(ctx.club, event, stage))
+                    except EventError as exc:
+                        return self._err(400, str(exc))
                 else:
                     payload.update({"board": [], "warnings": [],
                                     "can_correct": False, "can_undo": False,
@@ -1434,6 +1467,13 @@ def make_handler(ctx: AppContext):
             return self._err(404, "Tidak ditemukan")
 
         def do_POST(self):
+            from .events import EventError
+            try:
+                return self._do_POST()
+            except EventError as exc:
+                return self._err(400, str(exc))
+
+        def _do_POST(self):
             if not self._host_ok():
                 return self._err(403, "Host tidak diizinkan")
             parsed = urlparse(self.path)
@@ -1628,8 +1668,8 @@ def make_handler(ctx: AppContext):
 
             if path == "/api/event/save":
                 from .events import (EventError, advance_phase, normalize_event,
-                                     promote_ready_stages, refresh_event_status,
-                                     SAVED_STAGE_STATUSES)
+                                     normalize_format, promote_ready_stages,
+                                     refresh_event_status, SAVED_STAGE_STATUSES)
                 payload = data.get("event") if isinstance(data.get("event"), dict) else data
                 if not isinstance(payload, dict):
                     return self._err(400, "Dokumen Event harus objek")
@@ -1637,6 +1677,14 @@ def make_handler(ctx: AppContext):
                 if not payload.get("id"):
                     payload["id"] = str(uuid.uuid4())
                 existing = ctx.club.event(payload["id"])
+                # Legacy heat / 2h-final documents must be rejected with the
+                # legacy message even when they are already locked.
+                try:
+                    if existing is not None:
+                        normalize_format(existing.get("format"))
+                    normalize_format(payload.get("format"))
+                except EventError as exc:
+                    return self._err(400, str(exc))
                 if _event_locked(existing):
                     return self._err(409, _event_lock_message(existing))
                 active_event = getattr(ctx, "active_event", None) or {}
@@ -2949,6 +2997,17 @@ def make_handler(ctx: AppContext):
                 rows = data.get("rows")
                 laps = data.get("laps")
                 track_id = data.get("track_id") or (event.get("track") or {}).get("local_id")
+                allowed = {str(value) for value in (stage.get("entry_ids") or [])}
+                if laps is not None:
+                    if not isinstance(laps, list):
+                        return self._err(400, "Lap sesi harus berupa daftar")
+                    for lap in laps:
+                        if not isinstance(lap, dict):
+                            return self._err(400, "Lap sesi harus berupa objek")
+                        lap_entry = str(lap.get("entry_id") or lap.get("uid") or "")
+                        if lap_entry not in allowed:
+                            return self._err(
+                                400, "Peserta lap bukan bagian dari sesi ini")
                 if rows is None:
                     if not active_match or ctx.race.status == "idle":
                         return self._err(409, "Tidak ada sesi timing untuk sesi ini")
@@ -2962,7 +3021,6 @@ def make_handler(ctx: AppContext):
                         laps = _event_laps_from_race(event, stage, snap, track_id)
                 if not isinstance(rows, list) or not rows:
                     return self._err(400, "Hasil sesi belum memiliki peserta")
-                allowed = {str(value) for value in (stage.get("entry_ids") or [])}
                 normalized = []
                 seen_entries = set()
                 for index, row in enumerate(rows):
@@ -3148,7 +3206,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/event/reset":
                 from .events import (EventError, find_stage,
                                      promote_ready_stages, refresh_event_status,
-                                     reset_stage)
+                                     reset_clears_stage_ids, reset_stage)
                 event_id = str(data.get("event_id") or data.get("id") or "")
                 stage_id = str(data.get("stage_id") or "")
                 if not event_id or not stage_id:
@@ -3167,17 +3225,14 @@ def make_handler(ctx: AppContext):
                     return self._err(404, "Event tidak ditemukan")
                 if _event_locked(event):
                     return self._err(409, _event_lock_message(event))
+                force = bool(data.get("force"))
                 try:
-                    stage = find_stage(event, stage_id)
-                    later = [str(item.get("id")) for item in (event.get("stages") or [])
-                             if str(item.get("class_id") or "")
-                             == str(stage.get("class_id") or "")
-                             and int(item.get("sequence") or 0)
-                             > int(stage.get("sequence") or 0)]
-                    reset_stage(event, stage_id, force=bool(data.get("force")))
+                    cleared = reset_clears_stage_ids(event, stage_id,
+                                                     force=force)
+                    reset_stage(event, stage_id, force=force)
                 except EventError as exc:
                     return self._err(409, str(exc))
-                for current in [stage_id] + later:
+                for current in cleared:
                     ctx.club.delete_event_stage_result(event_id, current)
                 promote_ready_stages(event)
                 refresh_event_status(event)
@@ -3444,6 +3499,8 @@ def make_handler(ctx: AppContext):
                 return self._json({"ok": True, "state": engine.snapshot()})
 
             if path == "/api/settings":
+                if any(k in data for k in ("decoder_gain", "gain")):
+                    return self._err(400, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
                 if ctx.race.status in ("live", "countdown", "paused") and any(k.startswith("decoder_") or k in ("manage_decoder", "zmq_endpoint") for k in data):
                     return self._err(409, "Pengaturan decoder terkunci selama sesi berjalan")
                 from . import tts as tts_engine
@@ -3465,7 +3522,7 @@ def make_handler(ctx: AppContext):
                     "tts_language": str, "beep_duration_ms": int,
                     "manage_decoder": bool, "decoder_exe": str,
                     "decoder_args": str, "decoder_auto_download": bool,
-                    "decoder_gain": float, "decoder_bias_tee": bool,
+                    "decoder_bias_tee": bool,
                     "decoder_direct_sampling": bool, "decoder_device_serial": str,
                     "decoder_use_system_clock": bool, "decoder_monitor": bool,
                     "decoder_restart_max_delay": int, "decoder_idle_restart": int,
@@ -3479,8 +3536,7 @@ def make_handler(ctx: AppContext):
                 import math
                 updates = {}
                 ranges = {"idle_split_seconds": (1, 86400), "beep_volume": (0, 1), "beep_duration_ms": (20, 300),
-                          "tts_rate": (.7, 2), "announce_best_lap_every": (1, 10000),
-                          "decoder_gain": (0, 49.6)}
+                          "tts_rate": (.7, 2), "announce_best_lap_every": (1, 10000)}
                 modes = {"announce_position_mode": ("off", "passing", "changed"),
                          "announce_best_lap_mode": ("off", "interval", "immediate"),
                          "announce_remaining_scope": ("off", "first", "all"),
@@ -3521,16 +3577,16 @@ def make_handler(ctx: AppContext):
                 for key, value in updates.items():
                     setattr(cfg, key, value)
                 cfg.save()
-                # gain / opsi radio berubah lewat form setelan -> restart decoder
+                # opsi radio berubah lewat form setelan -> restart decoder
                 restart = False
-                gain_keys = ("decoder_gain", "decoder_bias_tee",
-                             "decoder_direct_sampling", "decoder_device_serial",
-                             "decoder_use_system_clock", "decoder_monitor",
-                             "decoder_args")
-                if any(k in data for k in gain_keys) and ctx.decoder_manager is not None:
+                radio_keys = ("decoder_bias_tee",
+                              "decoder_direct_sampling", "decoder_device_serial",
+                              "decoder_use_system_clock", "decoder_monitor",
+                              "decoder_args")
+                if any(k in data for k in radio_keys) and ctx.decoder_manager is not None:
                     if ctx.cfg.manage_decoder and ctx.decoder_manager.status.running:
                         ctx.decoder_manager.restart_later(
-                            1.5, reason=f"gain {ctx.cfg.decoder_gain:g} dB")
+                            1.5, reason="opsi radio diubah")
                         restart = True
                 engine.log("info", "Setelan disimpan")
                 return self._json({"ok": True, "restarting_decoder": restart,
@@ -3605,10 +3661,15 @@ def make_handler(ctx: AppContext):
                 engine.log("info", f"Perangkat: {payload['message']}")
                 return self._json({"ok": True, "device": payload})
 
-            if path in ("/api/decoder/gain", "/api/decoder/restart", "/api/decoder/select") and ctx.race.status in ("live", "countdown", "paused"):
-                return self._err(409, "Selesaikan sesi sebelum mengubah gain atau restart decoder.")
+            if path == "/api/decoder/gain":
+                return self._err(410, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
+
+            if path in ("/api/decoder/restart", "/api/decoder/select") and ctx.race.status in ("live", "countdown", "paused"):
+                return self._err(409, "Selesaikan sesi sebelum restart atau menjalankan ulang decoder.")
 
             if path == "/api/decoder/select":
+                if any(k in data for k in ("decoder_gain", "gain")):
+                    return self._err(400, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
                 serial = str(data.get("serial") or "").strip()
                 enabled = data.get("enabled")
                 if not serial or not isinstance(enabled, bool):
@@ -3619,19 +3680,11 @@ def make_handler(ctx: AppContext):
                 if enabled and (not found or not found["selectable"]):
                     return self._err(400, "Decoder ID belum terbaca. Periksa perangkat dan driver USB.")
                 if enabled:
-                    try:
-                        gain = float(data.get("gain", cfg.decoder_devices.get(serial, {}).get("gain", cfg.decoder_gain)))
-                    except (TypeError, ValueError):
-                        return self._err(400, "Gain harus berupa angka.")
-                    import math
-                    if not math.isfinite(gain) or not 0 <= gain <= 49.6:
-                        return self._err(400, "Gain harus 0–49,6 dB.")
-                    cfg.decoder_devices[serial] = {"enabled": True, "gain": gain}
+                    cfg.decoder_devices[serial] = {"enabled": True}
                     cfg.decoder_device_serial = serial
-                    cfg.decoder_gain = gain
                     cfg.manage_decoder = True
                 else:
-                    cfg.decoder_devices.setdefault(serial, {"gain": cfg.decoder_gain})["enabled"] = False
+                    cfg.decoder_devices.setdefault(serial, {})["enabled"] = False
                     if cfg.decoder_device_serial == serial:
                         cfg.decoder_device_serial = ""
                 cfg.save()
@@ -3641,39 +3694,7 @@ def make_handler(ctx: AppContext):
                         ctx.decoder_manager.start()
                     elif ctx.decoder_manager.is_alive():
                         ctx.decoder_manager.restart_now(reason="pilihan serial diubah")
-                return self._json({"ok": True, "serial": serial, "enabled": enabled,
-                                   "gain": cfg.decoder_gain})
-
-            if path == "/api/decoder/gain":
-                # Ubah gain tuner -> simpan -> restart YurLapsDecoder.exe (debounce).
-                try:
-                    gain = float(data.get("gain"))
-                except (TypeError, ValueError):
-                    return self._err(400, "gain harus berupa angka (0..49.6 dB)")
-                mgr = ctx.decoder_manager
-                if mgr is None:
-                    ctx.cfg.decoder_gain = gain
-                    ctx.cfg.save()
-                    return self._json({"ok": True, "gain": gain,
-                                       "state": engine.snapshot(),
-                                       "message": "Gain disimpan (supervisor "
-                                                  "decoder tidak aktif)."})
-                applied = mgr.apply_gain(gain)
-                serial = cfg.decoder_device_serial
-                if serial:
-                    cfg.decoder_devices.setdefault(serial, {"enabled": True})["gain"] = applied
-                    cfg.save()
-                engine.log("info", f"Gain decoder diubah ke {applied:g} dB")
-                restarted = bool(mgr.status.running and ctx.cfg.manage_decoder)
-                return self._json({
-                    "ok": True, "gain": applied, "restarted": restarted,
-                    "state": engine.snapshot(),
-                    "message": (f"Gain {applied:g} dB disimpan. "
-                                "YurLaps Decoder dijalankan ulang otomatis."
-                                if restarted else
-                                f"Gain {applied:g} dB disimpan. Decoder tidak "
-                                "sedang dikelola YurLaps, jadi tidak di-restart."),
-                })
+                return self._json({"ok": True, "serial": serial, "enabled": enabled})
 
             if path == "/api/decoder/restart":
                 if ctx.decoder_manager is None:

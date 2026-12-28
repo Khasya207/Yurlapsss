@@ -768,6 +768,9 @@ class OfflineRaceTests(unittest.TestCase):
             self.status(10000)
             self.race.set_cfg({'cd':5,'random_go':False,'start_mode':'grid'})
             self.race.mulai()
+        noise=queue.get_nowait()
+        self.assertEqual(noise['kind'],'decoder_noise')
+        self.assertEqual(noise['noise_power'],-41.25)
         envelope=queue.get_nowait()
         self.assertEqual(envelope['kind'],'race_event')
         self.assertEqual(envelope['session_id'],self.race.session_id)
@@ -869,5 +872,67 @@ class OfflineRaceTests(unittest.TestCase):
         pdf=render_pdf(self.store.race(info['id']))
         self.assertTrue(pdf.startswith(b'%PDF-'))
         self.assertGreater(len(pdf),3000)
+
+    def test_time_target_operator_stop_has_no_dnf(self):
+        self.store.save_member({'id':'Gamma','name':'Gamma','transponder':[33]})
+        self.race.set_peserta([{'member_id':'Alpha','transponder':11},
+                               {'member_id':'Beta','transponder':22},
+                               {'member_id':'Gamma','transponder':33}])
+        self.race.set_cfg({'target':'time','value':60,'rank':'result',
+                           'start_mode':'grid'})
+        self.go()
+        self.passing(11000,11);self.passing(21000,11)  # Alpha: 1 lap
+        self.passing(12000,22)                        # Beta: started, 0 laps
+        # Gamma never crosses: non-starter.
+        live={row['transponder']:row for row in self.race.klasemen()}
+        self.assertEqual(live[11]['result_status'],'LIVE')
+        self.assertEqual(live[22]['result_status'],'LIVE')
+        self.race.selesai()
+        rows={row['transponder']:row for row in self.race.klasemen()}
+        self.assertEqual(rows[11]['result_status'],'FIN')
+        self.assertEqual(rows[22]['result_status'],'DNQ')
+        self.assertEqual(rows[33]['result_status'],'DNS')
+        info=self.race.simpan('Stop waktu')
+        saved=self.store.race(info['id'])
+        saved_by={d['transponder']:d for d in saved['drivers']}
+        self.assertEqual(saved_by[11]['result_status'],'FIN')
+        self.assertEqual(saved_by[22]['result_status'],'DNQ')
+        self.assertEqual(saved_by[33]['result_status'],'DNS')
+        self.assertFalse(any(d['result_status'] in ('DNF','LIVE')
+                             for d in saved['drivers']))
+
+    def test_time_target_result_rows_normalize_legacy_statuses(self):
+        drivers=[
+            {'name':'Legacy DNF','no':1,'first_decoder_ts':1000,
+             'laps':[10000],'result_status':'DNF'},
+            {'name':'Legacy LIVE','no':2,'first_decoder_ts':1000,
+             'laps':[],'result_status':'LIVE'},
+            {'name':'Never started','no':3,'laps':[],'result_status':''},
+            {'name':'Explicit DNS','no':4,'laps':[],'result_status':'DNS'},
+        ]
+        rows={r['name']:r for r in result_rows(
+            drivers, {'target':'time','rank':'result'})}
+        self.assertEqual(rows['Legacy DNF']['result_status'],'FIN')
+        self.assertEqual(rows['Legacy DNF']['classification'],'FIN')
+        self.assertEqual(rows['Legacy LIVE']['result_status'],'DNQ')
+        self.assertEqual(rows['Legacy LIVE']['classification'],'DNQ')
+        self.assertEqual(rows['Never started']['result_status'],'DNS')
+        self.assertEqual(rows['Explicit DNS']['result_status'],'DNS')
+        lap_rows={r['name']:r for r in result_rows(
+            drivers, {'target':'laps','rank':'result'})}
+        self.assertEqual(lap_rows['Legacy DNF']['result_status'],'DNF')
+        self.assertEqual(lap_rows['Legacy DNF']['classification'],'DNF')
+        self.assertEqual(lap_rows['Legacy LIVE']['result_status'],'DNQ')
+        self.assertEqual(lap_rows['Never started']['result_status'],'DNS')
+
+    def test_time_target_uses_ranking_minimum_laps_for_fin_or_dnq(self):
+        rows={r['name']:r for r in result_rows([
+            {'name':'Enough','no':1,'laps':[10000,11000,12000]},
+            {'name':'Short','no':2,'laps':[10000,11000]},
+        ], {'target':'time','rank':'top3'})}
+        self.assertEqual(rows['Enough']['result_status'],'FIN')
+        self.assertEqual(rows['Enough']['classification'],'FIN')
+        self.assertEqual(rows['Short']['result_status'],'DNQ')
+        self.assertEqual(rows['Short']['classification'],'DNQ')
 
 if __name__=='__main__':unittest.main()

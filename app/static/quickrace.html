@@ -358,7 +358,7 @@
   #view-decoder .stat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#fff;border:1px solid var(--line);border-radius:12px}
   #view-decoder .grid{grid-template-columns:minmax(0,1fr) 260px} #view-decoder .big{overflow:auto}
   #view-decoder td{font-variant-numeric:tabular-nums} #view-decoder tbody tr:nth-child(even){background:#f7f9fc}
-  #noiseChart{background:#f7f9fc;border-radius:8px} #modalSesi .dlg{width:min(1280px,96vw);max-width:1280px}
+  #modalSesi .dlg{width:min(1280px,96vw);max-width:1280px}
   .report-chart{background:#fff;border:1px solid #dfe4eb;border-radius:8px;margin:18px 0;padding:16px}
   .report-chart svg{width:100%;min-width:600px;height:auto}.report-chart{overflow:auto}.report-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px}
   #memberForm label{display:block;font-size:12px;margin-top:12px}#memberForm input{display:block;width:100%;padding:10px;border:1px solid #d8e0e8;border-radius:6px;margin-top:5px}
@@ -639,7 +639,7 @@
             <h2>Klasemen</h2>
             <span class="board-mode-row">
               <span class="board-mode" id="boardMode">Peringkat: Total waktu</span>
-              <button type="button" class="help" data-help="FIN: sudah melewati garis finis. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: sudah start tetapi tidak finis saat race dihentikan. NC: lap nyata kurang dari minimum peringkat." aria-label="Penjelasan status driver">?</button>
+              <button type="button" class="help" data-help="FIN: finis; pada target waktu juga starter yang memenuhi minimum lap ranking saat sesi ditutup. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: khusus target jumlah lap, sudah start tetapi tidak finis. DNQ: start tetapi lap nyata kurang dari minimum peringkat. NC: tidak diklasifikasikan." aria-label="Penjelasan status driver">?</button>
             </span>
           </div>
           <span class="board-hint" id="boardHint">Klik baris driver untuk membuka detail.</span>
@@ -663,7 +663,7 @@
             </div>
             <span class="detail-status-wrap">
               <span class="detail-status" id="dStatus">—</span>
-              <button type="button" class="help" id="dStatusHelp" data-help="FIN: sudah melewati garis finis. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: sudah start tetapi tidak finis saat race dihentikan. NC: lap nyata kurang dari minimum peringkat." aria-label="Penjelasan status driver">?</button>
+              <button type="button" class="help" id="dStatusHelp" data-help="FIN: finis; pada target waktu juga starter yang memenuhi minimum lap ranking saat sesi ditutup. LIVE: sudah start dan masih di lintasan. DNS: tidak pernah start. DNF: khusus target jumlah lap, sudah start tetapi tidak finis. DNQ: start tetapi lap nyata kurang dari minimum peringkat. NC: tidak diklasifikasikan." aria-label="Penjelasan status driver">?</button>
             </span>
             <div class="detail-actions">
               <button type="button" class="btn sm" id="dCorrect" hidden>Koreksi lap</button>
@@ -1061,28 +1061,9 @@
       <div class="stat">
         <div class="cell"><span>Status</span><div style="margin-top:7px"><span class="led" id="decLed"><i></i>menunggu</span></div></div>
         <div class="cell"><span>Kualitas sinyal</span><b id="decSignal">—</b><small id="decSignalLabel" class="note">Menunggu passing</small></div>
-        <div class="cell"><span>Gain</span><b id="decGain">—</b><small id="decGainState" class="note">—</small></div>
+        <div class="cell"><span>Noise decoder</span><b id="decNoise">—</b><small id="decNoiseMeta" class="note">Menunggu status decoder</small></div>
         <div class="cell"><span>Passing diterima</span><b id="decRate">0</b></div>
       </div>
-      <details class="big decoder-details" id="decoderDetails">
-        <summary>Detail teknis decoder</summary>
-        <div class="decoder-details-body">
-          <div class="decoder-detail-grid">
-            <div class="kv"><span>Sumber sinyal</span><b id="decSignalSource">MER</b></div>
-            <div class="kv"><span>RSSI</span><b id="decRssi">—</b></div>
-            <div class="kv"><span>MER</span><b id="decMer">—</b></div>
-            <div class="kv"><span>SNR</span><b id="decSnr">—</b></div>
-            <div class="kv"><span>Noise</span><b id="decNoise">—</b><small id="decNoiseStable" class="note">—</small></div>
-            <div class="kv"><span>Status data</span><b id="decDiagnostic" class="note">Menunggu YurLaps Decoder…</b></div>
-            <div class="kv"><span>Decoder ID</span><b id="decSelectedSerial" class="mono">—</b></div>
-            <div class="kv"><span>Layanan driver</span><b id="driverService">—</b></div>
-          </div>
-          <div class="decoder-signal-chart-label">Riwayat noise</div>
-          <svg id="noiseChart" viewBox="0 0 900 110" role="img" aria-label="Riwayat noise decoder"></svg>
-          <div class="decoder-signal-chart-label">Waktu passing terakhir</div>
-          <div class="decoder-scroll decoder-tech-table"><table><thead><tr><th>Transponder</th><th class="r">Hit</th><th class="r" style="text-transform:none">Passing · µs</th><th class="r">Timestamp · ms</th></tr></thead><tbody id="decTimingBody"></tbody></table></div>
-        </div>
-      </details>
       </div>
       <div class="driver-card" id="driverCard" data-state="checking">
         <span class="driver-dot" id="driverDot" aria-hidden="true"></span>
@@ -1100,30 +1081,18 @@
         <div class="big-bar"><span>Perangkat decoder</span><span class="note">Pilih satu decoder aktif</span></div>
         <div id="decSerialList"></div>
       </div>
-      <div class="big decoder-gain">
-        <div class="big-bar"><span>Gain penerima</span><span id="gainDev">YurLaps Decoder</span></div>
-        <div class="decoder-gain-body">
-          <div class="decoder-gain-line">
-            <label for="gainRange">Gain tuner</label>
-            <b id="gainVal">20.0 dB</b>
-            <span class="note" id="gainStatus">dibaca dari pengaturan</span>
-          </div>
-          <input type="range" id="gainRange" min="0" max="49.6" step="0.1" value="20">
-          <div class="note" id="gainHealth" style="margin-top:10px">Menunggu passing untuk menilai gain.</div>
-        </div>
-      </div>
       </div>
       <div class="grid decoder-bottom">
         <div class="big decoder-passing">
           <div class="big-bar"><span>Lintasan terakhir</span><span style="margin-left:auto" id="decLogN">0 terakhir</span></div>
           <div class="decoder-scroll"><table><thead><tr><th>Transponder</th><th>Pembalap</th>
-            <th class="r">Kualitas sinyal</th></tr></thead>
+            <th class="r">Kekuatan sinyal</th></tr></thead>
             <tbody id="decLogBody"></tbody></table></div>
         </div>
         <div>
           <div class="side-card"><h3>Perangkat</h3>
             <div class="kv"><span>Decoder</span><b id="decDev">YurLaps Decoder</b></div>
-            <div class="note">Waktu passing, nomor decoder, dan status teknis lain ada di Detail teknis decoder.</div></div>
+            <div class="note">Decoder dikelola otomatis oleh YurLaps.</div></div>
         </div>
       </div>
     </div>
@@ -1514,7 +1483,7 @@
   </form>
 </div>
 <div class="modal" id="modalFinish" hidden>
-  <div class="dlg finish-dlg"><div class="finish-icon">■</div><h2>Stop quick race?</h2><div class="sub">Driver yang belum start menjadi DNS, driver yang sudah start tanpa finish menjadi DNF. Jika dibatalkan, sesi tetap berjalan.</div>
+  <div class="dlg finish-dlg"><div class="finish-icon">■</div><h2>Stop quick race?</h2><div class="sub">Driver yang belum start menjadi DNS. Pada target waktu, starter yang memenuhi minimum lap ranking menjadi FIN dan yang kurang menjadi DNQ. Pada target jumlah lap, starter tanpa finish menjadi DNF (atau DNQ bila lap kurang). Jika dibatalkan, sesi tetap berjalan.</div>
     <div class="finish-actions"><button class="finish-choice discard" id="finishDiscard"><b>Buang sesi</b><span>Hapus lap sesi ini</span></button><button class="finish-choice save" id="finishSave"><b>Simpan sesi</b><span>Masuk ke history & antrean sync</span></button></div>
     <div class="foot"><button class="btn" id="finishCancel">Batal, lanjut race</button></div>
   </div>

@@ -61,7 +61,7 @@ class DecoderSelectionTest(unittest.TestCase):
 
     def test_saved_serial_is_tried_even_if_windows_scan_misses_it(self):
         cfg = Config(decoder_device_serial='YD0001',
-                     decoder_devices={'YD0001': {'enabled': True, 'gain': 20}})
+                     decoder_devices={'YD0001': {'enabled': True}})
         with tempfile.TemporaryDirectory() as folder, \
              patch('app.decoder_manager.default_data_dir', return_value=Path(folder)):
             manager = DecoderManager(cfg, DummyEngine())
@@ -285,20 +285,63 @@ class DecoderSelectionTest(unittest.TestCase):
         self.assertEqual(devices.resolve_driver_ids("0x1234", "0x5678"),
                          [("0x1234", "0x5678")])
 
-    def test_saved_serial_and_gain_are_passed_to_decoder(self):
-        cfg = Config(decoder_device_serial="YD0001", decoder_gain=28)
-        self.assertEqual(cfg.effective_decoder_args()[:4], ["-g", "28", "-d", "YD0001"])
+    def test_saved_serial_and_locked_gain_are_passed_to_decoder(self):
+        cfg = Config(decoder_device_serial="YD0001", decoder_args="-g 12 -m")
+        args = cfg.effective_decoder_args()
+        self.assertEqual(args[:4], ["-g", "49", "-d", "YD0001"])
+        self.assertEqual(args.count("-g"), 1)
+        self.assertNotIn("12", args)
+        self.assertIn("-m", args)
         cfg.zmq_endpoint = "tcp://127.0.0.1:5560"
-        self.assertEqual(cfg.effective_decoder_args()[-2:], ["-p", "5560"])
+        args = cfg.effective_decoder_args()
+        self.assertIn("-p", args)
+        self.assertEqual(args[args.index("-p") + 1], "5560")
 
     def test_legacy_serial_port_and_gain_migrate_together(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "config.json"
-            path.write_text(json.dumps({"decoder_args": "-g 30 -d YD0001 -p 5560"}))
+            path.write_text(json.dumps({
+                "decoder_args": "-g 30 -d YD0001 -p 5560 -b -m",
+                "decoder_gain": 30,
+                "decoder_devices": {"YD0001": {"enabled": True, "gain": 30}},
+            }))
             with patch.object(Config, "path", return_value=path):
                 cfg = Config.load()
-            self.assertEqual(cfg.decoder_devices["YD0001"], {"gain": 30, "enabled": True})
+            self.assertEqual(cfg.decoder_devices["YD0001"], {"enabled": True})
+            self.assertEqual(cfg.decoder_device_serial, "YD0001")
             self.assertEqual(cfg.zmq_endpoint, "tcp://127.0.0.1:5560")
+            self.assertTrue(cfg.decoder_bias_tee and cfg.decoder_monitor)
+            self.assertEqual(cfg.decoder_args, "")
+            self.assertEqual(cfg.effective_decoder_args()[:2], ["-g", "49"])
+            stored = json.loads(path.read_text())
+            self.assertNotIn("decoder_gain", stored)
+            self.assertEqual(stored["decoder_args"], "")
+            self.assertEqual(stored["decoder_devices"], {"YD0001": {"enabled": True}})
+
+    def test_start_process_always_launches_with_49_db_and_rejects_gain_change(self):
+        cfg = Config(decoder_args="-g 8", decoder_device_serial="YD0001")
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.decoder_manager.default_data_dir", return_value=Path(folder)):
+            exe = Path(folder) / "YurLapsDecoder.exe"
+            exe.write_bytes(b"MZ")
+            manager = DecoderManager(cfg, DummyEngine())
+            result = type("Result", (), {
+                "returncode": 0, "stdout": b"YURLAPS_YLP1=1", "stderr": b""})()
+            proc = type("Proc", (), {"pid": 4321, "poll": lambda self: None})()
+            with patch("app.decoder_manager.subprocess.run", return_value=result), \
+                 patch("app.decoder_manager.subprocess.Popen", return_value=proc) as launch, \
+                 patch.object(manager, "_record_decoder_log", lambda *a: None), \
+                 patch.object(manager, "_wait_radio_line", lambda *a: None):
+                self.assertTrue(manager._start_process(exe))
+            command = launch.call_args.args[0]
+            self.assertEqual(command.count("-g"), 1)
+            self.assertEqual(command[command.index("-g") + 1], "49")
+            self.assertNotIn("8", command)
+            self.assertEqual(manager.status.args[:2], ["-g", "49"])
+            self.assertNotIn("gain", manager.status.to_dict())
+            with self.assertRaisesRegex(ValueError, "49 dB"):
+                manager.apply_gain(28)
+            self.assertEqual(manager.status.args[:2], ["-g", "49"])
 
     def test_unselected_device_never_starts_process(self):
         cfg = Config(decoder_auto_download=False)

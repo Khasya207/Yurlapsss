@@ -914,6 +914,8 @@ class RaceEngine:
                                          if self.cfg["start_mode"] == "grid"
                                          else p["first_decoder_ts"])
                 drivers.append(d)
+            # result_rows is the single source of truth for status: time-target
+            # races never emit DNF (even on operator stop), lap-target races do.
             rows = result_rows(drivers, self.cfg, live=self.status != "done")
             clock = self.end_decoder_ts if self.status == "done" else self._paused_decoder_ts if self.status == "paused" else self.decoder_ts
             for row in rows:
@@ -922,24 +924,6 @@ class RaceEngine:
                 end = row["finish_decoder_ts"] if row["finish_decoder_ts"] is not None else clock
                 row["elapsed_ms"] = max(0, end-origin) if origin is not None and end is not None else None
                 row["remaining_ms"] = max(0, deadline-clock) if deadline is not None and clock is not None else None
-                if self.status == "done":
-                    # Show the same labels the archive will store: an unstarted
-                    # driver is DNS, a started driver without a finish crossing
-                    # (manual Stop) is DNF. DNQ marks a started driver with fewer
-                    # real laps than the chosen ranking requires.
-                    row["result_status"] = ("DNS" if row.get("first_decoder_ts") is None
-                                            else "FIN" if row.get("finish_decoder_ts") is not None
-                                            else "DNF")
-                    from .race_config import RANK_MIN_LAPS
-                    needed = RANK_MIN_LAPS.get(row.get("rank_mode"), 1)
-                    if (row["result_status"] in ("FIN", "DNF")
-                            and row.get("real_laps", 0) < needed):
-                        row["result_status"] = "DNQ"
-                    row["classified"] = (row["result_status"] in ("FIN", "DNF")
-                                         and row.get("real_laps", 0) >= needed)
-                    row["classification"] = ("DNQ" if row["result_status"] == "DNQ"
-                                             else "NC" if not row["classified"]
-                                             else row["result_status"])
             return rows
 
     def simpan(self, nama: Optional[str] = None):
@@ -952,9 +936,10 @@ class RaceEngine:
             if self.status != "done":
                 self._selesai("Disimpan operator")
             track = self.race_track or self._track() or {}
+            # klasemen() already carries the canonical statuses (FIN/DNQ/DNS
+            # for time target, DNF possible only for lap target). Never
+            # overwrite them here.
             rows = self.klasemen()
-            for row in rows:
-                row["result_status"] = "DNS" if row["first_decoder_ts"] is None else "FIN" if row["finish_decoder_ts"] is not None else "DNF"
             rid = str(uuid.uuid4())
             name = str(nama or "").strip() or f"{self.cfg['nama']} #{len(self.store.races()) + 1}"
             race = dict(id=rid, name=name, track_id=self.track_id, track_name=track.get("name"),

@@ -394,7 +394,7 @@ aplikasi ini dipakai di lintasan, bukan di ruang kerja.
 | **Latihan** | sesi bebas, tidak masuk hasil balapan |
 | **Quick Race** | balapan langsung — **tanpa babak kualifikasi** |
 | **Member** | daftar member club + transponder (baca saja dari website) |
-| **Decoder** | status penerima, endpoint, gain, lintasan terakhir — seperti versi sebelumnya |
+| **Decoder** | status penerima, endpoint, noise decoder realtime, lintasan terakhir — seperti versi sebelumnya |
 
 Akun **bukan menu**: panel yang dibuka dari sudut kanan atas, berisi dua tab:
 
@@ -876,7 +876,7 @@ terlihat belum jadi. Semuanya sudah diperbaiki dan dikunci penjaga verifikasi.
 | Temuan | Akibatnya | Perbaikan |
 |---|---|---|
 | "0 sesi di track ini" padahal rekor ada | angka tidak dipercaya pengguna | `ClubStore.tracks()` menghitung `n_race` di SQL |
-| Menu Decoder: endpoint `tcp://*:5556`, gain `1.41`, status selalu "aktif" | nilai tulisan tetap, menyesatkan | dibaca dari `/api/state` (gain `20.00`, endpoint `127.0.0.1:5556`, status "menunggu decoder") |
+| Menu Decoder: endpoint `tcp://*:5556`, status selalu "aktif" | nilai tulisan tetap, menyesatkan | dibaca dari `/api/state` (endpoint `127.0.0.1:5556`, noise decoder realtime, status "menunggu decoder") |
 | Tombol Stop / Mulai ulang hanya memunculkan toast | tombol berbohong | memanggil `/api/decoder/restart` sungguhan |
 | Panel akun: nama "Budi" padahal belum ada login; avatar "RS" dari nama club | data palsu | nama club sungguhan + "lokal · belum masuk" |
 | Baris passing log memakai kelas `.pline` (tidak ada di CSS) | teks berdesakan, RSSI `-52.0` tanpa satuan | memakai `.prow`/`.skip` + satuan dB + label "luar" |
@@ -891,35 +891,25 @@ angka antrean yang benar (`DATA.ringkasan`, bukan `DATA.club.ringkasan`).
 
 Tangkapan layar tambahan: `app-qr-11-log-luar.png` (transponder di luar peserta).
 
-### 14.9 Mengatur gain penerima
+### 14.9 Gain decoder dikunci 49 dB
 
-Gain = penguatan tuner (dB, 0–49,6), bukan pengaturan balapan. Ada di menu
-**Decoder**, kartu "Pengaturan penerima".
-
-Cara pakai:
-
-1. Buka **Decoder** → geser slider **Gain tuner**.
-2. Angka berubah saat digeser; nilai **baru dikirim saat slider dilepas**,
-   disertai konfirmasi karena decoder akan dijalankan ulang.
-3. Status di kanan atas kartu menyatakan hasilnya:
-   - `disimpan · decoder dijalankan ulang` — YurLaps mengelola decoder,
-   - `disimpan · decoder tidak sedang dikelola YurLaps` — nilai disimpan,
-     decoder dijalankan sendiri oleh pengguna,
-   - `tidak diubah saat sesi berjalan`, `gagal disimpan`, `tidak berubah`.
-
-Jalur teknis: UI → `POST /api/decoder/gain {gain}` → `apply_gain()` membatasi
-0–49,6 dB → `cfg.save()` → `restart_later()` (jeda 1,2 s, beberapa perubahan
-cepat = satu restart) → argumen `-g <nilai>` disusun oleh
-`Config.effective_decoder_args()`.
+Gain = penguatan tuner (dB), bukan pengaturan balapan dan bukan kontrol
+operator. YurLaps selalu menjalankan decoder dengan gain tetap **49 dB**
+(`DECODER_GAIN_DB = 49.0` di `app/config.py`; argumen `-g` disusun oleh
+`Config.effective_decoder_args()`).
 
 Aturan:
 
-- **Tidak bisa diubah saat sesi berjalan** (UI menolak + mengembalikan angka
-  ke nilai tersimpan). Alasannya: decoder dijalankan ulang dapat memutus
-  pencatatan lap yang sedang berlangsung.
-- Gain terlalu tinggi membuat penerima jenuh (RSSI mentok, lintasan hilang);
-  terlalu rendah membuat mobil terlewat. Ini sifat perangkat, bukan bug.
-- Tanpa dongle terpasang, nilai tetap tersimpan dan dipakai saat decoder
-  dijalankan — UI menyebut terus terang "menunggu decoder".
+- Tidak ada slider, field, tampilan, atau endpoint pengaturan gain di UI
+  maupun API. `POST /api/decoder/gain` ditolak `410`, dan payload
+  `decoder_gain`/`gain` ke `/api/settings` atau `/api/decoder/select` ditolak
+  `400` dengan pesan bahwa gain dikunci 49 dB.
+- `Config.load()` menormalkan config lama yang masih menyimpan gain ke nilai
+  kunci, sehingga berkas lama tidak memengaruhi decoder.
+- Menu **Decoder** hanya menampilkan status penerima, Kualitas sinyal, Noise
+  decoder realtime (dari `noise_power`), Passing diterima, dan tabel Lintasan
+  terakhir dengan kolom **Kekuatan sinyal** (RSSI mentah, fallback `—`).
+  Bagian `Detail teknis decoder` sudah dihapus.
 
-Tangkapan layar: `app-qr-14-gain.png`.
+Tangkapan layar `app-qr-14-gain.png` adalah arsip tampilan lama; slider gain
+sudah tidak ada di aplikasi.

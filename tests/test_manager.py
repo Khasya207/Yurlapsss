@@ -89,7 +89,7 @@ def test_manager_autorestart():
     cfg.decoder_restart_max_delay = 2
     cfg.decoder_auto_download = False
     cfg.decoder_device_serial = "YD-TEST"
-    cfg.decoder_devices = {"YD-TEST": {"enabled": True, "gain": cfg.decoder_gain}}
+    cfg.decoder_devices = {"YD-TEST": {"enabled": True}}
     cfg.min_lap_seconds = 0.2        # lap sintetis cepat (0.3 s) harus diterima
 
     exe = write_fake_decoder(Path(DATA))
@@ -139,7 +139,7 @@ def test_manager_idle_detect():
     cfg.decoder_idle_restart = 3
     cfg.decoder_auto_download = False
     cfg.decoder_device_serial = "YD-TEST"
-    cfg.decoder_devices = {"YD-TEST": {"enabled": True, "gain": cfg.decoder_gain}}
+    cfg.decoder_devices = {"YD-TEST": {"enabled": True}}
 
     # Tidak ada passing selama beberapa detik adalah keadaan normal.
     path = Path(DATA) / "bin" / "YurLapsDecoder"

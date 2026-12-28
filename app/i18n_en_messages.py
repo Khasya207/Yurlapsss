@@ -86,12 +86,6 @@ EXACT = {
     "Hasil sesi disimpan": "Session result saved",
     "Sesi masuk ke Hasil Quick Race dan otomatis menunggu sinkronisasi.":
         "The session is added to Quick Race Results and automatically waits to synchronize.",
-    "Sesi sedang berjalan — gain tidak diubah. Selesaikan sesi dulu.":
-        "A session is running — gain was not changed. Finish the session first.",
-    "Gain disimpan": "Gain saved",
-    "Gain disimpan.": "Gain saved.",
-    "Ubah gain": "Change gain",
-    "Ubah gain decoder?": "Change decoder gain?",
     "Simpan sesi kosong?": "Save an empty session?",
     "Belum ada lap tercatat. Tetap simpan sesi kosong?":
         "No laps recorded. Save an empty session anyway?",
@@ -329,8 +323,6 @@ EXACT = {
         "Staggered format requires every driver to complete the target lap count.",
     "Format terkunci karena jadwal sudah dibuat. Buat Event baru untuk format lain.":
         "The format is locked because the schedule was generated. Create a new Event for another format.",
-    "Format lama: 2 heat + final A/B. Tetap terbaca untuk arsip.":
-        "Legacy format: 2 heats + A/B finals. Still readable in archives.",
     "Setup Event disimpan": "Event setup saved",
     "Perubahan belum disimpan": "Changes not saved",
     "Semua perubahan tersimpan": "All changes saved",
@@ -550,8 +542,8 @@ EXACT = {
     "Flyer hanya dapat diunggah di komputer YurLaps":
         "Flyers can only be uploaded on the YurLaps computer",
     "Flyer harus JPG, PNG, atau WebP": "The flyer must be JPG, PNG, or WebP",
-    "Gain harus 0–49,6 dB.": "Gain must be 0–49.6 dB.",
-    "Gain harus berupa angka.": "Gain must be a number.",
+    "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.":
+        "Decoder gain is locked at 49 dB and cannot be changed.",
     "Gunakan menu Pembaruan aplikasi Electron":
         "Use the Electron application update menu",
     "Hanya tamu lokal yang dapat dihapus": "Only local guests can be deleted",
@@ -644,8 +636,8 @@ EXACT = {
         "Finish the running Event session",
     "Selesaikan sesi sebelum memasang driver.":
         "Finish the session before installing the driver.",
-    "Selesaikan sesi sebelum mengubah gain atau restart decoder.":
-        "Finish the session before changing gain or restarting the decoder.",
+    "Selesaikan sesi sebelum restart atau menjalankan ulang decoder.":
+        "Finish the session before restarting or rerunning the decoder.",
     "Sesi Event sudah berjalan. Peserta baru tidak dapat ditambahkan ke Event yang sedang berlangsung.":
         "The Event session has started. New entrants cannot be added to an Event in progress.",
     "Sesi belum aktif": "The session is not active yet",
@@ -692,8 +684,6 @@ EXACT = {
         "The Event track is in use; finish the session first",
     "Ukuran flyer maksimal 5 MB": "The flyer can be at most 5 MB",
     "Ukuran horn maksimal 5 MB": "The horn can be at most 5 MB",
-    "gain harus berupa angka (0..49.6 dB)":
-        "gain must be a number (0..49.6 dB)",
     "id Event dan id sesi wajib diisi":
         "Event id and session id are required",
     "id Event wajib diisi": "Event id is required",
@@ -702,8 +692,6 @@ EXACT = {
     "transponder_id harus angka": "transponder_id must be a number",
     "transponder_id wajib": "transponder_id is required",
     "Driver WinUSB sudah siap.": "The WinUSB driver is ready.",
-    "Gain disimpan (supervisor decoder tidak aktif).":
-        "Gain saved (the decoder supervisor is not active).",
     "manajer decoder tidak aktif": "the decoder manager is not active",
     "updater tidak aktif": "the updater is not active",
 
@@ -736,8 +724,6 @@ EXACT = {
     "Decoder aktif": "Decoder active",
     "● Data diterima": "● Data received",
     "Memasang…": "Installing…",
-    "disimpan · decoder dijalankan ulang": "saved · decoder restarted",
-    "gagal disimpan": "failed to save",
     "YurLaps mencoba menyalakan ulang decoder…": "YurLaps is trying to restart the decoder…",
     "· hasil final": "· final result",
     "pembalap ·": "driver ·",
@@ -769,7 +755,6 @@ EXACT = {
     "Mundur": "Withdrawn",
     "Ditolak": "Rejected",
     "Kualifikasi": "Qualifying",
-    "Heat (lama)": "Heat (legacy)",
     "Poin + drop terburuk": "Points + worst drop",
     "Waktu ronde terbaik": "Best round time",
     "Poin ronde terbaik": "Best round points",
@@ -872,7 +857,6 @@ EXACT = {
     "Dasar sesi": "Session basis",
     "Klasemen Kualifikasi": "Qualifying Standings",
     "Kualifikasi (TQ)": "Qualifying (TQ)",
-    "Klasemen Heat": "Heat Standings",
     "Posisi klasemen akhir Event": "Final Event standings position",
     "Total poin akhir Event": "Final Event total points",
     "Waktu finis terbaik": "Best finish time",
@@ -1062,13 +1046,13 @@ EXACT = {
     'Tabel poin maksimal 100 posisi': 'The points table can have at most 100 positions',
     'Jenis fase harus kualifikasi atau final': 'Phase kind must be qualifying or final',
     '3 Kualifikasi + 3 Final': '3 Qualifying + 3 Finals',
-    '2 Heat + Final A/B (lama)': '2 Heats + Final A/B (legacy)',
     'Final Bump-Up': 'Bump-Up Final',
     'IFMAR Bump-Up — 3Q + Final Bertingkat': 'IFMAR Bump-Up — 3Q + Tiered Finals',
     'IFMAR Electric — 3Q + 3 Final': 'IFMAR Electric — 3Q + 3 Finals',
     'Format default tidak dikenal': 'Unknown default format',
+    'Format lama dengan heat / 2h-final tidak didukung lagi. Event hanya mengenal fase Kualifikasi dan Final.':
+        'Legacy heat / 2h-final formats are no longer supported. Events only use Qualifying and Final phases.',
     'Fase harus berupa objek': 'Phase must be an object',
-    'Jenis fase harus kualifikasi, heat, atau final': 'Phase kind must be qualifying, heat, or final',
     'Nama fase': 'Phase name',
     'Aktif fase': 'Phase active',
     'Jumlah sesi': 'Number of sessions',
@@ -1214,8 +1198,10 @@ EXACT = {
     'Biner decoder bukan YurLapsDecoder YLP-1.': 'Decoder binary is not YurLapsDecoder YLP-1.',
     'YurLaps Decoder tidak bisa dibuka. Biasanya karena driver perangkat belum WinUSB, YurLaps Decoder belum tersambung, atau sedang dipakai program lain (SDR#, gqrx, Zadig).': 'YurLaps Decoder cannot be opened. This is usually because the device driver is not WinUSB yet, YurLaps Decoder is not connected, or another program is using it (SDR#, gqrx, Zadig).',
     'Masalah driver/driver library. Pasang WinUSB lewat tombol Pasang driver, lalu uji lagi.': 'Driver/library problem. Install WinUSB with the Install driver button, then test again.',
-    'Decoder berhasil terhubung ke YurLaps Decoder. Kalau lap masih belum terbaca, periksa loop/antena dan gain.': 'Decoder connected to YurLaps Decoder successfully. If laps are still not read, check the loop/antenna and gain.',
+    'Decoder berhasil terhubung ke YurLaps Decoder. Kalau lap masih belum terbaca, periksa loop dan antena.': 'Decoder connected to YurLaps Decoder successfully. If laps are still not read, check the loop and antenna.',
     'diminta dari UI': 'requested from the UI',
+    'opsi radio diubah': 'radio options changed',
+    'pilihan serial diubah': 'selected serial changed',
     'Manajemen decoder berhenti.': 'Decoder management stopped.',
     'setelan diubah': 'settings changed',
     'Serial sama dengan dongle lain; tulis serial EEPROM unik.': 'Serial is the same as another dongle; write a unique EEPROM serial.',
