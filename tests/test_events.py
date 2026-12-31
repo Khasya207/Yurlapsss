@@ -319,7 +319,7 @@ class EventLockTests(unittest.TestCase):
 
 
 class EventScoringTests(unittest.TestCase):
-    def test_final_ab_uses_overall_offset(self):
+    def test_final_groups_score_independently(self):
         phase = normalize_format("3q3f")["phases"][1]
         stage_a = {"group": "A", "entry_ids": ["a1", "a2"], "round": 1}
         stage_b = {"group": "B", "entry_ids": ["b1", "b2"], "round": 1}
@@ -329,8 +329,10 @@ class EventScoringTests(unittest.TestCase):
                                 group_sizes={"A": 2, "B": 2})
         scored_b = stage_points(stage_b, rows_b, phase,
                                 group_sizes={"A": 2, "B": 2})
+        # Each group winner earns winner points; no A→B position offset.
         self.assertEqual([row["points"] for row in scored_a], [0, 2])
-        self.assertEqual([row["points"] for row in scored_b], [3, 4])
+        self.assertEqual([row["points"] for row in scored_b], [0, 2])
+        self.assertEqual([row["scored_position"] for row in scored_b], [1, 2])
 
     def test_best_two_qualifying_laps(self):
         phase = normalize_format("3q3f")["phases"][0]
@@ -613,14 +615,20 @@ class IfmarContractTests(unittest.TestCase):
         raw = normalize_format("ifmar")
         final = raw["phases"][1]
         final["groups"].update({"distribution": "random", "reseed": "all",
-                                "reseed_format": "snake"})
+                                "reseed_format": "snake", "sizing": "even"})
         final["seed"]["mode"] = "random"
+        final["points"]["basis"] = "round"
         q = raw["phases"][0]
         q["advance"] = {"mode": "top_n", "top_n": 2}
+        q["groups"]["sizing"] = "even"
         fmt = normalize_format(raw)
         self.assertEqual(fmt["phases"][1]["groups"]["distribution"], "block")
+        self.assertEqual(fmt["phases"][1]["groups"]["sizing"], "fill")
         self.assertEqual(fmt["phases"][1]["groups"]["reseed"], "none")
+        self.assertEqual(fmt["phases"][1]["points"]["basis"], "group")
         self.assertEqual(fmt["phases"][1]["seed"]["mode"], "standings")
+        # Qualifying keeps its fill/even choice.
+        self.assertEqual(fmt["phases"][0]["groups"]["sizing"], "even")
         self.assertEqual(fmt["phases"][0]["advance"], {"mode": "rank"})
 
     def test_qualifying_tiebreak_filters_unavailable_with_default_drop(self):
@@ -674,7 +682,7 @@ class IfmarContractTests(unittest.TestCase):
             item["status"] == "DNS"
             for row in rows for item in row["results"]))
 
-    def test_final_tiebreaks_use_overall_group_order(self):
+    def test_final_groups_lock_order_then_use_local_tiebreaks(self):
         final_phase = normalize_format("3q3f")["phases"][1]
         event = _event("3q3f", entries=4, min_size=2)
         event["format"]["phases"] = [final_phase]
@@ -694,12 +702,79 @@ class IfmarContractTests(unittest.TestCase):
         by = {row["entry_id"]: row for row in rows}
         self.assertEqual([row["entry_id"] for row in rows],
                          ["e1", "e2", "e3", "e4"])
-        self.assertEqual([row["points"] for row in rows], [0, 2, 3, 4])
+        self.assertEqual([row["points"] for row in rows], [0, 2, 0, 2])
+        self.assertEqual([row["group"] for row in rows],
+                         ["A", "A", "B", "B"])
+        self.assertEqual([row["group_position"] for row in rows], [1, 2, 1, 2])
+        self.assertEqual([row["group_size"] for row in rows], [2, 2, 2, 2])
         self.assertEqual(by["e1"]["best_finish"], 1)
-        self.assertEqual(by["e3"]["best_finish"], 3)
+        self.assertEqual(by["e3"]["best_finish"], 1)
         self.assertEqual(by["e1"]["wins"], 1)
-        self.assertEqual(by["e3"]["wins"], 0)
+        self.assertEqual(by["e3"]["wins"], 1)
         self.assertEqual(by["e3"]["seed"], 3)
+
+    def test_group_priority_beats_points_even_when_group_a_dns(self):
+        final_phase = normalize_format("3q3f")["phases"][1]
+        final_phase["points"]["table"] = [100, 70, 50, 30]
+        event = _event("3q3f", entries=4, min_size=2)
+        event["format"]["phases"] = [final_phase]
+        event["stages"] = [
+            {"id": "fa", "phase_id": final_phase["id"], "class_id": "c1",
+             "kind": "final", "round": 1, "group": "A", "sequence": 1,
+             "status": "saved", "entry_ids": ["e1", "e2"]},
+            {"id": "fb", "phase_id": final_phase["id"], "class_id": "c1",
+             "kind": "final", "round": 1, "group": "B", "sequence": 2,
+             "status": "saved", "entry_ids": ["e3", "e4"]},
+        ]
+        results = {
+            "fa": [_result("e1", 1),
+                   _result("e2", 2, status="DNS", best_ms=None)],
+            "fb": [_result("e3", 1), _result("e4", 2)],
+        }
+        rows = event_standings(event, results)
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["e1", "e2", "e3", "e4"])
+        # A2 DNS earns group-A last place (70) while B1 earns winner points
+        # (100); A2 still ranks above every Group B driver.
+        self.assertEqual([row["points"] for row in rows], [100, 70, 100, 70])
+        self.assertEqual([row["position"] for row in rows], [1, 2, 3, 4])
+
+    def test_multileg_final_groups_drop_within_their_own_group(self):
+        final_phase = normalize_format("3q3f")["phases"][1]
+        final_phase["sessions"] = 3
+        final_phase["drop"] = {"worst": 1}
+        event = _event("3q3f", entries=4, min_size=2)
+        event["format"]["phases"] = [final_phase]
+        event["stages"] = []
+        for round_no in (1, 2, 3):
+            for group, ids in (("A", ["e1", "e2"]), ("B", ["e3", "e4"])):
+                event["stages"].append({
+                    "id": f"f{round_no}{group.lower()}",
+                    "phase_id": final_phase["id"], "class_id": "c1",
+                    "kind": "final", "round": round_no, "group": group,
+                    "sequence": (round_no - 1) * 2 + (0 if group == "A" else 1),
+                    "status": "saved", "entry_ids": ids,
+                })
+        results = {
+            "f1a": [_result("e1", 1), _result("e2", 2)],
+            "f1b": [_result("e3", 2), _result("e4", 1)],
+            "f2a": [_result("e1", 2), _result("e2", 1)],
+            "f2b": [_result("e3", 1), _result("e4", 2)],
+            "f3a": [_result("e1", 1), _result("e2", 2)],
+            "f3b": [_result("e3", 2), _result("e4", 1)],
+        }
+        rows = event_standings(event, results)
+        by = {row["entry_id"]: row for row in rows}
+        # e2 wins leg 2 (0 points), then drops a 2-point leg -> 2 total.
+        # e3 wins leg 2 in Group B (0 points) and drops a 2-point leg -> 2.
+        self.assertEqual(by["e1"]["points"], 0)
+        self.assertEqual(by["e2"]["points"], 2)
+        self.assertEqual(by["e3"]["points"], 2)
+        self.assertEqual(by["e4"]["points"], 0)
+        self.assertEqual([row["entry_id"] for row in rows],
+                         ["e1", "e2", "e4", "e3"])
+        self.assertEqual(by["e4"]["group_position"], 1)
+        self.assertEqual(by["e3"]["group_position"], 2)
 
 
 class EventAdvancementTests(unittest.TestCase):
@@ -1488,9 +1563,11 @@ class IfmarScoringTests(unittest.TestCase):
         rows_b = [_result("b1", 1), _result("b2", 2, status="DNQ", best_ms=9000)]
         scored_a = stage_points(stage_a, rows_a, phase, group_sizes=sizes)
         scored_b = stage_points(stage_b, rows_b, phase, group_sizes=sizes)
-        # Both DNQ and DNS get the same last-place points for the whole field.
-        self.assertEqual([row["points"] for row in scored_a], [0, 4])
-        self.assertEqual([row["points"] for row in scored_b], [3, 4])
+        # DNS/DNQ last-place points and scored positions are local to a group.
+        self.assertEqual([row["points"] for row in scored_a], [0, 2])
+        self.assertEqual([row["points"] for row in scored_b], [0, 2])
+        self.assertEqual([row["scored_position"] for row in scored_a], [1, 2])
+        self.assertEqual([row["scored_position"] for row in scored_b], [1, 2])
 
     def test_provisional_qualifying_ignores_unfinished_round(self):
         event = _event("3q3f", entries=4, min_size=2)

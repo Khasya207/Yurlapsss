@@ -484,10 +484,10 @@ def _normalize_phase(raw: dict, index: int) -> dict:
                                base["points"].get("basis", "round")) or "round").lower()
     if basis not in POINTS_BASIS:
         raise EventError("Basis poin harus round atau group")
-    # Per-group scoring only exists for qualification; finals already score
-    # each final tier separately.
+    # Finals always score every group separately: each group winner earns
+    # winner points and only drivers inside that group are compared.
     if kind != "qualifying":
-        basis = "round"
+        basis = "group"
     table = _points_table(points_raw.get("table", base["points"].get("table")))
     dnq_mode = str(points_raw.get("dnq_mode",
                                   base["points"].get("dnq_mode", "last"))
@@ -551,16 +551,18 @@ def _normalize_phase(raw: dict, index: int) -> dict:
         raise EventError("Distribusi grup tidak dikenal")
     if kind == "final":
         # The final is always a rank block taken from qualification.  There is
-        # no random draw and no re-seed between legs.
+        # no random draw, no re-seed between legs, and no fill/even choice:
+        # the top group is filled first.
         distribution = "block"
     sizing_raw = groups_raw.get("sizing")
     if sizing_raw in (None, ""):
-        # Qualification and finals fill the first group by default.
         sizing = "fill"
     else:
         sizing = str(sizing_raw).lower()
         if sizing not in GROUP_SIZING:
             raise EventError("Pembagian grup harus fill atau even")
+    if kind == "final":
+        sizing = "fill"
     reseed = str(groups_raw.get("reseed", base["groups"].get("reseed", "none"))).lower()
     if reseed not in RESEED_MODES:
         raise EventError("Re-seed harus none, second, atau all")
@@ -1026,8 +1028,9 @@ def event_regulations(event: dict, language: str = "id") -> dict:
                     ("  Points: " if en else "  Poin: ")
                     + ("1, 2, 3, ..." if winner else "0, 2, 3, ... (IFMAR)")
                     + ".")
-            if (phase["kind"] == "qualifying"
-                    and str(points.get("basis") or "round") == "group"):
+            if (phase["kind"] == "final"
+                    or (phase["kind"] == "qualifying"
+                        and str(points.get("basis") or "round") == "group")):
                 points_line += (" Each group is scored separately." if en
                                 else " Setiap grup dinilai sendiri.")
             if points.get("dnq_mode") != "penalty":
@@ -3353,18 +3356,21 @@ def _plain_stage_points(stage: dict, rows: list, phase: dict, *,
                         group_sizes: Optional[dict] = None) -> list:
     rows = [dict(row) for row in rows]
     group_sizes = group_sizes or {}
-    offset = 0
     if phase["kind"] == "final":
-        for label in sorted(group_sizes, key=_group_index):
-            if _group_index(label) >= _group_index(stage.get("group", "A")):
-                break
-            offset += int(group_sizes[label])
-    field_size = int(sum(int(size or 0) for size in group_sizes.values())
-                     or (offset + len(rows)))
+        # Every final group is its own classification.  The group winner
+        # earns winner points, and DNS/DNQ uses the last position of that
+        # group, not the whole final field.  There is no cross-group offset.
+        label = str(stage.get("group") or "A")
+        raw_size = group_sizes.get(label)
+        if raw_size in (None, ""):
+            raw_size = len(stage.get("entry_ids") or [])
+        field_size = max(1, int(raw_size or 0), len(rows))
+    else:
+        field_size = max(1, len(rows))
     for index, row in enumerate(rows):
         status = _row_status(row, phase)
         pos = int(row.get("position") or row.get("pos") or index + 1)
-        scored_pos = offset + pos if status in ("FIN", "DNF") else offset + index + 1
+        scored_pos = pos if status in ("FIN", "DNF") else index + 1
         penalty = _penalty_for(phase, status, field_size=field_size,
                                last_position=field_size)
         if penalty is not None:
@@ -3376,6 +3382,15 @@ def _plain_stage_points(stage: dict, rows: list, phase: dict, *,
         row["status"] = status
         row["scored_position"] = scored_pos
     return rows
+
+
+def _stage_field_size(stage: dict, rows: Optional[list] = None) -> int:
+    """Participants in one stage group, for local last-place penalties."""
+    entries = {str(entry_id) for entry_id in (stage.get("entry_ids") or [])
+               if str(entry_id or "")}
+    row_ids = {str(row.get("entry_id") or "") for row in (rows or [])
+               if isinstance(row, dict) and str(row.get("entry_id") or "")}
+    return max(1, len(entries), len(row_ids))
 
 
 def _combined_round_points(round_stages: list, results_by_stage: dict,
@@ -3422,9 +3437,10 @@ def score_round(phase_stages: list, results_by_stage: dict, phase: dict,
 
     Qualification combines every group in the same round into one
     classification by default.  With ``points.basis == "group"`` each group is
-    classified and scored on its own instead.  Finals keep their A/B/C order
-    but still use one overall point table.  ``roster`` is the optional active
-    entry list of the qualifying class.
+    classified and scored on its own instead.  Every final group is always
+    scored independently with the phase point table: each group winner earns
+    winner points and DNS/DNQ uses that group's last position.  ``roster`` is
+    the optional active entry list of the qualifying class.
     """
     points_cfg = phase.get("points") or {}
     if (phase.get("kind") == "qualifying"
@@ -3489,7 +3505,7 @@ def _best_rounds(results: list, direction: str) -> list:
 
 
 def _overall_position(row: dict) -> int:
-    """Return the classification position across all groups of a round."""
+    """Return the classification position inside this round/group."""
     for key in ("position", "scored_position"):
         value = row.get(key)
         if value not in (None, ""):
@@ -3719,8 +3735,8 @@ def _result_row_record(stage: dict, row: dict, phase: dict,
     status = _row_status(row, phase)
     position = int(row.get("position") or row.get("pos") or 0)
     if phase.get("kind") == "final":
-        # Final tie-breaks (best finish, wins) must compare the overall A/B/C
-        # order, not the position inside one group.
+        # Final groups are classified independently, so finish/wins
+        # tie-breaks compare positions inside that group only.
         position = int(row.get("scored_position") or position or 0)
     return {
         "stage_id": stage.get("id"),
@@ -3781,6 +3797,8 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
 
     by_entry = {}
     seed_order = []
+    entry_group = {}
+    group_members = {}
     rounds_all = sorted({int(stage.get("round") or 0) for stage in phase_stages})
 
     if is_qualifying:
@@ -3928,8 +3946,8 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
                 continue
             rows = list(scored_by_stage.get(stage_id) or [])
             present = {str(row.get("entry_id") or "") for row in rows}
-            field_size = len({str(value) for item in phase_stages
-                              for value in (item.get("entry_ids") or [])})
+            group = str(stage.get("group") or "A").upper() or "A"
+            field_size = _stage_field_size(stage, rows)
             for entry_id in stage.get("entry_ids") or []:
                 if str(entry_id) not in present:
                     rows.append({
@@ -3949,6 +3967,8 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
                 record = _result_row_record(stage, row, phase, entry_id)
                 record.pop("_sequence", None)
                 by_entry.setdefault(entry_id, []).append(record)
+                entry_group.setdefault(entry_id, group)
+                group_members.setdefault(group, set()).add(entry_id)
 
     seed_index = {entry_id: index + 1
                   for index, entry_id in enumerate(seed_order)}
@@ -3961,11 +3981,31 @@ def aggregate_phase(stages: list, results_by_stage: dict, phase: dict,
         summary["entry_id"] = entry_id
         summary["seed"] = seed_index.get(entry_id, 10**9)
         summaries.append(summary)
-    # The summary follows the phase's points direction: lowest total wins for
-    # IFMAR and an increasing table, highest total wins for a decreasing table.
-    summaries.sort(key=lambda item: _summary_key(item, phase))
-    for index, summary in enumerate(summaries, 1):
-        summary["position"] = index
+    # Finals first lock the group order A → B → C, then rank drivers inside
+    # their own group.  Qualifying keeps one overall order per classification
+    # mode.  The summary itself follows the phase points direction: lowest
+    # total wins for IFMAR and an increasing table, highest total wins for a
+    # decreasing table.
+    if kind == "final":
+        for summary in summaries:
+            group = entry_group.get(str(summary.get("entry_id") or ""), "A")
+            summary["group"] = group
+        summaries.sort(key=lambda item: (
+            _group_index(str(item.get("group") or "A")),
+            _summary_key(item, phase),
+        ))
+        group_positions = {}
+        for index, summary in enumerate(summaries, 1):
+            group = str(summary.get("group") or "A")
+            position = group_positions.get(group, 0) + 1
+            group_positions[group] = position
+            summary["position"] = index
+            summary["group_position"] = position
+            summary["group_size"] = len(group_members.get(group) or ()) or position
+    else:
+        summaries.sort(key=lambda item: _summary_key(item, phase))
+        for index, summary in enumerate(summaries, 1):
+            summary["position"] = index
     return summaries
 
 

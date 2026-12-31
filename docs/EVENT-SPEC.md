@@ -262,9 +262,9 @@ Urutan lomba dan hasil:
       "lap_finish_mode": "current_lap",
       "preset_id": null,
       "preset_name": "",
-      "points": {"winner": 0, "basis": "round", "table": [],
+      "points": {"winner": 0, "basis": "group", "table": [],
                  "dnq_mode": "last", "dnq_points": null},
-      "groups": {},
+      "groups": {"sizing": "fill", "distribution": "block"},
       "seed": {"mode": "standings", "best_of": null, "tiebreak": []},
       "drop": {"worst": 1},
       "advance": null,
@@ -293,8 +293,8 @@ Final:
 1. Jumlah leg
 2. Drop worst
 3. Preset
-4. Pembagian grup
-5. Scoring
+4. Pembagian grup (blok peringkat; tanpa pilihan isi grup/bagi rata)
+5. Scoring (read-only: per grup — juara tiap grup mendapat poin juara)
 6. Tie-breaker
 
 Langkah **Scoring** kualifikasi memuat pilihan **Mode klasifikasi**:
@@ -303,7 +303,8 @@ Pada mode `1 hasil terbaik`, satu ronde terbaik per pembalap diurutkan memakai
 `rank` preset fase (mis. `best` = lap tercepat, `result` = hasil/waktu ronde);
 kontrol poin, basis poin, dan drop tidak dipakai di tampilan, tetapi nilainya
 tetap tersimpan bila operator kembali ke mode poin. Final selalu menampilkan
-mode klasifikasi read-only `Poin + drop terburuk`.
+mode klasifikasi read-only `Poin + drop terburuk` dan basis poin read-only
+`Per grup — juara tiap grup mendapat poin juara`.
 
 Tidak ada panel `Pengaturan lanjutan`. Field milik preset bersifat read-only
 per fase: target, value, rank, finish mode, start mode, stagger mode/gap,
@@ -332,15 +333,21 @@ countdown, random GO, dan sound.
   - `even`: bagi rata jumlah peserta ke semua grup.
   - 12 peserta, max 8, min 4 → `fill` 8/4, `even` 6/6.
   - 23 peserta, max 10, min 4 → `fill` 10/9/4, `even` 8/8/7.
-- Dokumen lama tanpa `sizing` memakai `fill` untuk kualifikasi dan final.
+- Pilihan `fill` / `even` hanya untuk kualifikasi. Final selalu memakai
+  `fill` (isi grup teratas dulu), termasuk dokumen lama yang menyimpan
+  `even`. Label UI kualifikasi: "Isi grup teratas dulu" dan "Bagi rata".
 - Distribusi `snake` dan `random` mengatur urutan peserta; `block` memakai
   urutan berurutan. Q1 selalu dibagi berurutan dari urutan seeding awal.
 - Ronde kualifikasi mode `points_drop` secara default menggabungkan seluruh
   grup dalam satu klasemen ronde sebelum memberi poin. `points.basis = group`
   menilai tiap grup sendiri (juara setiap grup mendapat poin juara). Mode
   `best_result` tidak memakai poin.
+- Final selalu menilai tiap grup sendiri dengan tabel poin yang sama
+  (`points.basis = group`): juara setiap grup mendapat poin juara, tanpa offset
+  antar grup. DNS/DNQ memakai posisi terakhir ukuran grupnya, dan drop
+  terburuk dihitung di dalam grup masing-masing.
 - Final memakai `distribution = block` dari klasemen kualifikasi. Tidak ada
-  undian acak dan tidak ada re-seed antar leg.
+  undian acak, tidak ada pilihan `sizing`, dan tidak ada re-seed antar leg.
 - Satu peserta hanya boleh berada di satu grup dalam satu ronde. Aturan ini
   dijaga saat start sesi (ID ganda atau irisan dengan sesi saudara satu
   kelas/fase/ronde ditolak) dan saat memindahkan peserta manual
@@ -377,6 +384,8 @@ Aturan:
 Final dipaksa kanonik:
 
 - `distribution = block`
+- `groups.sizing = fill`
+- `points.basis = group`
 - `reseed = none`, `reseed_scope = group`, `reseed_format = rank`
 - `seed.mode = standings`
 - `advance = null`
@@ -438,9 +447,12 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
     `last` juga memakai nilai terakhir.
   - UI menyediakan `IFMAR 0`, `IFMAR 1`, dan `Kustom`, dengan tombol
     `+ 5 posisi`, `− 5 posisi`, dan `Isi ulang IFMAR`.
-- `points.basis` hanya untuk kualifikasi mode poin:
-  - `round` (default): semua grup dalam satu ronde digabung, lalu diberi poin.
+- `points.basis` untuk kualifikasi mode poin (final tidak punya pilihan):
+  - `round` (default kualifikasi): semua grup dalam satu ronde digabung, lalu
+    diberi poin.
   - `group`: setiap grup diberi poin sendiri.
+  - Final selalu `group`: setiap grup dinilai sebagai klasifikasi sendiri
+    dengan tabel poin yang sama; tidak ada offset posisi antar grup.
 - Arah poin mengikuti tabel: tanpa tabel selalu low point (total terkecil
   menang); tabel kustom naik (mis. 0, 2, 3) low point, tabel turun
   (mis. 100, 90, 80) high point (total terbesar menang).
@@ -448,6 +460,8 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
   - `dnq_mode = last` → semua DNQ/DNS mendapat poin posisi terakhir.
   - `dnq_mode = penalty` → semua DNQ/DNS mendapat `dnq_points`.
   - Jika `dnq_points` kosong, fallback ke ukuran field (posisi terakhir).
+  - Pada final, "posisi terakhir" adalah posisi terakhir di grup itu
+    (`group_size`), bukan jumlah seluruh peserta final.
 - Status hasil:
   - `FIN` — finis dan memenuhi ranking; pada target waktu juga starter yang
     memenuhi minimum lap ranking saat sesi ditutup.
@@ -465,7 +479,8 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
     tetap dihitung. Jika semua ronde yang diikuti tidak dapat dibuang,
     drop efektif lebih kecil dari `drop.worst`.
   - Final: semua baris boleh menjadi hasil terburuk yang dibuang, termasuk
-    DNQ dan DNS (perilaku lama).
+    DNQ dan DNS (perilaku lama). Drop dihitung terpisah di dalam tiap grup
+    berdasarkan leg grup itu sendiri.
   - Mode `best_result`: drop diabaikan.
 - Tie-breaker kualifikasi default:
   `points`, `second_points`, `third_points`, `best_round_time`,
@@ -500,13 +515,26 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
   tie-breaker menghasilkan `qualifying_standings` sementara.
 - Mode `best_result`: peringkat dari satu ronde terbaik sesuai `phase.rank`
   dan aturan seri fase; poin, drop, dan basis grup tidak dipakai.
-- Klasemen Event hanya berasal dari fase final dan diurutkan berdasarkan
-  posisi finis final, bukan poin kualifikasi. Final selalu mode poin dan tidak
-  memakai roster kualifikasi.
+- Klasemen Event hanya berasal dari fase final, bukan poin kualifikasi. Final
+  selalu mode poin dan tidak memakai roster kualifikasi.
+- Klasemen Event resmi memakai prioritas grup: semua driver Grup A, lalu
+  Grup B, lalu Grup C; di dalam tiap grup diurutkan berdasarkan poin (sesuai
+  arah tabel) lalu tie-breaker fase. Driver A yang DNS/DNQ tetap di atas
+  juara Grup B, walaupun poin grup B lebih baik. Poin yang ditampilkan tiap
+  driver adalah poin yang didapat di grupnya sendiri (tanpa offset).
+- Tiap baris klasemen final membawa `group`, `group_position` (posisi di
+  dalam grup), dan `group_size`; `position` tetap posisi resmi Event.
 - Poin kualifikasi tidak pernah masuk klasemen Event.
 - Sebelum ada hasil final, klasemen Event kosong; tab Klasemen menampilkan
   kualifikasi sementara dan pesan bahwa klasemen menunggu hasil final.
-- Final A/B/C memakai offset keseluruhan: A1…A8, lalu B1…, lalu C1…
+- Final dengan lebih dari satu grup non-bump-up menampilkan toggle
+  **Klasemen Event / Klasemen Grup**. Klasemen Grup memakai `group_position`
+  dan menghitung ulang gap di dalam grup; rincian ronde selalu per grup dan
+  memuat semua leg grup tersebut. Final satu grup dan bump-up tidak
+  menampilkan toggle Grup tambahan.
+- Bump-up tidak berubah: urutan resmi seluruh finalis A, lalu non-bumper B,
+  lalu non-bumper C; poin dan tie-break hanya dibandingkan di dalam grup
+  masing-masing dan hanya FIN/DNF yang naik.
 - Jika format tidak punya final, fase terakhir yang punya hasil dipakai
   sebagai klasemen Event.
 
@@ -618,8 +646,11 @@ atas. Final tetap tidak memakai re-seed dan tidak menerima peserta manual.
 
 ### Klasemen
 
-- Tab Klasemen menampilkan klasemen final per kelas.
+- Tab Klasemen menampilkan klasemen final per kelas dengan urutan grup
+  A → B → C lalu poin/tie-break di dalam grup.
 - Filter kelas tersedia bila Event punya lebih dari satu kelas.
+- Final multi-grup non-bump-up punya toggle Klasemen Event / Klasemen Grup,
+  tab per grup, dan rincian ronde per grup (semua leg grup itu).
 - Kualifikasi sementara ditampilkan terpisah selama final belum selesai.
 
 ## 5. Penyimpanan dan Sinkronisasi
@@ -768,72 +799,74 @@ Tidak boleh ada transponder, account ID, atau log passing di payload publik.
     kriteria final.
 14. Re-seed `second`: Q2 berubah, Q3 menyalin Q2.
 15. Final dipaksa block, tanpa re-seed, seeding dari klasemen.
-16. Klasemen Event kosong sebelum hasil final; setelah final urutannya posisi
-    finis final, bukan poin kualifikasi.
-17. Q1 boleh direset sebelum Q2 mulai; setelah Q2 mulai Q1 terkunci.
-18. Template `bump-up`: 24 peserta, max 8, bump 2 → final C 8, B 8, A 8;
+16. Klasemen Event kosong sebelum hasil final; setelah final urutannya grup
+    A → B → C lalu poin/tie-break di dalam grup, bukan poin kualifikasi.
+17. Final multi-grup: tiap grup memakai tabel poin yang sama tanpa offset;
+    A2 DNS tetap di atas juara B; drop, DNS/DNQ, dan gap dihitung per grup.
+18. Q1 boleh direset sebelum Q2 mulai; setelah Q2 mulai Q1 terkunci.
+19. Template `bump-up`: 24 peserta, max 8, bump 2 → final C 8, B 8, A 8;
     setelah kualifikasi hanya C yang `ready`, B dan A `planned`.
-19. Hasil C disimpan: 2 teratas masuk B sebagai bumper di belakang 8 finalis
+20. Hasil C disimpan: 2 teratas masuk B sebagai bumper di belakang 8 finalis
     langsung; B menjadi 10 driver dan `ready`. Setelah B disimpan, A menjadi
     `ready` dengan 10 driver.
-20. Bump hanya mengambil status `FIN` dan `DNF`; `DNS` dan `DNQ` (termasuk
+21. Bump hanya mengambil status `FIN` dan `DNF`; `DNS` dan `DNQ` (termasuk
     `DSQ` lama yang dilipat ke `DNQ`) dilewati.
-21. Klasemen bump-up berisi setiap driver tepat sekali: A, lalu non-bumper B,
+22. Klasemen bump-up berisi setiap driver tepat sekali: A, lalu non-bumper B,
     lalu non-bumper C.
-22. Reset C menghapus bumper C dari B dan mengembalikan B yang belum dimulai
+23. Reset C menghapus bumper C dari B dan mengembalikan B yang belum dimulai
     menjadi `planned`; reset C ditolak setelah B dimulai.
-23. `count >= max` atau kapasitas/min final yang tidak cukup ditolak sebelum
+24. `count >= max` atau kapasitas/min final yang tidak cukup ditolak sebelum
     jadwal dibuat.
-24. Lembar regulasi bump-up memuat jumlah final, ukuran grid, aturan FIN/DNF,
+25. Lembar regulasi bump-up memuat jumlah final, ukuran grid, aturan FIN/DNF,
     dan urutan klasemen A → B non-bumper → C non-bumper.
-25. Satu sesi disimpan tanpa finalisasi → `results_state = live`, klasemen
+26. Satu sesi disimpan tanpa finalisasi → `results_state = live`, klasemen
     live terisi, dan `published_at` tetap `null`.
-26. Semua sesi tersimpan → status Event menjadi `completed` lewat
+27. Semua sesi tersimpan → status Event menjadi `completed` lewat
     `refresh_event_status()`, tetapi `results_state` tetap `live` dan
     `published_at` tetap `null` sampai finalisasi eksplisit. `POST
     /api/event/publish` mengisi `published_at`, mengubah `results_state` ke
     `final`, sesi `saved`/`locked` menjadi `published`, dan Event menjadi
     read-only; koreksi hasil/lap ditolak `409`.
-27. Entri `withdrawn`/`rejected` tidak muncul di proyeksi publik; transponder
+28. Entri `withdrawn`/`rejected` tidak muncul di proyeksi publik; transponder
     dan account ID tidak pernah bocor ke payload anonim.
-28. Reset atau pembatalan hasil mengembalikan proyeksi ke kondisi terbaru
+29. Reset atau pembatalan hasil mengembalikan proyeksi ke kondisi terbaru
     tanpa mengubah data Event lain.
-29. Jadwal sudah diproyeksikan ke `published_stages` tetapi belum ada hasil →
+30. Jadwal sudah diproyeksikan ke `published_stages` tetapi belum ada hasil →
     `results_state` tetap `null`; website menampilkan jadwal tanpa label live.
-30. Kualifikasi mode `best_result` rank `best`: lap tercepat sah menjadi kunci
+31. Kualifikasi mode `best_result` rank `best`: lap tercepat sah menjadi kunci
     utama; ronde FIN/DNF dihitung, ronde DNS/tanpa hasil tidak; poin 0 dan drop
     diabaikan; seri diputus tie-breaker fase lalu ID peserta.
-31. Kualifikasi mode `best_result` rank `result`: satu ronde terbaik diurutkan
+32. Kualifikasi mode `best_result` rank `result`: satu ronde terbaik diurutkan
     lap terbanyak lalu total waktu (lalu lap tercepat); rank lain (`top3`,
     `top5`, `consecutive3`, `consecutive5`) memakai metriknya masing-masing;
     poin 0 dan drop diabaikan.
-32. `classification.mode` tak dikenal ditolak; dokumen lama `best_lap`/
+33. `classification.mode` tak dikenal ditolak; dokumen lama `best_lap`/
     `best_round` dinormalisasi menjadi `best_result` dengan rank `best`/
     `result`; final dengan mode lain dinormalisasi menjadi `points_drop`.
-33. Peserta terlambat masuk setelah Q1/Q2: ronde terlewat menjadi DNS berpoin
+34. Peserta terlambat masuk setelah Q1/Q2: ronde terlewat menjadi DNS berpoin
     posisi terakhir dan tampil di belakang; ronde yang diikuti tetap dihitung.
-34. Peserta yang masih terdaftar di sesi ronde belum disimpan tidak mendapat
+35. Peserta yang masih terdaftar di sesi ronde belum disimpan tidak mendapat
     DNS sintetis; ronde yang belum dimulai tidak dikarang DNS.
-35. Dua baris peserta pada ronde yang sama tidak dijumlahkan; dipilih baris
+36. Dua baris peserta pada ronde yang sama tidak dijumlahkan; dipilih baris
     terbaik menurut metrik ronde lalu urutan sesi.
-36. `seed_round` dan `advance_phase` memasukkan peserta aktif terlambat di
+37. `seed_round` dan `advance_phase` memasukkan peserta aktif terlambat di
     urutan terakhir.
-37. `Atur peserta` manual hanya untuk kualifikasi sebelum sesi dimulai;
+38. `Atur peserta` manual hanya untuk kualifikasi sebelum sesi dimulai;
     final, sesi non-kualifikasi, sesi tersimpan/locked/review/live, race live,
     dan ronde lebih akhir dimulai ditolak.
-38. `POST /api/event/stage-entries`: satu peserta satu grup per ronde; ID
+39. `POST /api/event/stage-entries`: satu peserta satu grup per ronde; ID
     ganda dan kapasitas lebih ditolak; peserta dicabut otomatis dari grup
     asal; grup asal `active` tetap `active` selama masih berisi peserta dan
     kembali `planned` saat kosong.
-39. Perpindahan peserta dari grup asal yang punya hasil nyata atau lap
+40. Perpindahan peserta dari grup asal yang punya hasil nyata atau lap
     tersimpan ditolak `409`; placeholder DNS boleh dipindahkan dan barisnya
     dibersihkan.
-40. Menambah peserta tidak membersihkan jadwal (`schedule_cleared: false`);
+41. Menambah peserta tidak membersihkan jadwal (`schedule_cleared: false`);
     peserta baru boleh ditambahkan setelah jadwal/race dimulai; kelas
     peserta yang sudah masuk jadwal tetap terkunci.
-41. Start tanpa check-in race ditolak `409` dengan `Belum check-in race: ...`;
+42. Start tanpa check-in race ditolak `409` dengan `Belum check-in race: ...`;
     check-in manual mengisi `race_checkin_at` sehingga race siap dimulai.
-42. Rekor track mengabaikan Event yang diarsipkan dan kelas yang sudah
+43. Rekor track mengabaikan Event yang diarsipkan dan kelas yang sudah
     dihapus; archive/delete Event menghitung ulang track dokumen dan track
     `event_lap`; delete kelas menghapus rekor kelas itu di semua track.
 43. Dokumen Event lama dengan fase `heat` atau format `2h-final` ditolak dengan

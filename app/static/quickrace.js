@@ -3394,6 +3394,7 @@ function eventClampPhase(phase){
   if(!['fill','even'].includes(groups.sizing)) groups.sizing = 'fill';
   if(phase.kind === 'final'){
     groups.distribution = 'block';
+    groups.sizing = 'fill';
     groups.reseed = 'none';
     phase.seed = phase.seed || {};
     phase.seed.mode = 'standings';
@@ -3408,7 +3409,8 @@ function eventClampPhase(phase){
   phase.points = phase.points || {};
   phase.points.winner = String(phase.points.winner ?? 0) === '1' ? 1 : 0;
   phase.points.basis = phase.kind === 'qualifying'
-    && phase.points.basis === 'group' ? 'group' : 'round';
+    ? (phase.points.basis === 'group' ? 'group' : 'round')
+    : 'group';
   phase.points.table = (Array.isArray(phase.points.table) ? phase.points.table : [])
     .slice(0, 100)
     .map(value => {
@@ -4218,9 +4220,9 @@ function eventPhaseSeeding(event, phase, index, lock){
         ? `<label class="ev-field"><span>Jumlah grup ${evHelp('Jumlah grup tetap untuk setiap ronde.')}</span>
             ${evNumber(`format.phases.${index}.groups.count`, groups.count, {min:1,max:26,disabled:lock,rerender:true})}</label>`
         : `<div class="ev-readonly"><span>Jumlah grup</span><b>${esc(auto || 'Mengikuti peserta')}</b></div>`}
-      ${bump ? '' : `<label class="ev-field"><span>Pembagian grup ${evHelp('Isi grup awal: grup A diisi sampai batas max dulu, sisanya ke grup berikutnya. Bagi rata: jumlah driver diseimbangkan antar grup.')}</span>
+      ${bump || phase.kind === 'final' ? '' : `<label class="ev-field"><span>Pembagian grup ${evHelp('Isi grup teratas dulu: grup A diisi sampai batas max dulu, sisanya ke grup berikutnya. Bagi rata: jumlah driver diseimbangkan antar grup.')}</span>
         <select data-evt="format.phases.${index}.groups.sizing" ${lock ? 'disabled' : ''}>
-          ${evOptions([['fill','Isi grup awal'],['even','Bagi rata']], groups.sizing || 'fill')}
+          ${evOptions([['fill','Isi grup teratas dulu'],['even','Bagi rata']], groups.sizing || 'fill')}
         </select></label>`}
     </div>
     ${phase.kind === 'qualifying' ? `
@@ -4318,7 +4320,7 @@ function eventPhaseScoring(phase, index, lock){
             <select data-evt="format.phases.${index}.points.basis" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
               ${evOptions([['round','Gabungan per ronde'],['group','Per grup']], basis)}
             </select></label>`
-        : `<div class="ev-readonly"><span>Basis poin</span><b>Klasemen gabungan final</b></div>`}
+        : `<div class="ev-readonly"><span>Basis poin</span><b>Per grup — juara tiap grup mendapat poin juara</b></div>`}
       <label class="ev-field"><span>DNQ / DNS ${evHelp('Posisi terakhir: semua peserta yang gagal mendapat poin yang sama, yaitu poin posisi paling belakang. Poin penalti: semua mendapat angka tetap.')}</span>
         <select data-evt="format.phases.${index}.points.dnq_mode" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
           ${evOptions([['last','Posisi terakhir'],['penalty','Poin penalti']], mode)}
@@ -6371,26 +6373,13 @@ function eventRoundGroups(event, classId, kind){
   const stored = eventStageResultMap();
   const bump = eventIsBumpUp(phase);
   const direction = eventPointsDirection(phase.points);
-  const groups = new Map();
-  stages.forEach(stage => {
-    const round = Number(stage.round) || 1;
-    const group = String(stage.group || 'A');
-    const key = bump ? 'g:' + group : 'r:' + round;
-    if(!groups.has(key)){
-      groups.set(key, {key, round, group: bump ? group : '',
-        bump, stages: []});
-    }
-    groups.get(key).stages.push(stage);
-  });
-  return [...groups.values()].map(group => {
-    group.stages.sort((a, b) =>
-      (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
-    group.stageIds = group.stages.map(stage => String(stage.id));
-    group.shortLabel = eventRoundCode(kind, group.round, group.group, phase);
-    group.label = eventRoundLabel(kind, group.round, group.group, phase);
+  const groupLabels = new Set(stages.map(stage => String(stage.group || 'A')));
+  const groupedFinal = kind === 'final' && (bump || groupLabels.size > 1);
+
+  function rowsFor(stageList){
     const rows = [];
     let resultStages = 0;
-    group.stages.forEach(stage => {
+    stageList.forEach(stage => {
       const stageId = String(stage.id);
       const storedResult = stored[stageId];
       const hasResult = Object.prototype.hasOwnProperty.call(stored, stageId);
@@ -6398,30 +6387,33 @@ function eventRoundGroups(event, classId, kind){
       const present = new Set();
       ((storedResult && storedResult.rows) || []).forEach(raw => {
         present.add(String(raw.entry_id || ''));
-        rows.push(eventStandingsRoundRow(stage, raw, summaries, group.bump, false));
+        rows.push(eventStandingsRoundRow(stage, raw, summaries, bump, false));
       });
       if(hasResult){
         (stage.entry_ids || []).forEach(entryId => {
           if(present.has(String(entryId))) return;
           rows.push(eventStandingsRoundRow(stage, {entry_id: String(entryId)},
-            summaries, group.bump, true));
+            summaries, bump, true));
         });
       }
     });
-    if(kind === 'qualifying' && !group.bump){
+    if(kind === 'qualifying'){
+      const roundNos = new Set(stageList.map(stage => Number(stage.round) || 1));
       const source = DATA.eventQualifying || [];
       source.filter(row => String(row.class_id) === String(classId))
         .forEach(row => {
           (row.results || row.rounds || []).forEach(round => {
-            if(!round || round.stage_id
-                || Number(round.round) !== Number(group.round)) return;
+            if(!round || round.stage_id) return;
+            const roundNo = Number(round.round);
+            if(!roundNos.has(roundNo)) return;
             const entryId = String(row.entry_id || '');
             if(!entryId) return;
             if(rows.some(item => String(item.entry_id) === entryId
-                && Number(item.round) === Number(group.round))) return;
-            const template = group.stages[0] || {round:group.round};
+                && Number(item.round) === roundNo)) return;
+            const template = stageList.find(stage =>
+              Number(stage.round) === roundNo) || stageList[0] || {round:roundNo};
             rows.push(eventStandingsRoundRow({...template, id:null},
-              {entry_id:entryId, round:group.round, status:'DNS'},
+              {entry_id:entryId, round:roundNo, status:'DNS'},
               summaries, false, true));
           });
         });
@@ -6432,13 +6424,97 @@ function eventRoundGroups(event, classId, kind){
         ? (Number(b.points) || 0) - (Number(a.points) || 0)
         : (Number(a.points) || 0) - (Number(b.points) || 0))
       || String(a.entry_id || '').localeCompare(String(b.entry_id || '')));
-    group.rows = rows;
-    group.hasResults = resultStages > 0;
-    group.status = group.stages.every(stage =>
-      ['saved', 'locked', 'published'].includes(String(stage.status || '')))
-      ? 'saved' : resultStages ? 'live' : 'planned';
-    group.groups = [...new Set(rows.map(row => row.group).filter(Boolean))];
-    return group;
+    return {
+      rows,
+      resultStages,
+      groups:[...new Set(rows.map(row => row.group).filter(Boolean))]
+    };
+  }
+
+  function roundSummary(stageList, meta){
+    const sorted = [...stageList].sort((a, b) =>
+      (Number(a.round) || 0) - (Number(b.round) || 0)
+      || (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
+    const built = rowsFor(sorted);
+    const everySaved = sorted.length && sorted.every(stage =>
+      ['saved', 'locked', 'published'].includes(String(stage.status || '')));
+    return {
+      ...meta,
+      stages: sorted,
+      stageIds: sorted.map(stage => String(stage.id)),
+      rows: built.rows,
+      hasResults: built.resultStages > 0,
+      status: everySaved ? 'saved' : built.resultStages ? 'live' : 'planned',
+      groups: built.groups
+    };
+  }
+
+  if(groupedFinal){
+    const byGroup = new Map();
+    stages.forEach(stage => {
+      const group = String(stage.group || 'A');
+      if(!byGroup.has(group)) byGroup.set(group, []);
+      byGroup.get(group).push(stage);
+    });
+    return [...byGroup.entries()].map(([group, list]) => {
+      const sorted = [...list].sort((a, b) =>
+        (Number(a.round) || 0) - (Number(b.round) || 0)
+        || (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
+      const rounds = bump ? [] : [...new Set(sorted.map(stage =>
+        Number(stage.round) || 1))].sort((a, b) => a - b).map(roundNo => {
+        const roundStages = sorted.filter(stage =>
+          (Number(stage.round) || 1) === roundNo);
+        return roundSummary(roundStages, {
+          key:'r:' + roundNo,
+          round:roundNo,
+          group,
+          bump:false,
+          shortLabel:eventRoundCode(kind, roundNo, group, phase),
+          label:eventRoundLabel(kind, roundNo, group, phase)
+        });
+      });
+      const label = bump
+        ? eventRoundLabel(kind, 1, group, phase)
+        : 'Grup ' + group;
+      const built = roundSummary(sorted, {
+        key:'g:' + group,
+        round:bump ? 1 : 0,
+        group,
+        bump,
+        shortLabel:label,
+        label,
+        rounds
+      });
+      if(rounds.length){
+        built.rows = rounds.flatMap(round => round.rows);
+        built.hasResults = rounds.some(round => round.hasResults);
+        built.status = rounds.every(round => round.status === 'saved')
+          ? 'saved' : built.hasResults ? 'live' : 'planned';
+        built.groups = [...new Set(built.rows.map(row => row.group).filter(Boolean))];
+      }
+      return built;
+    }).sort((a, b) =>
+      (Number(a.stages[0]?.sequence) || 0) - (Number(b.stages[0]?.sequence) || 0)
+      || String(a.shortLabel).localeCompare(String(b.shortLabel)));
+  }
+
+  const rounds = new Map();
+  stages.forEach(stage => {
+    const round = Number(stage.round) || 1;
+    const key = 'r:' + round;
+    if(!rounds.has(key)) rounds.set(key, []);
+    rounds.get(key).push(stage);
+  });
+  return [...rounds.entries()].map(([key, list]) => {
+    const roundNo = Number(list[0]?.round) || 1;
+    return roundSummary(list, {
+      key,
+      round:roundNo,
+      group:'',
+      bump,
+      shortLabel:eventRoundCode(kind, roundNo, '', phase),
+      label:eventRoundLabel(kind, roundNo, '', phase)
+    });
   }).sort((a, b) =>
     (Number(a.stages[0]?.sequence) || 0) - (Number(b.stages[0]?.sequence) || 0)
     || String(a.shortLabel).localeCompare(String(b.shortLabel)));
@@ -6453,6 +6529,29 @@ function eventBuildColumns(phase, groups){
       stageIds: groups.flatMap(group => group.stageIds),
       groups: groups.map(group => group.key)
     }];
+  }
+  if(phase?.kind === 'final' && groups.some(group =>
+    (group.rounds || []).length)){
+    // A non-bump-up final with several groups has one column per leg. Every
+    // group's stage in that leg feeds the same column, while the group label
+    // stays on the driver row and group order stays A → B → C.
+    const byRound = new Map();
+    groups.forEach(group => {
+      (group.rounds || []).forEach(round => {
+        const roundNo = Number(round.round) || 1;
+        if(!byRound.has(roundNo)){
+          byRound.set(roundNo, {
+            key: round.key,
+            label: round.label,
+            shortLabel: round.shortLabel,
+            round: roundNo,
+            stageIds: []
+          });
+        }
+        byRound.get(roundNo).stageIds.push(...(round.stageIds || []));
+      });
+    });
+    return [...byRound.values()].sort((a, b) => a.round - b.round);
   }
   return groups.map(group => ({
     key: group.key,
@@ -6564,6 +6663,53 @@ function eventStandingsModel(event, classId, kind){
   const stageMap = new Map((event.stages || []).map(stage =>
     [String(stage.id), stage]));
   const matrix = eventBuildMatrix(standings, columns, stageMap, direction, timeMode);
+  const groupedFinal = kind === 'final' && !eventIsBumpUp(phase)
+    && groups.length > 1
+    && groups.every(group => String(group.key).startsWith('g:'));
+  const groupModels = {};
+  if(groupedFinal){
+    groups.forEach(group => {
+      const roundColumns = (group.rounds || []).map(round => ({
+        key: round.key,
+        label: round.label,
+        shortLabel: round.shortLabel,
+        stageIds: round.stageIds,
+        round: round.round,
+        group: group.group
+      }));
+      const rowGroup = row => String(row.group
+        || (row.results || row.rounds || []).find(item => item?.group)?.group
+        || '');
+      const groupStandings = standings.filter(row =>
+        rowGroup(row) === String(group.group));
+      // Each group is its own classification: group_position is the official
+      // rank inside the group; the Event position stays untouched.
+      const groupMatrix = eventBuildMatrix(groupStandings, roundColumns,
+        stageMap, direction, timeMode);
+      groupMatrix.forEach(row => {
+        row.eventPosition = eventSafePosition(row.position) || null;
+        row.officialPosition = eventSafePosition(row.group_position)
+          || eventSafePosition(row.position) || row.officialPosition;
+      });
+      groupMatrix.sort((a, b) =>
+        (a.officialPosition || 100000000) - (b.officialPosition || 100000000));
+      const groupLeader = groupMatrix.length
+        ? (direction === 'high'
+          ? Math.max(...groupMatrix.map(row => row.points))
+          : Math.min(...groupMatrix.map(row => row.points))) : 0;
+      groupMatrix.forEach(row => {
+        row.gap = direction === 'high'
+          ? groupLeader - row.points : row.points - groupLeader;
+      });
+      groupModels[String(group.group)] = {
+        group: String(group.group),
+        label: group.label,
+        columns: roundColumns,
+        matrix: groupMatrix,
+        groupSize: groupMatrix.length
+      };
+    });
+  }
   return {
     phase,
     kind,
@@ -6576,6 +6722,9 @@ function eventStandingsModel(event, classId, kind){
     groups,
     columns,
     matrix,
+    groupedFinal,
+    groupViewAvailable: groupedFinal,
+    groupModels,
     available: matrix.length > 0 || groups.some(group => group.hasResults),
     hasSchedule: groups.length > 0,
     className: (event.classes || []).find(klass =>
@@ -6692,6 +6841,8 @@ function eventStandingsBlockState(kind){
   if(!view.blocks[key]) view.blocks[key] = {};
   const block = view.blocks[key];
   if(block.roundKey == null) block.roundKey = '';
+  if(block.groupKey == null) block.groupKey = '';
+  if(block.standingsView !== 'group') block.standingsView = 'event';
   if(block.roundSort === undefined) block.roundSort = null;
   if(block.matrixSort === undefined) block.matrixSort = null;
   if(!block.chartTab) block.chartTab = 'heatmap';
@@ -6741,10 +6892,10 @@ function eventStandingsPosBadge(position){
   const tone = value === 1 ? ' p1' : value === 2 ? ' p2' : value === 3 ? ' p3' : '';
   return `<span class="ev-std-pos${tone}">${value || '—'}</span>`;
 }
-function eventStandingsGroupBadge(group, bump){
+function eventStandingsGroupBadge(group, bump, withPrefix){
   if(!group) return '<span class="ev-std-muted">—</span>';
   if(bump) return `<span class="event-tier">Final ${esc(group)}</span>`;
-  return `<span class="ev-std-group">${esc(group)}</span>`;
+  return `<span class="ev-std-group">${esc(withPrefix ? 'Grup ' + group : group)}</span>`;
 }
 function eventStandingsStatusPill(status){
   const value = String(status || 'FIN').toUpperCase();
@@ -6770,8 +6921,9 @@ function eventStandingsRoundCard(event, model, group, block){
   const mode = model.classificationMode || rules?.classificationMode || 'points_drop';
   const bestLabel = mode === 'best_result' ? 'Hasil terbaik' : 'Best';
   const metricColumn = eventStandingsMetric(rules);
-  const showGroup = model.groups.length > 1 || eventIsBumpUp(model.phase)
-    || new Set(group.stages.map(stage => String(stage.group || ''))).size > 1;
+  const rowGroups = new Set(group.rows.map(row => String(row.group || ''))
+    .filter(Boolean));
+  const showGroup = eventIsBumpUp(model.phase) || rowGroups.size > 1;
   const winner = group.rows.find(row =>
     ['FIN', 'DNF'].includes(String(row.status || '').toUpperCase()))
     || group.rows[0];
@@ -6834,7 +6986,7 @@ function eventStandingsRoundCard(event, model, group, block){
       <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
         <small>${esc(stageName)}${row.best_round
           ? ` <em class="ev-std-bestmark">${esc(bestLabel)}</em>` : ''}</small></td>
-      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, rules?.bumpUp)}</td>` : ''}
+      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, rules?.bumpUp, model.kind === 'final')}</td>` : ''}
       <td class="r">${Number(row.laps) > 0 ? Number(row.laps) : '—'}</td>
       <td class="r" title="${row.total_ms ? esc(row.total_ms + ' ms') : ''}">${fmtLap(row.total_ms)}</td>
       <td class="r">${eventStandingsBehindText(behind)}</td>
@@ -6877,9 +7029,13 @@ function eventStandingsRoundCard(event, model, group, block){
     <div class="ev-std-card-head">
       <div>
         <div class="ev-std-title-row"><h4>${esc(group.label)}</h4>
+          ${group.group && !rules?.bumpUp
+            ? `<span class="ev-std-group">Grup ${esc(group.group)}</span>` : ''}
           <span class="ev-std-count">${rows.length} driver</span>
           ${group.status === 'live' ? '<span class="ev-std-state live">LIVE</span>' : ''}</div>
-        <p>Klasifikasi ronde digabung dari semua grup. Klik baris driver untuk melihat lap dan statistik. Klik judul kolom untuk mengurutkan tampilan.</p>
+        <p>${rowGroups.size > 1
+          ? 'Klasifikasi ronde digabung dari semua grup.'
+          : 'Klasifikasi ronde untuk grup ini.'} Klik baris driver untuk melihat lap dan statistik. Klik judul kolom untuk mengurutkan tampilan.</p>
       </div>
       <span class="ev-std-chip-soft">${esc(timeMode ? model.modeLabel : 'Poin ronde')}</span>
     </div>
@@ -6895,10 +7051,12 @@ function eventStandingsRoundCard(event, model, group, block){
     </div>
   </section>`;
 }
-function eventStandingsPointsCard(event, model, block){
+function eventStandingsPointsCard(event, model, block, options = {}){
   const timeMode = Boolean(model.timeMode || model.rules?.timeMode);
-  const showGroup = model.rules?.bumpUp
-    || new Set(model.matrix.map(row => row.group).filter(Boolean)).size > 1;
+  const groupView = Boolean(options.groupView);
+  const groupLabel = String(options.groupLabel || '');
+  const showGroup = !groupView && (model.rules?.bumpUp
+    || new Set(model.matrix.map(row => row.group).filter(Boolean)).size > 1);
   if(timeMode){
     const rank = model.rules?.rank || evRank(model.phase?.rank);
     const rankLabel = model.rules?.rankLabel || EVENT_RANK_LABEL[rank] || EVENT_RANK_LABEL.result;
@@ -6958,7 +7116,7 @@ function eventStandingsPointsCard(event, model, block){
           ${row.officialPosition === 1
             ? '<small class="leader-label">Pemimpin klasifikasi</small>' : ''}
           ${best ? `<small class="ev-std-bestnote">${esc(bestCode || 'Hasil terbaik')}${' · ' + eventStandingsRankMetricText(best, rank)}</small>` : ''}</td>
-        ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp)}</td>` : ''}
+        ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp, model.kind === 'final')}</td>` : ''}
         ${cells}
         <td class="r strong">${best ? esc(eventStandingsRankMetricText(best, rank)) : '—'}</td>
         <td class="r strong">${fmtLap(row.best_lap)}</td>
@@ -7045,8 +7203,8 @@ function eventStandingsPointsCard(event, model, block){
       <td class="ev-std-sticky-pos">${eventStandingsPosBadge(row.officialPosition)}</td>
       <td class="ev-std-sticky-name"><b>${esc(eventStandingsName(event, row))}</b>
         ${row.officialPosition === 1
-          ? '<small class="leader-label">Pemimpin klasemen</small>' : ''}</td>
-      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp)}</td>` : ''}
+          ? `<small class="leader-label">${groupView ? 'Pemimpin grup' : 'Pemimpin klasemen'}</small>` : ''}</td>
+      ${showGroup ? `<td>${eventStandingsGroupBadge(row.group, model.rules?.bumpUp, model.kind === 'final')}</td>` : ''}
       ${cells}
       <td class="r"><b class="ev-std-total">${row.points}</b></td>
       <td class="r">${row.gap ? '+' + row.gap : '—'}</td>
@@ -7056,14 +7214,19 @@ function eventStandingsPointsCard(event, model, block){
     </tr>`;
   }).join('');
 
+  const cardTitle = 'Klasemen Poin' + (groupLabel ? ' · Grup ' + groupLabel : '');
   return `<section class="ev-std-card">
     <div class="ev-std-card-head">
       <div>
-        <div class="ev-std-title-row"><h4>Klasemen Poin</h4>
-          <span class="ev-std-state total">TOTAL</span></div>
-        <p>Poin tiap ronde, hasil yang dibuang, dan selisih ke pemimpin.</p>
+        <div class="ev-std-title-row"><h4>${esc(cardTitle)}</h4>
+          <span class="ev-std-state total">TOTAL</span>
+          ${groupView ? `<span class="ev-std-group">Grup ${esc(groupLabel)}</span>` : ''}</div>
+        <p>${groupView
+          ? 'Klasemen resmi grup: poin, drop, dan selisih dihitung di dalam grup. Juara grup mendapat poin juara.'
+          : 'Poin tiap ronde, hasil yang dibuang, dan selisih ke pemimpin.'}</p>
       </div>
       <div class="ev-std-rulechips">
+        ${groupView ? '<span class="ev-std-rulechip">Poin per grup</span>' : ''}
         ${model.rules?.pointsText ? `<span class="ev-std-rulechip">${esc(model.rules.pointsText)}</span>` : ''}
         ${model.rules?.dropText ? `<span class="ev-std-rulechip">${esc(model.rules.dropText)}</span>` : ''}
       </div>
@@ -7077,8 +7240,8 @@ function eventStandingsPointsCard(event, model, block){
       </div>
       <div class="ev-std-legendline">
         <span><b>Coret</b> = hasil terburuk yang tidak dihitung.</span>
-        <span><b>Gap</b> = selisih poin ke pemimpin.</span>
-        ${leader ? `<span><b>Pemimpin</b> = ${esc(eventStandingsName(event, leader))} · ${leader.points} poin.</span>` : ''}
+        <span><b>Gap</b> = selisih poin ke ${groupView ? 'pemimpin grup' : 'pemimpin'}.</span>
+        ${leader ? `<span><b>${groupView ? 'Pemimpin grup' : 'Pemimpin'}</b> = ${esc(eventStandingsName(event, leader))} · ${leader.points} poin.</span>` : ''}
       </div>
     </div>
   </section>`;
@@ -7426,6 +7589,10 @@ function eventStandingsRules(model){
         Poin dan tie-break dihitung di dalam grup masing-masing.
         ${rules.bumpCount ? rules.bumpCount + ' driver teratas naik ke final di atasnya.' : ''}
       </div>` : ''}
+      ${model.groupViewAvailable ? `<div class="ev-std-inline-note blue">
+        <b>Final per grup:</b> urutan resmi Event selalu Grup A → B → C, lalu poin dan tie-break di dalam grup.
+        Juara tiap grup mendapat poin juara; DNS/DNQ dan drop dihitung memakai ukuran grup masing-masing.
+      </div>` : ''}
       ${rules.startMode === 'staggered' ? `<div class="ev-std-inline-note blue">
         <b>Start bergiliran:</b> setiap pembalap punya jam sendiri, dimulai dari crossing pertama.
         Total waktu dan best lap tetap bisa dibandingkan, tetapi selisih adalah selisih waktu tempuh,
@@ -7491,36 +7658,82 @@ function eventStandingsBlockHtml(event, model, options){
   if(!model) return '';
   const block = eventStandingsBlockState(model.kind);
   const groups = model.groups || [];
-  let activeGroup = groups.find(group => group.key === block.roundKey)
+  const groupedFinal = Boolean(model.groupViewAvailable);
+  const viewMode = groupedFinal && block.standingsView === 'group'
+    ? 'group' : 'event';
+  const activeGroup = groups.find(group => group.key === block.roundKey)
     || groups.find(group => group.hasResults) || groups[0] || null;
   block.roundKey = activeGroup ? activeGroup.key : '';
+  let activeGroupKey = String(block.groupKey || '');
+  if(groupedFinal && !groups.some(group =>
+    String(group.group) === activeGroupKey)){
+    activeGroupKey = String((groups.find(group => group.hasResults)
+      || groups[0])?.group || '');
+  }
+  if(groupedFinal) block.groupKey = activeGroupKey;
+  const activeGroupData = groupedFinal && viewMode === 'group'
+    ? (model.groupModels[activeGroupKey] || null) : null;
   const finished = eventStandingsEventFinished(event);
   const timeMode = Boolean(model.timeMode || model.rules?.timeMode);
   const title = model.kind === 'qualifying'
     ? (options?.primary ? 'Klasemen Kualifikasi' : 'Kualifikasi (TQ)')
-    : 'Klasemen Event';
+    : (viewMode === 'group' ? 'Klasemen Grup' : 'Klasemen Event');
   const subtitle = model.kind === 'qualifying'
     ? (timeMode
       ? `Klasifikasi 1 hasil terbaik — ${model.modeLabel}. Menentukan TQ dan grid final.`
       : 'Urutan sementara dari poin kualifikasi. Menentukan TQ dan grid final.')
-    : 'Urutan resmi dari hasil final, lengkap dengan rincian per ronde.';
+    : groupedFinal
+      ? (viewMode === 'group'
+        ? 'Klasemen resmi tiap grup. Poin, drop, dan tie-break dihitung di dalam grup; juara tiap grup mendapat poin juara.'
+        : 'Urutan resmi: Grup A → B → C, lalu poin dan tie-break di dalam grup. Pilih grup untuk rincian ronde dan poin per grup.')
+      : 'Urutan resmi dari hasil final, lengkap dengan rincian per ronde.';
   const ruleChips = model.rules ? [
+    groupedFinal && viewMode === 'group' ? 'Poin per grup' : '',
     model.rules.pointsText,
     timeMode ? 'Tanpa drop' : model.rules.dropText,
     'Dasar: ' + model.rules.rankLabel,
     model.rules.startMode === 'staggered' ? 'Start bergiliran' : ''
   ].filter(Boolean).map(text =>
     `<span class="ev-std-rulechip">${esc(text)}</span>`).join('') : '';
-  const roundButtons = groups.map(group => {
-    const active = activeGroup && group.key === activeGroup.key;
-    const count = group.rows.length || group.stages.length;
-    const hasBest = group.rows.some(row => row.best_round);
-    return `<button type="button" class="ev-std-roundbtn${active ? ' on' : ''}${hasBest ? ' hasbest' : ''}"
-      data-ev-std-round="${esc(model.kind)}|${esc(group.key)}"${hasBest ? ' title="Berisi hasil terbaik klasifikasi"' : ''}>
-      <i class="dot ${group.status}"></i><span>${esc(group.shortLabel)}</span>
-      ${hasBest ? '<em class="ev-std-bestmark">Best</em>' : ''}
-      <b>${count}</b></button>`;
-  }).join('');
+  const viewToggle = groupedFinal ? `<div class="ev-std-viewbar">
+    <div class="ev-std-seg" role="tablist" aria-label="Tampilan klasemen">
+      <button type="button" role="tab" aria-selected="${viewMode === 'event'}"
+        class="ev-std-segbtn${viewMode === 'event' ? ' on' : ''}"
+        data-ev-std-view="${esc(model.kind)}|event">Klasemen Event</button>
+      <button type="button" role="tab" aria-selected="${viewMode === 'group'}"
+        class="ev-std-segbtn${viewMode === 'group' ? ' on' : ''}"
+        data-ev-std-view="${esc(model.kind)}|group">Klasemen Grup</button>
+    </div>
+    <span class="ev-std-viewhint">${viewMode === 'group'
+      ? 'Klasemen resmi per grup. Pilih grup untuk melihat klasemen dan rincian rondenya.'
+      : 'Urutan resmi Event. Pilih grup untuk melihat rincian ronde di grup itu.'}</span>
+  </div>` : '';
+  const driverCount = group => {
+    const ids = new Set((group.rows || []).map(row =>
+      String(row.entry_id || '')).filter(Boolean));
+    return ids.size || (group.rounds || group.stages || []).length;
+  };
+  const roundButtons = viewMode === 'group' && groupedFinal
+    ? groups.map(group => {
+        const active = String(group.group) === activeGroupKey;
+        const data = model.groupModels[String(group.group)];
+        const count = data ? data.matrix.length : driverCount(group);
+        return `<button type="button" class="ev-std-roundbtn${active ? ' on' : ''}"
+          data-ev-std-group="${esc(model.kind)}|${esc(group.group)}"${active ? ' aria-current="true"' : ''}>
+          <i class="dot ${group.status}"></i><span>Grup ${esc(group.group)}</span>
+          <b>${count}</b></button>`;
+      }).join('')
+    : groups.map(group => {
+        const active = activeGroup && group.key === activeGroup.key;
+        const count = groupedFinal ? driverCount(group)
+          : (group.rows.length || group.stages.length);
+        const hasBest = group.rows.some(row => row.best_round);
+        return `<button type="button" class="ev-std-roundbtn${active ? ' on' : ''}${hasBest ? ' hasbest' : ''}"
+          data-ev-std-round="${esc(model.kind)}|${esc(group.key)}"${hasBest ? ' title="Berisi hasil terbaik klasifikasi"' : ''}>
+          <i class="dot ${group.status}"></i><span>${esc(group.shortLabel)}</span>
+          ${hasBest ? '<em class="ev-std-bestmark">Best</em>' : ''}
+          <b>${count}</b></button>`;
+      }).join('');
   let html = `<section class="ev-std-block">
     <div class="ev-std-block-head">
       <div>
@@ -7530,25 +7743,58 @@ function eventStandingsBlockHtml(event, model, options){
       </div>
       <div class="ev-std-rulechips">${ruleChips}</div>
     </div>
+    ${viewToggle}
     ${roundButtons ? `<div class="ev-std-rounds">${roundButtons}</div>` : ''}
   </section>`;
-  if(activeGroup){
-    html += eventStandingsRoundCard(event, model, activeGroup, block);
+  if(viewMode === 'event'){
+    if(activeGroup){
+      if((activeGroup.rounds || []).length){
+        html += `<div class="ev-std-grouproll">${activeGroup.rounds.map(round =>
+          eventStandingsRoundCard(event, model, round, block)).join('')}</div>`;
+      } else {
+        html += eventStandingsRoundCard(event, model, activeGroup, block);
+      }
+    } else {
+      html += `<section class="ev-std-card ev-std-emptyround">
+        <span class="ev-std-empty-icon">⚑</span>
+        <b>Jadwal sesi belum dibuat</b>
+        <p>Buat jadwal dari tab Setup agar ronde dan klasemen bisa ditampilkan.</p>
+      </section>`;
+    }
+    if(model.matrix.length && model.columns.length){
+      html += eventStandingsCharts(event, model, block);
+      html += eventStandingsPointsCard(event, model, block);
+    } else {
+      html += `<section class="ev-std-card ev-std-emptyround small">
+        <b>Klasemen poin belum tersedia</b>
+        <p>Hasil ronde di atas tetap bisa dibuka per sesi setelah disimpan.</p>
+      </section>`;
+    }
   } else {
-    html += `<section class="ev-std-card ev-std-emptyround">
-      <span class="ev-std-empty-icon">⚑</span>
-      <b>Jadwal sesi belum dibuat</b>
-      <p>Buat jadwal dari tab Setup agar ronde dan klasemen bisa ditampilkan.</p>
-    </section>`;
-  }
-  if(model.matrix.length && model.columns.length){
-    html += eventStandingsCharts(event, model, block);
-    html += eventStandingsPointsCard(event, model, block);
-  } else {
-    html += `<section class="ev-std-card ev-std-emptyround small">
-      <b>Klasemen poin belum tersedia</b>
-      <p>Hasil ronde di atas tetap bisa dibuka per sesi setelah disimpan.</p>
-    </section>`;
+    const activeGroupObj = groups.find(group =>
+      String(group.group) === activeGroupKey) || null;
+    if(activeGroupObj){
+      html += (activeGroupObj.rounds || []).length
+        ? `<div class="ev-std-subhead"><span>Rincian ronde · Grup ${esc(activeGroupData?.group || activeGroupKey)}</span>
+            <small>Semua leg grup ini ditampilkan terpisah.</small></div>
+          <div class="ev-std-grouproll">${activeGroupObj.rounds.map(round =>
+            eventStandingsRoundCard(event, model, round, block)).join('')}</div>`
+        : eventStandingsRoundCard(event, model, activeGroupObj, block);
+    }
+    if(activeGroupData && activeGroupData.matrix.length
+        && activeGroupData.columns.length){
+      const groupModel = {...model,
+        columns: activeGroupData.columns,
+        matrix: activeGroupData.matrix};
+      html += eventStandingsCharts(event, groupModel, block);
+      html += eventStandingsPointsCard(event, groupModel, block,
+        {groupView: true, groupLabel: activeGroupData.group});
+    } else {
+      html += `<section class="ev-std-card ev-std-emptyround small">
+        <b>Klasemen grup belum tersedia</b>
+        <p>Simpan hasil final grup ini agar klasemennya bisa dihitung.</p>
+      </section>`;
+    }
   }
   html += eventStandingsRules(model);
   return html;
@@ -7608,11 +7854,17 @@ function renderEventStandings(){
   const subtitle = !primary?.available
     ? 'Klasemen, hasil per ronde, dan best lap valid tampil otomatis begitu sesi pertama disimpan dari aplikasi YurLaps. Tidak perlu tombol publikasi.'
     : primary.kind === 'final'
-      ? 'Klasemen dihitung dari hasil final. Rincian tiap ronde dan poin ada di bawah.'
+      ? (primary.groupViewAvailable
+        ? 'Urutan resmi Event mengunci grup A → B → C, lalu poin dan tie-break di dalam grup. Buka tombol Grup untuk klasemen dan rincian ronde tiap grup.'
+        : 'Klasemen dihitung dari hasil final. Rincian tiap ronde dan poin ada di bawah.')
       : (primary.timeMode
         ? `Klasifikasi 1 hasil terbaik — ${primary.modeLabel}. Sementara ini urutan kualifikasi yang ditampilkan.`
         : 'Klasemen Event tampil setelah hasil final tersedia. Sementara ini urutan kualifikasi yang ditampilkan.');
-  const roundCount = primary?.groups?.length || 0;
+  const roundCount = primary?.groups?.length
+    ? new Set(primary.groups.flatMap(group =>
+        (group.rounds?.length ? group.rounds : (group.stages || []))
+          .map(item => Number(item.round) || 1))).size
+    : 0;
   const driverCount = primary?.matrix?.length || 0;
 
   let body = '';
@@ -8033,6 +8285,20 @@ function handleEventClick(e){
     if(String(DATA.eventStandingsView?.classId || '') === String(classId)) return;
     eventStandingsResetBlocks();
     DATA.eventStandingsView.classId = classId;
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdView != null){
+    const [kind, mode] = eventStandingsSplit(button.dataset.evStdView);
+    const block = eventStandingsBlockState(kind);
+    block.standingsView = mode === 'group' ? 'group' : 'event';
+    renderEventStandings();
+    return;
+  }
+  if(button.dataset.evStdGroup != null){
+    const [kind, group] = eventStandingsSplit(button.dataset.evStdGroup);
+    const block = eventStandingsBlockState(kind);
+    block.groupKey = group;
     renderEventStandings();
     return;
   }

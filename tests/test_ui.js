@@ -1399,11 +1399,12 @@ test('Event setup exposes group sizing, points basis, and a custom points table 
  assert.match(p.eventPointsDirectionText({table:[100,90]}),/Poin besar menang/);
  assert.match(p.eventPointsSummary({points:{winner:0,table:[100,90]}}),/poin besar menang/);
  assert.match(quick,/Pembagian grup/);
- assert.match(quick,/Isi grup awal/);
+ assert.match(quick,/Isi grup teratas dulu/);
  assert.match(quick,/Bagi rata/);
  assert.match(quick,/Basis poin/);
  assert.match(quick,/Gabungan per ronde/);
  assert.match(quick,/Per grup/);
+ assert.match(quick,/juara tiap grup mendapat poin juara/i);
  assert.match(quick,/\+ 5 posisi/);
  assert.match(quick,/− 5 posisi/);
  assert.match(quick,/Isi ulang IFMAR/);
@@ -1689,6 +1690,119 @@ test('Event standings renderer mirrors classes, bump-up rounds, matrix, charts, 
  const migrated=JSON.stringify(api.DATA.eventStandingsView);
  assert.match(migrated,/"classId":"c1"/);
  assert.match(migrated,/"qualifyingOpen":true/);
+});
+test('Event standings lock group priority and offer per-group standings and round detail',async()=>{
+ const entry=(id,name,nick)=>({id,class_id:'c1',name,nick,transponder:'100',status:'checked_in'});
+ const stage=(id,round,group,sequence)=>({id,phase_id:'f-phase',kind:'final',round,group,
+  sequence,class_id:'c1',name:`Final ${round} ${group}`,status:'saved',
+  entry_ids:group==='A'?['e1','e2']:['e3','e4']});
+ const event={id:'ev-grouped',name:'Grouped Final',status:'running',
+  classes:[{id:'c1',name:'1/10 Buggy'}],
+  entries:[entry('e1','Driver One','Buggy One'),entry('e2','Driver Two','Buggy Two'),
+   entry('e3','Driver Three','Buggy Three'),entry('e4','Driver Four','Buggy Four')],
+  format:{phases:[{id:'f-phase',kind:'final',name:'Final',enabled:true,sessions:2,
+   groups:{count:2,min:2,max:4,sizing:'fill',distribution:'block',reseed:'none'},
+   points:{winner:0,dnq_mode:'last',basis:'group'},drop:{worst:0},
+   seed:{tiebreak:['best_finish','best_finish_time'],mode:'standings'},rank:'result',
+   start_mode:'grid',stagger_gap_ms:10000,bump_up:{enabled:false}}]},
+  stages:[stage('f1a',1,'A',1),stage('f1b',1,'B',2),
+   stage('f2a',2,'A',3),stage('f2b',2,'B',4)]};
+ const round=(stage_id,round,group,position,points,best_ms)=>({
+  stage_id,round,group,position,scored_position:position,status:'FIN',points,
+  best_ms,total_ms:best_ms*10,laps:10});
+ const summary=(entry_id,position,group,group_position,points,extra={})=>({
+  entry_id,class_id:'c1',phase_id:'f-phase',position,group,
+  group_position,group_size:2,points,dropped:0,
+  best_lap:extra.best_lap,total_ms:extra.total_ms,laps:16,
+  wins:extra.wins||0,best_finish:extra.best_finish,best_finish_time:extra.best_finish_time,
+  results:extra.results});
+ const rows=[
+  summary('e1',1,'A',1,0,{best_lap:17900,total_ms:301000,wins:2,best_finish:1,best_finish_time:301000,
+   results:[round('f1a',1,'A',1,0,17900),round('f2a',2,'A',1,0,17950)]}),
+  summary('e2',2,'A',2,4,{best_lap:18000,total_ms:302000,best_finish:2,best_finish_time:302000,
+   results:[round('f1a',1,'A',2,2,18000),round('f2a',2,'A',2,2,18010)]}),
+  summary('e3',3,'B',1,2,{best_lap:18050,total_ms:303000,wins:1,best_finish:1,best_finish_time:302500,
+   results:[round('f1b',1,'B',1,0,18050),round('f2b',2,'B',2,2,18100)]}),
+  summary('e4',4,'B',2,2,{best_lap:18100,total_ms:303500,wins:1,best_finish:1,best_finish_time:303500,
+   results:[round('f1b',1,'B',2,2,18100),round('f2b',2,'B',1,0,18120)]})
+ ];
+ const raw=stageRows=>stageRows.map((row,index)=>({entry_id:row.entry_id,position:row.position,
+  status:'FIN',best_ms:row.best_ms,total_ms:row.best_ms*10,laps:10}));
+ const results=[
+  {stage_id:'f1a',rows:raw(rows.slice(0,2).map(row=>row.results[0]))},
+  {stage_id:'f1b',rows:raw(rows.slice(2).map(row=>row.results[0]))},
+  {stage_id:'f2a',rows:raw(rows.slice(0,2).map(row=>row.results[1]))},
+  {stage_id:'f2b',rows:raw(rows.slice(2).map(row=>row.results[1]))}
+ ];
+ const source=quick.replace(/\}\)\(\);\s*$/,
+  'window.__EVENT_GROUPED_TEST__={DATA,renderEventStandings,handleEventClick};\n})();');
+ const h=appHarness({},{source});for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__EVENT_GROUPED_TEST__;
+ Object.assign(api.DATA,{eventCurrent:event,eventStandings:rows,eventQualifying:[],
+  eventResults:results,eventStandingsView:{classId:null,qualifyingOpen:false,blocks:{}}});
+ api.renderEventStandings();
+ const click=dataset=>api.handleEventClick({target:{closest:()=>({dataset})}});
+ const pane=()=>h.nodes.get('eventTab-klasemen').innerHTML;
+ let html=pane();
+ assert.match(html,/data-ev-std-view="final\|event"/);
+ assert.match(html,/data-ev-std-view="final\|group"/);
+ assert.match(html,/Klasemen Event/);
+ assert.match(html,/Urutan resmi: Grup A → B → C/);
+ assert.match(html,/data-ev-std-round="final\|g:A"/);
+ assert.match(html,/data-ev-std-round="final\|g:B"/);
+ assert.match(html,/Grup A/);assert.match(html,/Grup B/);
+ // Round columns are legs across groups (F1, F2), not one column per group.
+ assert.match(html,/data-ev-std-matrix-sort="final\|col:r:1"/);
+ assert.match(html,/data-ev-std-matrix-sort="final\|col:r:2"/);
+ // Active group A shows both of its legs, not another group's leg.
+ assert.match(html,/data-ev-std-open-stage="f1a"/);
+ assert.match(html,/data-ev-std-open-stage="f2a"/);
+ assert.doesNotMatch(html,/data-ev-std-open-stage="f1b"/);
+ assert.match(html,/Final 1/);assert.match(html,/Final 2/);
+ // Event matrix keeps official A → B order even though A2 has more points than B1.
+ const matrixAt=html.indexOf('<table class="ev-std-table ev-std-matrix"');
+ const matrixHtml=html.slice(matrixAt,html.indexOf('</table>',matrixAt));
+ const order=['Buggy One','Buggy Two','Buggy Three','Buggy Four']
+  .map(name=>matrixHtml.indexOf(name));
+ assert.ok(order.every(index=>index>=0)&&order.every((value,index)=>!index||value>order[index-1]),
+  'Event standings keep group priority A → B → C');
+ assert.match(matrixHtml,/Grup A/);assert.match(matrixHtml,/Grup B/);
+ assert.doesNotMatch(html,/undefined|NaN/);
+
+ click({evStdRound:'final|g:B'});
+ html=pane();
+ assert.match(html,/data-ev-std-open-stage="f1b"/);
+ assert.match(html,/data-ev-std-open-stage="f2b"/);
+ assert.doesNotMatch(html,/data-ev-std-open-stage="f1a"/);
+
+ click({evStdView:'final|group'});
+ html=pane();
+ assert.match(html,/Klasemen Grup/);
+ assert.match(html,/data-ev-std-group="final\|A"/);
+ assert.match(html,/data-ev-std-group="final\|B"/);
+ assert.match(html,/Klasemen Poin · Grup A/);
+ assert.match(html,/Pemimpin grup/);
+ // Group matrix only contains group A and uses local group positions.
+ const groupMatrixAt=html.indexOf('<table class="ev-std-table ev-std-matrix"');
+ const groupMatrix=html.slice(groupMatrixAt,html.indexOf('</table>',groupMatrixAt));
+ assert.match(groupMatrix,/Buggy One/);assert.match(groupMatrix,/Buggy Two/);
+ assert.doesNotMatch(groupMatrix,/Buggy Three/);
+ assert.ok(groupMatrix.indexOf('Buggy One')<groupMatrix.indexOf('Buggy Two'));
+ assert.doesNotMatch(html,/undefined|NaN/);
+
+ click({evStdGroup:'final|B'});
+ html=pane();
+ assert.match(html,/Klasemen Poin · Grup B/);
+ assert.match(html,/data-ev-std-open-stage="f1b"/);
+ assert.match(html,/data-ev-std-open-stage="f2b"/);
+ assert.doesNotMatch(html,/data-ev-std-open-stage="f1a"/);
+ const groupBAt=html.indexOf('<table class="ev-std-table ev-std-matrix"');
+ const groupBMatrix=html.slice(groupBAt,html.indexOf('</table>',groupBAt));
+ assert.match(groupBMatrix,/Buggy Three/);assert.match(groupBMatrix,/Buggy Four/);
+ assert.doesNotMatch(groupBMatrix,/Buggy One/);
+ assert.ok(groupBMatrix.indexOf('Buggy Three')<groupBMatrix.indexOf('Buggy Four'),
+  'Group B uses its own local tie-break');
+ assert.doesNotMatch(html,/undefined|NaN/);
 });
 
 test('Championship app menu, authoring editor, publish, flyer, and Event link are wired',()=>{

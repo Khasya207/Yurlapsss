@@ -2122,6 +2122,32 @@ button.ev-stage-driver:hover, button.ev-stage-driver:focus-visible {
 .ev-std-roundbtn .dot.saved { background: #18b76a; }
 .ev-std-roundbtn .dot.live { background: #f0a52b; }
 .ev-std-roundbtn.on .dot { box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.ev-std-viewbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px;
+}
+.ev-std-seg {
+  display: inline-flex; gap: 2px; padding: 3px;
+  border: 1px solid var(--line); border-radius: 10px; background: #f2f6f8;
+}
+.ev-std-segbtn {
+  padding: 6px 11px; border: 0; border-radius: 7px; background: transparent;
+  color: #486276; font-size: 10.5px; font-weight: 800; cursor: pointer;
+  transition: background .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.ev-std-segbtn:hover { color: #075d85; }
+.ev-std-segbtn.on {
+  background: var(--blue); color: #fff;
+  box-shadow: 0 6px 14px rgba(8, 109, 153, .22);
+}
+.ev-std-viewhint { color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.ev-std-grouproll { display: grid; gap: 12px; }
+.ev-std-subhead {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  margin: 2px 2px -2px;
+}
+.ev-std-subhead span { color: var(--ink); font-size: 12.5px; font-weight: 800; }
+.ev-std-subhead small { color: var(--muted); font-size: 10.5px; }
 .ev-std-card {
   overflow: hidden; border: 1px solid #dbe8f0; border-radius: 14px;
   background: #fff; box-shadow: 0 7px 20px rgba(20, 45, 66, .04);
