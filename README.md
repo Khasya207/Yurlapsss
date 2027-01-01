@@ -1,4 +1,4 @@
-# YurLaps 1.0.7
+# YurLaps 2.0.0
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -17,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-1.0.7.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-2.0.0.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -44,22 +44,44 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   RSSI/noise dalam dBFS (tanpa persen), noise decoder realtime, gain decoder
   terkunci 49 dB tanpa kontrol di UI, status koneksi yang jujur (aktif hanya
   setelah decoder benar-benar mengirim data), dan passing log.
-- **Suara**: lima tombol tes terpisah (beep passing, beep diabaikan, countdown,
-  horn, pengumuman TTS); Supertonic 3 TTS lokal offline untuk bahasa Indonesia
-  (`id-ID`) dan Inggris (`en-US`) dengan sepuluh suara bawaan (`F1`–`F5` wanita
-  dan `M1`–`M5` pria). Pilihan suara tidak bergantung pada bahasa TTS dan
-  seluruh pengumuman (termasuk countdown, lap, best lap, posisi, sisa waktu,
-  finish, dan hasil) mengikuti bahasa TTS yang dipilih. Angka dan waktu lap
-  dieja menjadi kata; desimal dibaca "koma"/"point" digit per digit. Countdown
-  5–15 berjalan tetap 1,5 detik per angka, memakai kanal khusus (nada lalu
-  angka dengan jeda 140 ms, angka sudah di-prewarm/didekode, antrean ditahan
-  sampai GO), dan status/countdown UI disinkronkan lewat SSE `race_event`
-  dengan polling sebagai cadangan. Build Windows
-  menyertakan runtime Supertonic 3 dan 17 aset model/suara terpin; bila runtime
-  atau aset tidak tersedia/gagal (mis. source non-Windows tanpa Supertonic),
-  aplikasi hanya memakai cadangan suara browser dengan locale yang sama.
-  Bahasa antarmuka dan pengaturan TTS tetap terpisah, dan tidak ada teks atau
-  suara yang dikirim ke internet.
+- **Pengaturan**: halaman pengaturan global dengan empat tab: **Umum**
+  (bahasa antarmuka Indonesia/English dan kontrol **Layar Live**), **Overlay**
+  (template, kolom, warna, header/branding, pratinjau 16:9, dan pengaturan
+  global video overlay), **Suara**, dan **Aplikasi** (versi serta tombol
+  **Pembaruan aplikasi**). Tidak ada lagi tab Suara mandiri, pemilih bahasa di
+  topbar, atau tombol pembaruan di footer sidebar.
+- **Suara** (di dalam Pengaturan): lima tombol tes terpisah (beep passing, beep
+  diabaikan, countdown, horn, pengumuman TTS); Supertonic 3 TTS lokal offline
+  untuk bahasa Indonesia (`id-ID`) dan Inggris (`en-US`) dengan sepuluh suara
+  bawaan (`F1`–`F5` wanita dan `M1`–`M5` pria). Pilihan suara tidak bergantung
+  pada bahasa TTS dan seluruh pengumuman (termasuk countdown, lap, best lap,
+  posisi, sisa waktu, finish, dan hasil) mengikuti bahasa TTS yang dipilih.
+  Angka dan waktu lap dieja menjadi kata; desimal dibaca "koma"/"point" digit
+  per digit. Countdown 5–15 berjalan tetap 1,5 detik per angka, memakai kanal
+  khusus (nada lalu angka dengan jeda 140 ms, angka sudah
+  di-prewarm/didekode, antrean ditahan sampai GO), dan status/countdown UI
+  disinkronkan lewat SSE `race_event` dengan polling sebagai cadangan. Build
+  Windows menyertakan runtime Supertonic 3 dan 17 aset model/suara terpin; bila
+  runtime atau aset tidak tersedia/gagal (mis. source non-Windows tanpa
+  Supertonic), aplikasi hanya memakai cadangan suara browser dengan locale yang
+  sama. Bahasa antarmuka dan pengaturan TTS tetap terpisah, dan tidak ada teks
+  atau suara yang dikirim ke internet.
+- **Layar Live**: jendela Electron kedua di monitor eksternal (proyektor/HDMI)
+  yang menampilkan klasemen, clock, dan status sesi secara realtime lewat SSE
+  `live_state`, memakai kanvas overlay yang sama dengan pratinjau/video.
+  Operator memilih monitor tujuan, mode layar penuh, lalu **Buka Layar Live** /
+  **Tutup Layar Live** dari **Pengaturan → Umum**; pilihan monitor disimpan di
+  `live-display.json` (preferensi bawaan: monitor non-utama non-internal),
+  mengikuti perubahan hotplug, dan jendela utama tetap dipakai operator. Di
+  browser tanpa Electron, Layar Live dibuka sebagai popup.
+- **Overlay MP4**: video overlay dibuat setelah sesi selesai dari data
+  tersimpan (bukan saat race berjalan) memakai pengaturan **Overlay** dan
+  **Suara** global saat render. Tombol **Simpan overlay** hanya muncul di
+  halaman sesi Quick Race setelah simpan, footer modal detail di **Hasil Quick
+  Race**, dan tab **Timing** Event untuk sesi tersimpan; alurnya **Simpan
+  overlay** → progres → **Unduh MP4** + **Render ulang**. Hasil selalu MP4
+  H.264 1920×1080 30 fps dengan latar kroma hijau `#00b140`, plus audio AAC
+  TTS opsional; tidak ada WebM transparan/ProRes.
 
 Aplikasi baru tidak mengisi track, peserta, atau hasil contoh. Simulator berada
 hanya di `tests/` dan tidak dipanggil oleh aplikasi. HTML mockup lama tidak
@@ -127,6 +149,57 @@ setelah B selesai, 2 bumper masuk ke A. Kartu sesi menampilkan nama bumper dan
 final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
 masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
 Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
+
+## Perubahan 2.0.0
+
+- **Layar Live** menjadi jendela Electron kedua di monitor eksternal untuk
+  menampilkan klasemen dan clock realtime dari SSE (`live_state`,
+  `overlay_config`). Operator memilih monitor, layar penuh, dan membuka/menutup
+  layar dari **Pengaturan → Umum**; preferensi monitor disimpan di
+  `userData/live-display.json`, dipindahkan otomatis saat hotplug, dan jendela
+  ikut ditutup ketika aplikasi keluar. Jendela utama tetap dipakai operator.
+  Di browser, Layar Live terbuka sebagai popup.
+- **Pengaturan global** kini satu halaman dengan tab **Umum** (bahasa
+  ID/EN + Layar Live), **Overlay**, **Suara** (pengaturan suara/TTS lama
+  dipindahkan ke sini), dan **Aplikasi** (versi + pembaruan). Pemilih bahasa
+  di topbar dan tombol pembaruan di footer dihapus; overlay bukan pengaturan
+  per sesi.
+- **Overlay MP4 pasca-race** dibuat dari timeline sesi tersimpan: MP4 H.264 +
+  AAC opsional, 1920×1080, 30 fps, latar kroma hijau `#00b140`, `+faststart`.
+  Tersedia tiga template global (`broadcast`, `minimal`, `motorsport`), pilihan
+  kolom/header/warna/opacity/radius/branding, dan pratinjau 16:9 yang memakai
+  renderer kanvas bersama. Tidak ada keluaran WebM/ProRes transparan.
+- **Aksi Simpan overlay** hanya ada di halaman sesi Quick Race setelah tersimpan,
+  footer modal detail di **Hasil Quick Race**, dan tab **Timing** Event untuk
+  sesi tersimpan. Alur tombol: **Simpan overlay** → progres → **Unduh MP4** +
+  **Render ulang**; tidak ada popup gaya/TTS di lokasi hasil.
+- **Audio TTS video** mengikuti pengaturan **Suara** saat render: bahasa, suara,
+  kecepatan, mode posisi, lap, mode/interval best lap, last lap, finish, dan
+  sisa waktu. Pengumuman mencerminkan pengumuman race live; beep dan horn tidak
+  masuk ke video. Video memuat klasemen berjalan sepanjang sesi dan jeda
+  klasemen akhir yang singkat, tanpa klip rekap terpisah.
+- **Timeline ringan**: selama timing, recorder menyimpan snapshot payload live
+  dan event race dengan offset milidetik. Timeline dan metadata video disimpan
+  di SQLite skema 22 (`overlay_timeline`, `overlay_video`); sesi lama tanpa
+  timeline tidak dapat dirender dan tombolnya dinonaktifkan dengan penjelasan.
+  Menghapus sesi/Event ikut membersihkan timeline dan berkas MP4. Semua data
+  tetap lokal, tidak diunggah ke website/Supabase.
+- **Pipeline render**: jendela renderer Electron tersembunyi (fallback iframe
+  browser) menggambar bingkai 1920×1080 dengan `overlay-canvas.js` bersama,
+  meng-encode H.264 Annex-B lewat WebCodecs `VideoEncoder`, lalu mengirim chunk
+  ke backend lokal. Backend menyintesis audio TTS dan me-mux MP4 dengan FFmpeg
+  bawaan (`-c:v copy` + AAC, fallback `libx264`).
+- **FFmpeg GPL** diunduh saat build Windows oleh `tools/fetch_ffmpeg.py`
+  sesudah PyInstaller dan sebelum electron-builder dari arsip BtbN
+  (`ffmpeg-master-latest-win64-gpl.zip`) ke `desktop/engine/ffmpeg/` bersama
+  `LICENSE.txt` dan `SOURCE.txt`; workflow memverifikasi `ffmpeg.exe -version`
+  dan `libx264`, serta memeriksa FFmpeg ikut di paket Electron. `THIRD-PARTY.md`
+  memuat pemberitahuan GPL-nya. `tools/engine.spec` menyertakan modul
+  `app.overlay`, `app.overlay_tts`, `app.timeline`, dan `app.live`.
+- Versi naik ke **2.0.0** (`app/config.py`, Electron, lockfile, installer, dan
+  dokumen); skema SQLite naik dari 21 ke **22** dengan migrasi otomatis. Kontrak
+  v1.0.7 dipertahankan (Event qualifying/final, gain decoder terkunci 49 dB,
+  target waktu tanpa DNF, impor eksternal dihapus).
 
 ## Perubahan 1.0.7
 
@@ -287,7 +360,10 @@ Data Windows berada di `%APPDATA%\YurLaps`; Linux/macOS memakai `~/.yurlaps`.
 `YURLAPS_DATA` dapat menentukan lokasi lain. Backup folder data sebelum perubahan
 besar. Installer/update mengganti program, bukan menghapus database SQLite.
 Token Windows dilindungi DPAPI. Migrasi database lokal dijalankan saat aplikasi
-dibuka; SQL server dikelola terpisah.
+dibuka; SQL server dikelola terpisah. Skema SQLite 22 menambah tabel timeline
+dan video overlay (v2.0.0); migrasi dari skema 21 berjalan otomatis dan data
+lama dipertahankan. Sesi lama tanpa timeline tetap dapat dibuka, tetapi belum
+bisa dirender menjadi overlay.
 
 ## Website dan pembaruan
 
@@ -306,7 +382,8 @@ blockmap diunggah ke Cloudflare R2 sehingga URL unduhan di manifest menunjuk ke
 R2, bukan GitHub; lihat [docs/DEPLOY-CLOUDFLARE-R2.md](docs/DEPLOY-CLOUDFLARE-R2.md).
 Pembaruan diunduh dari tautan rilis tersebut lalu dipasang dengan restart tanpa
 uninstall. Diperlukan secrets CI Cloudflare R2 dan Supabase service-role.
-Gunakan menu Pembaruan. Source/browser mode tidak memasang update Windows.
+Gunakan **Pengaturan → Aplikasi → Pembaruan aplikasi**. Source/browser mode
+tidak memasang update Windows.
 Rilis baru baru tersedia setelah build dan publikasi berhasil.
 
 ## Menjalankan source
@@ -338,6 +415,13 @@ Buka `http://IP-KOMPUTER:8080` dari LAN. Untuk desktop source di Windows,
 `python run_stintlab.py` membuka UI melalui Edge/Chrome mode aplikasi. Argumen
 `--native` lama menjadi alias UI lengkap; tidak membuka UI Tk tiga menu.
 
+Ekspor overlay MP4 memerlukan FFmpeg. Build Windows mengunduh dan membundel
+FFmpeg GPL lewat `python tools/fetch_ffmpeg.py` sesudah PyInstaller (lihat
+[PANDUAN-BUILD-EXE.md](PANDUAN-BUILD-EXE.md)); source non-Windows dapat memakai
+`ffmpeg` dari `PATH` atau menunjuk biner sendiri lewat variabel lingkungan
+`YURLAPS_FFMPEG`. Tanpa FFmpeg aplikasi tetap berjalan, tetapi render overlay
+melaporkan encoder tidak tersedia.
+
 ## Verifikasi source
 
 ```bash
@@ -351,6 +435,10 @@ node --check app/static/i18n.js
 node --check app/static/quickrace.js
 node --check app/static/sounds.js
 node --check app/static/updates.js
+node --check app/static/live.js
+node --check app/static/overlay-canvas.js
+node --check app/static/overlay-client.js
+node --check app/static/overlay-render.js
 node --check desktop/src/main/index.js
 node --check desktop/src/preload/index.js
 node tests/test_ui.js

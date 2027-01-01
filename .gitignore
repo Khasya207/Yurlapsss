@@ -26,6 +26,7 @@ app/tts_voices/**/*.part
 node_modules/
 desktop/dist/
 desktop/out/
+desktop/engine/
 desktop/*.log
 npm-debug.log*
 

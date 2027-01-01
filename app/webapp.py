@@ -192,6 +192,7 @@ def _static_dir() -> Path:
 # file need enough room for a 5 MB file plus base64 overhead.
 BODY_JSON_LIMIT = 1_000_000
 BODY_UPLOAD_LIMIT = 8 * 1024 * 1024
+OVERLAY_CHUNK_LIMIT = 64 * 1024 * 1024
 UPLOAD_BODY_PATHS = frozenset({"/api/event/flyer", "/api/championship/flyer",
                                "/api/sound/horn/upload"})
 
@@ -267,6 +268,15 @@ class AppContext:
         self.update_pending = False
         self.guest_capture_until = 0.0
         self.guest_capture_result = None
+        # --- v2: live display & post-race overlay timeline ------------------
+        self._timeline = None            # TimelineRecorder for the active race
+        self._timeline_pending = None    # {kind, meta} armed before mulai()
+        self._overlay = None             # OverlayRenderManager (lazy)
+        self._live_last_key = None
+        self._live_last_at = 0.0
+        # Dedicated SSE channel for live scoreboard payloads and overlay
+        # config broadcasts so the timing event bus stays backward compatible.
+        self.live_bus = EventBus()
         from .practice import PracticeRecorder
         self.practice = PracticeRecorder(on_close=self._persist_practice,
                                          idle_seconds=getattr(cfg, "idle_split_seconds", 120))
@@ -413,6 +423,7 @@ class AppContext:
                                   "decoder_timecode": event.get("decoder_timecode"),
                                   "result": ({"status": "registration", "skip": True} if capturing else
                                              practice_result if self.race.status == "idle" else (result or {}))})
+                self._publish_live_state()
             elif event.get("kind") == "noise":
                 self.race.observe_clock(event.get("timecode"))
             elif event.get("kind") == "clock_reset":
@@ -516,6 +527,7 @@ class AppContext:
             track=self.race._track(),
             idle_seconds=getattr(self.cfg, "idle_split_seconds", 120))
         self._maybe_persist_practice()
+        self._publish_live_state()
 
     @property
     def club(self):
@@ -539,6 +551,130 @@ class AppContext:
             "practice": bool((self.active_event or {}).get("mode") == "practice"),
             "event": event,
         })
+        # v2: record the replayable timeline while timing runs (no rendering).
+        try:
+            recorder = self._ensure_timeline(race)
+            if recorder is not None:
+                recorder.record_event(event)
+                self._capture_timeline()
+        except Exception:
+            # A timeline failure must never disturb live timing.
+            pass
+        self._publish_live_state()
+
+    # -- v2: live display + overlay timeline -----------------------------
+    def _live_state_unlocked(self):
+        """Return ``(mode, payload)`` without taking ``_club_lock``.
+
+        Safe to call while ``race.lock`` is held (event callbacks) so a live
+        subscriber can never deadlock the timing engine.
+        """
+        from .live import live_payload
+        race = self._race
+        practice = self.practice.snapshot()
+        if race is None:
+            return live_payload(
+                {"status": "idle"}, practice, self.cfg.track_name,
+                active_event=getattr(self, "active_event", None))
+        snap = race.snapshot()
+        return live_payload(snap, practice, self.cfg.track_name,
+                            finished_at=race.akhir_wall,
+                            active_event=getattr(self, "active_event", None))
+
+    def _publish_live_state(self, force: bool = False):
+        """Broadcast the shared live scoreboard payload over SSE (throttled)."""
+        try:
+            mode, payload = self._live_state_unlocked()
+        except Exception:
+            return None
+        now = time.time()
+        key_data = {k: v for k, v in payload.items()
+                    if k not in ("server_time", "elapsed_ms", "remaining_ms",
+                                 "countdown_ends_at", "countdown_remaining_ms")}
+        try:
+            key = (mode, json.dumps(key_data, sort_keys=True, default=str))
+        except Exception:
+            key = (mode, repr(key_data))
+        status = str(payload.get("status") or "")
+        changed = key != self._live_last_key
+        racing = status in ("live", "countdown", "paused")
+        interval = 0.75
+        if not force and not changed and not (
+                racing and now - self._live_last_at >= interval):
+            return None
+        self._live_last_key = key
+        self._live_last_at = now
+        event = {"kind": "live_state", "at": now, "mode": mode, "payload": payload}
+        self.live_bus.publish(event)
+        return event
+
+    def _ensure_timeline(self, race=None):
+        if self._timeline is not None:
+            return self._timeline
+        race = race if race is not None else self._race
+        if race is None:
+            return None
+        from .timeline import TimelineRecorder
+        pending = self._timeline_pending or {}
+        kind = pending.get("kind") or ("event" if self.active_event else "quick")
+        self._timeline = TimelineRecorder(
+            kind=kind, session_id=race.session_id, cfg=dict(race.cfg),
+            meta=pending.get("meta") or {})
+        return self._timeline
+
+    def _prepare_timeline(self, kind: str, meta: Optional[dict] = None) -> None:
+        """Arm a fresh timeline before RaceEngine.mulai() emits countdown."""
+        self._timeline = None
+        self._timeline_pending = {
+            "kind": kind if kind in ("quick", "event") else "quick",
+            "meta": dict(meta or {}),
+        }
+
+    def _discard_timeline(self) -> None:
+        self._timeline = None
+        self._timeline_pending = None
+
+    def _capture_timeline(self, force: bool = False) -> None:
+        recorder = self._timeline
+        if recorder is None or self._race is None:
+            return
+        try:
+            _, payload = self._live_state_unlocked()
+            recorder.capture(payload, force=force)
+        except Exception:
+            pass
+
+    def _save_timeline(self, scope: str, ref_id: str, sub_id: str = ""):
+        """Persist the active timeline for a saved race/event stage."""
+        recorder = self._timeline
+        race = self._race
+        if recorder is None:
+            if race is None or race.status == "idle" or not self._timeline_pending:
+                return None
+            recorder = self._ensure_timeline(race)
+        if recorder is None:
+            return None
+        try:
+            _, payload = self._live_state_unlocked()
+            recorder.capture(payload, force=False)
+            data = recorder.to_payload()
+        except Exception:
+            return None
+        try:
+            summary = self.club.save_timeline(scope, ref_id, sub_id, data)
+        except Exception:
+            return None
+        self._timeline = None
+        self._timeline_pending = None
+        return summary
+
+    @property
+    def overlay(self):
+        with self._club_lock:
+            if self._overlay is None:
+                from .overlay import OverlayRenderManager
+                self._overlay = OverlayRenderManager(self)
+            return self._overlay
 
     @property
     def race(self):
@@ -590,6 +726,8 @@ class AppContext:
                 self._retired_stores.append(self._club)
             self._club = ClubStore(path)
             self._race = None
+            self._discard_timeline()
+            self._live_last_key = None
 
     def can_refresh(self, path):
         with self._club_lock:
@@ -886,6 +1024,11 @@ def _release_event_timing(ctx, event_id: str,
             except (ValueError, AttributeError):
                 pass
         ctx.active_event = None
+        try:
+            ctx._discard_timeline()
+            ctx._publish_live_state(force=True)
+        except Exception:
+            pass
         released = True
     selected = getattr(ctx, "event_stage", None) or {}
     if str(selected.get("event_id") or "") == event_id:
@@ -896,6 +1039,34 @@ def _release_event_timing(ctx, event_id: str,
         ctx.event_checkin = None
         released = True
     return released
+
+
+def _overlay_check_target(ctx, scope: str, ref_id: str, sub_id: str = "",
+                          *, require_saved: bool = False) -> tuple[str, str, str]:
+    """Validate an overlay target; raises ValueError/LookupError/PermissionError."""
+    from .events import EventError, SAVED_STAGE_STATUSES, find_stage
+    from .overlay import OverlayError, scope_key
+    try:
+        scope, ref_id, sub_id = scope_key(scope, ref_id, sub_id)
+    except OverlayError as exc:
+        raise ValueError(str(exc))
+    if scope == "race":
+        if not ctx.club.race(ref_id):
+            raise LookupError("Sesi tidak ditemukan")
+        return scope, ref_id, sub_id
+    event = ctx.club.event(ref_id)
+    if not event:
+        raise LookupError("Event tidak ditemukan")
+    try:
+        stage = find_stage(event, sub_id)
+    except EventError as exc:
+        raise LookupError(str(exc))
+    if require_saved:
+        saved = (str(stage.get("status") or "") in SAVED_STAGE_STATUSES
+                 and bool(ctx.club.event_stage_result(ref_id, sub_id)))
+        if not saved:
+            raise PermissionError("Simpan hasil sesi terlebih dahulu")
+    return scope, ref_id, sub_id
 
 
 def _event_progress_saved(store, event: dict) -> bool:
@@ -967,6 +1138,8 @@ def make_handler(ctx: AppContext):
                     obj["error"] = translate(obj["error"], "en")
                 if isinstance(obj.get("message"), str):
                     obj["message"] = translate(obj["message"], "en")
+                if isinstance(obj.get("reason"), str):
+                    obj["reason"] = translate(obj["reason"], "en")
                 if isinstance(obj.get("problems"), list):
                     obj["problems"] = [translate(item, "en")
                                        if isinstance(item, str) else item
@@ -1219,6 +1392,65 @@ def make_handler(ctx: AppContext):
             if path == "/api/presets":
                 return self._json({"ok": True, "presets": ctx.club.presets()})
 
+            if path == "/api/live/state":
+                ctx.race.cek_waktu()
+                ctx.sync_active_event_stage()
+                mode, payload = ctx._live_state_unlocked()
+                return self._json({"ok": True, "mode": mode, "payload": payload})
+
+            if path == "/api/overlay/config":
+                from .overlay import encoder_status, overlay_config_payload
+                return self._json({"ok": True,
+                                   "config": overlay_config_payload(cfg),
+                                   "encoder": encoder_status()})
+
+            if path == "/api/overlay/status":
+                from .overlay import overlay_status
+                scope = (qs.get("scope") or [""])[0]
+                ref_id = (qs.get("ref_id") or qs.get("id") or [""])[0]
+                sub_id = (qs.get("stage_id") or [""])[0]
+                try:
+                    scope, ref_id, sub_id = _overlay_check_target(
+                        ctx, scope, ref_id, sub_id, require_saved=True)
+                    payload = overlay_status(ctx, scope, ref_id, sub_id)
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                except LookupError as exc:
+                    return self._err(404, str(exc))
+                except PermissionError as exc:
+                    return self._err(409, str(exc))
+                return self._json({"ok": True, **payload})
+
+            if path == "/api/overlay/video":
+                from .overlay import overlay_video_path
+                scope = (qs.get("scope") or [""])[0]
+                ref_id = (qs.get("ref_id") or qs.get("id") or [""])[0]
+                sub_id = (qs.get("stage_id") or [""])[0]
+                try:
+                    scope, ref_id, sub_id = _overlay_check_target(
+                        ctx, scope, ref_id, sub_id, require_saved=True)
+                    target = overlay_video_path(ctx, scope, ref_id, sub_id)
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                except LookupError as exc:
+                    return self._err(404, str(exc))
+                except PermissionError as exc:
+                    return self._err(409, str(exc))
+                if target is None:
+                    return self._err(404, "Video overlay belum dibuat")
+                meta = ctx.club.overlay_video(scope, ref_id, sub_id) or {}
+                name = Path(str(meta.get("file_name") or target.name)).name
+                return self._send(200, target.read_bytes(), "video/mp4", {
+                    "Content-Disposition": f'attachment; filename="{name}"',
+                })
+
+            if path.startswith("/api/overlay/job/") and path.endswith("/script"):
+                job_id = path[len("/api/overlay/job/"):-len("/script")].strip("/")
+                try:
+                    return self._json(ctx.overlay.script(job_id))
+                except ValueError as exc:
+                    return self._err(404, str(exc))
+
             if path == "/api/race/state":
                 ctx.race.cek_waktu()
                 ctx.sync_active_event_stage()
@@ -1455,6 +1687,10 @@ def make_handler(ctx: AppContext):
                 return self._serve_static("quickrace.html")
             if path in ("/practice", "/practice/", "/lama", "/lama/"):
                 return self._serve_static("quickrace.html")
+            if path in ("/live", "/live/"):
+                return self._serve_static("live.html")
+            if path in ("/overlay-render", "/overlay-render/"):
+                return self._serve_static("overlay-render.html")
             if path.startswith("/static/"):
                 return self._serve_static(path[len("/static/"):])
             if path == "/favicon.ico":
@@ -1485,6 +1721,23 @@ def make_handler(ctx: AppContext):
                 return self._err(401, "Token akses salah")
             if path.startswith("/api/cloud/") and not self._cloud_local():
                 return self._err(403, "Akun hanya dapat dikelola di komputer YurLaps")
+
+            # Raw H.264 chunks from the hidden overlay renderer.
+            if path.startswith("/api/overlay/job/") and path.endswith("/video"):
+                job_id = path[len("/api/overlay/job/"):-len("/video")].strip("/")
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > OVERLAY_CHUNK_LIMIT:
+                    return self._err(400, "Chunk video tidak valid")
+                body = self.rfile.read(length)
+                try:
+                    result = ctx.overlay.write_chunk(job_id, body)
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                return self._json(result)
+
             data = self._body_json(_body_limit(path))
             if not isinstance(data, dict):
                 return self._err(400, "Badan permintaan harus objek JSON")
@@ -2848,6 +3101,8 @@ def make_handler(ctx: AppContext):
                 if getattr(ctx, "active_event", None):
                     ctx.active_event["stage_status"] = (
                         "review" if ctx.race.status == "done" else "live")
+                ctx._capture_timeline(force=True)
+                ctx._publish_live_state(force=True)
                 return self._json({"ok": True, "race": snap, "event": event})
 
             if path == "/api/event/start":
@@ -2898,19 +3153,25 @@ def make_handler(ctx: AppContext):
                     track = _event_track(ctx.club, event)
                     peserta = _event_peserta(ctx.club, event, stage)
                     race_cfg = _event_race_cfg(event, stage, phase)
+                    class_name = next(
+                        (str(item.get("name") or "") for item in (event.get("classes") or [])
+                         if str(item.get("id")) == str(stage.get("class_id"))), "")
                     start_stage(event, stage_id)
                     event["status"] = "running"
                     ctx.race.set_track(track["id"])
                     ctx.race.set_cfg(race_cfg)
                     ctx.race.set_peserta(peserta)
-                    snap = ctx.race.mulai()
-                    _project_event_public(ctx.club, event)
-                    ctx.club.save_event(event)
-                    if getattr(ctx, "cloud", None) is not None:
-                        ctx.cloud.wake.set()
-                    class_name = next(
-                        (str(item.get("name") or "") for item in (event.get("classes") or [])
-                         if str(item.get("id")) == str(stage.get("class_id"))), "")
+                    ctx._prepare_timeline("event", {
+                        "name": event.get("name") or "",
+                        "track": track.get("name") or "",
+                        "event_id": event_id,
+                        "event_name": event.get("name") or "",
+                        "stage_id": stage_id,
+                        "stage_name": stage.get("name") or "",
+                        "class_name": class_name,
+                        "kind": stage.get("kind") or "",
+                        "group": stage.get("group") or "",
+                    })
                     ctx.active_event = {
                         "event_id": event_id,
                         "stage_id": stage_id,
@@ -2921,8 +3182,15 @@ def make_handler(ctx: AppContext):
                         "group": stage.get("group") or "",
                         "stage_status": "live",
                     }
+                    snap = ctx.race.mulai()
+                    _project_event_public(ctx.club, event)
+                    ctx.club.save_event(event)
+                    if getattr(ctx, "cloud", None) is not None:
+                        ctx.cloud.wake.set()
                     ctx.event_stage = None
+                    ctx._capture_timeline(force=True)
                     ctx.tick()
+                    ctx._publish_live_state(force=True)
                 except (EventError, ValueError, TypeError) as exc:
                     if ctx.race.status != "idle":
                         try:
@@ -2931,6 +3199,7 @@ def make_handler(ctx: AppContext):
                         except ValueError:
                             pass
                     ctx.active_event = None
+                    ctx._discard_timeline()
                     return self._err(409, str(exc))
                 return self._json({"ok": True, "event": event, "race": snap})
 
@@ -3101,6 +3370,13 @@ def make_handler(ctx: AppContext):
                 ctx.club.save_event(event)
                 if active_match:
                     try:
+                        if ctx.race.status not in ("idle", "done"):
+                            ctx.race.selesai("Disimpan ke Event")
+                    except ValueError:
+                        pass
+                    ctx._capture_timeline(force=True)
+                    ctx._save_timeline("event_stage", event_id, stage_id)
+                    try:
                         if ctx.race.status != "idle":
                             if ctx.race.status != "done":
                                 ctx.race.selesai("Disimpan ke Event")
@@ -3108,7 +3384,9 @@ def make_handler(ctx: AppContext):
                             ctx.race.reset()
                     except ValueError:
                         pass
+                    ctx._discard_timeline()
                     ctx.active_event = None
+                    ctx._publish_live_state(force=True)
                 if getattr(ctx, "cloud", None) is not None:
                     ctx.cloud.wake.set()
                 _, _, _, standings, qualifying = _event_state(ctx.club, event_id)
@@ -3148,6 +3426,8 @@ def make_handler(ctx: AppContext):
                 saved = ctx.club.save_event(event)
                 if active_match:
                     ctx.active_event = None
+                    ctx._discard_timeline()
+                    ctx._publish_live_state(force=True)
                 selected = getattr(ctx, "event_stage", None) or {}
                 if (str(selected.get("event_id")) == event_id
                         and str(selected.get("stage_id")) == stage_id):
@@ -3234,6 +3514,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 for current in cleared:
                     ctx.club.delete_event_stage_result(event_id, current)
+                ctx.club.delete_overlay_data("event_stage", event_id, stage_id)
                 promote_ready_stages(event)
                 refresh_event_status(event)
                 _project_event_public(ctx.club, event)
@@ -3245,6 +3526,8 @@ def make_handler(ctx: AppContext):
                     except ValueError:
                         pass
                     ctx.active_event = None
+                    ctx._discard_timeline()
+                    ctx._publish_live_state(force=True)
                 selected = getattr(ctx, "event_stage", None) or {}
                 if (str(selected.get("event_id")) == event_id
                         and str(selected.get("stage_id")) == stage_id):
@@ -3263,6 +3546,7 @@ def make_handler(ctx: AppContext):
                     track = ctx.club.track(ctx.race.track_id)
                     ctx.club.save_track(dict(track, active=True))
                     ctx.tick()
+                    ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": ctx.race.snapshot()})
@@ -3272,6 +3556,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, "Race Event sedang dipakai; selesaikan sesi dulu")
                 try:
                     ctx.race.set_cfg(data)
+                    ctx._publish_live_state(force=True)
                 except (ValueError, TypeError) as exc:
                     return self._err(409, str(exc))
                 return self._json({"ok": True, "race": ctx.race.snapshot()})
@@ -3281,6 +3566,7 @@ def make_handler(ctx: AppContext):
                     return self._err(409, "Peserta Event sedang dipakai; selesaikan sesi dulu")
                 try:
                     ctx.race.set_peserta(data.get("peserta") or [])
+                    ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": ctx.race.snapshot()})
@@ -3293,8 +3579,21 @@ def make_handler(ctx: AppContext):
                     with ctx._club_lock:
                         if ctx.update_pending:
                             return self._err(409, "Pembaruan sedang dipasang")
-                        snap = ctx.race.mulai()
+                        race_cfg = dict(ctx.race.cfg or {})
+                        race_track = ctx.race._track() or {}
+                        ctx._prepare_timeline("quick", {
+                            "name": race_cfg.get("name") or "",
+                            "track": race_track.get("name") or cfg.track_name or "",
+                            "class_name": race_cfg.get("class_name") or "",
+                        })
+                        try:
+                            snap = ctx.race.mulai()
+                        except Exception:
+                            ctx._discard_timeline()
+                            raise
+                        ctx._capture_timeline(force=True)
                         ctx.tick()
+                        ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": snap})
@@ -3302,6 +3601,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/race/go":
                 try:
                     snap = ctx.race.go()
+                    ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": snap})
@@ -3309,6 +3609,7 @@ def make_handler(ctx: AppContext):
             if path == "/api/race/resume":
                 try:
                     snap = ctx.race.resume()
+                    ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(409, str(e))
                 return self._json({"ok": True, "race": snap})
@@ -3320,6 +3621,7 @@ def make_handler(ctx: AppContext):
                 try:
                     snap = ctx.race.selesai(data.get("alasan") or "dihentikan operator")
                     ctx.tick()
+                    ctx._publish_live_state(force=True)
                 except ValueError as e:
                     return self._err(400, str(e))
                 return self._json({"ok": True, "race": snap})
@@ -3344,6 +3646,8 @@ def make_handler(ctx: AppContext):
                         raise ValueError("Aksi koreksi tidak dikenal")
                 except ValueError as exc:
                     return self._err(409, str(exc))
+                ctx._capture_timeline(force=True)
+                ctx._publish_live_state(force=True)
                 return self._json({"ok": True, "race": snap})
 
             if path == "/api/race/reset":
@@ -3353,7 +3657,9 @@ def make_handler(ctx: AppContext):
                     snap = ctx.race.reset()
                 except ValueError as exc:
                     return self._err(409, str(exc))
+                ctx._discard_timeline()
                 ctx.tick()
+                ctx._publish_live_state(force=True)
                 return self._json({"ok": True, "race": snap})
 
             if path == "/api/practice/close":
@@ -3382,7 +3688,10 @@ def make_handler(ctx: AppContext):
                     return self._err(409, "Hasil Event disimpan dari kartu Event")
                 try:
                     info = ctx.race.simpan(data.get("nama"))
+                    ctx._capture_timeline(force=True)
+                    ctx._save_timeline("race", str(info.get("id") or ""))
                     ctx.tick()
+                    ctx._publish_live_state(force=True)
                     ctx.cloud.wake.set()
                 except ValueError as e:
                     return self._err(400, str(e))
@@ -3396,6 +3705,8 @@ def make_handler(ctx: AppContext):
                     ctx.race.buang()
                 except ValueError as exc:
                     return self._err(409, str(exc))
+                ctx._discard_timeline()
+                ctx._publish_live_state(force=True)
                 return self._json({"ok": True, "race": ctx.race.snapshot()})
 
             if path == "/api/race/log/clear":
@@ -3498,7 +3809,71 @@ def make_handler(ctx: AppContext):
                 engine.close_stint(int(tid), reason="manual")
                 return self._json({"ok": True, "state": engine.snapshot()})
 
+            if path == "/api/overlay/config":
+                from .overlay import overlay_config_payload, overlay_settings
+                raw = data.get("overlay") if isinstance(data.get("overlay"), dict) else data
+                try:
+                    settings = overlay_settings(raw)
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                cfg.overlay = settings
+                cfg.save()
+                payload = overlay_config_payload(cfg)
+                ctx.live_bus.publish({"kind": "overlay_config", "at": time.time(),
+                                      "config": payload})
+                return self._json({"ok": True, "config": payload})
+
+            if path == "/api/overlay/render":
+                scope = str(data.get("scope") or "")
+                ref_id = str(data.get("ref_id") or data.get("id") or "")
+                sub_id = str(data.get("stage_id") or "")
+                try:
+                    scope, ref_id, sub_id = _overlay_check_target(
+                        ctx, scope, ref_id, sub_id, require_saved=True)
+                except ValueError as exc:
+                    return self._err(400, str(exc))
+                except LookupError as exc:
+                    return self._err(404, str(exc))
+                except PermissionError as exc:
+                    return self._err(409, str(exc))
+                try:
+                    job = ctx.overlay.start(scope, ref_id, sub_id)
+                except ValueError as exc:
+                    return self._err(409, str(exc))
+                ctx.bus.publish({"kind": "overlay_job", "at": time.time(),
+                                 "scope": scope, "ref_id": ref_id,
+                                 "stage_id": sub_id, "job": job.public()})
+                return self._json({"ok": True, "job": job.public()})
+
+            if path.startswith("/api/overlay/job/"):
+                parts = [p for p in path[len("/api/overlay/job/"):].split("/") if p]
+                if len(parts) == 2 and parts[1] in ("progress", "finalize", "fail"):
+                    job_id, action = parts
+                    try:
+                        if action == "progress":
+                            result = ctx.overlay.progress(
+                                job_id, data.get("frame"), data.get("total"))
+                        elif action == "finalize":
+                            result = ctx.overlay.finalize(job_id, data.get("frames"))
+                        else:
+                            result = ctx.overlay.fail(job_id, data.get("error"))
+                        job = ctx.overlay.job(job_id)
+                        if action in ("finalize", "fail") and job is not None:
+                            ctx.bus.publish({"kind": "overlay_job", "at": time.time(),
+                                             "scope": job.scope, "ref_id": job.ref_id,
+                                             "stage_id": job.sub_id, "job": job.public()})
+                    except ValueError as exc:
+                        return self._err(404, str(exc))
+                    return self._json(result)
+
             if path == "/api/settings":
+                new_overlay = None
+                if "overlay" in data:
+                    from .overlay import overlay_config_payload, overlay_settings
+                    try:
+                        new_overlay = overlay_settings(data.get("overlay"))
+                    except ValueError as exc:
+                        return self._err(400, str(exc))
                 if any(k in data for k in ("decoder_gain", "gain")):
                     return self._err(400, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
                 if ctx.race.status in ("live", "countdown", "paused") and any(k.startswith("decoder_") or k in ("manage_decoder", "zmq_endpoint") for k in data):
@@ -3576,7 +3951,13 @@ def make_handler(ctx: AppContext):
                     return self._err(400, str(exc))
                 for key, value in updates.items():
                     setattr(cfg, key, value)
+                overlay_changed = new_overlay is not None
+                if overlay_changed:
+                    cfg.overlay = new_overlay
                 cfg.save()
+                if overlay_changed:
+                    ctx.live_bus.publish({"kind": "overlay_config", "at": time.time(),
+                                          "config": overlay_config_payload(cfg)})
                 # opsi radio berubah lewat form setelan -> restart decoder
                 restart = False
                 radio_keys = ("decoder_bias_tee",
@@ -3764,14 +4145,33 @@ def make_handler(ctx: AppContext):
             self.end_headers()
 
             q = ctx.bus.subscribe()
+            live_q = ctx.live_bus.subscribe()
             try:
                 hello = {"kind": "hello", "state": engine.snapshot()}
                 self.wfile.write(_sse(hello))
+                try:
+                    mode, payload = ctx._live_state_unlocked()
+                    self.wfile.write(_sse({"kind": "live_state", "at": time.time(),
+                                           "mode": mode, "payload": payload}))
+                except Exception:
+                    pass
                 self.wfile.flush()
                 last_ping = time.time()
                 while True:
+                    got = False
+                    for mq in (q, live_q):
+                        while True:
+                            try:
+                                ev = mq.get_nowait()
+                            except queue.Empty:
+                                break
+                            self.wfile.write(_sse(ev))
+                            got = True
+                    if got:
+                        self.wfile.flush()
+                        continue
                     try:
-                        ev = q.get(timeout=1.0)
+                        ev = q.get(timeout=0.05)
                         self.wfile.write(_sse(ev))
                         self.wfile.flush()
                     except queue.Empty:
@@ -3786,6 +4186,7 @@ def make_handler(ctx: AppContext):
                 pass
             finally:
                 ctx.bus.unsubscribe(q)
+                ctx.live_bus.unsubscribe(live_q)
 
         # -- statis -------------------------------------------------------
         def _serve_static(self, name: str) -> None:

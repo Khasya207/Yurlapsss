@@ -13,7 +13,7 @@ from pathlib import Path
 
 APP_NAME = "YurLaps"
 LEGACY_APP_NAME = "StintLab"   # folder data lama (0.2.x) → dimigrasikan otomatis
-APP_VERSION = "1.0.7"
+APP_VERSION = "2.0.0"
 DECODER_GAIN_DB = 49.0   # gain tuner decoder dikunci; tidak dapat diubah dari UI/API
 
 
@@ -171,6 +171,11 @@ class Config:
     # --- antarmuka ---------------------------------------------------------
     ui_language: str = "id"          # id | en (TTS language stays separate)
 
+    # --- overlay video global (v2) ----------------------------------------
+    # Gaya overlay MP4 layar hijau yang dipakai bersama semua sesi. Disimpan
+    # sebagai dict JSON; validasi/isi default ada di app.overlay.overlay_settings.
+    overlay: dict = field(default_factory=dict)
+
     # --- server lokal ------------------------------------------------------
     host: str = "0.0.0.0"
     port: int = 8080
@@ -315,6 +320,14 @@ class Config:
             cfg.decoder_devices[cfg.decoder_device_serial] = {"enabled": True}
             changed = True
         cfg._migrate_tts(raw)
+        from .overlay import overlay_settings
+        try:
+            overlay = overlay_settings(raw.get("overlay"))
+        except ValueError:
+            overlay = overlay_settings(None)
+        if overlay != getattr(cfg, "overlay", None):
+            cfg.overlay = overlay
+            changed = True
         if changed:
             cfg.save()
         return cfg

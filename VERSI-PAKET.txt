@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 1.0.7 (Electron)
-DIBUAT      : 2026-12-28
+PAKET       : 2.0.0 (Electron)
+DIBUAT      : 2027-01-01
 PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
@@ -13,6 +13,47 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 2.0.0
+---------------------
+* Layar Live: jendela Electron kedua di monitor eksternal menampilkan
+  klasemen dan clock realtime dari SSE live_state + overlay_config memakai
+  renderer kanvas yang sama dengan pratinjau/video. Operator memilih monitor
+  dan layar penuh di Pengaturan -> Umum; preferensi disimpan di
+  userData/live-display.json (default monitor non-utama non-internal),
+  mengikuti hotplug, dan ditutup bersama jendela utama. Tanpa Electron,
+  Layar Live dibuka sebagai popup browser.
+* Pengaturan global menjadi satu halaman empat tab: Umum (bahasa ID/EN +
+  Layar Live), Overlay (template broadcast/minimal/motorsport, kolom, warna,
+  header/branding, pratinjau 16:9), Suara (pengaturan suara/TTS dipindahkan
+  ke sini), dan Aplikasi (versi + Pembaruan aplikasi). Tab Suara mandiri,
+  pemilih bahasa di topbar, dan tombol pembaruan di footer dihapus.
+* Overlay MP4 pasca-race dari timeline sesi tersimpan (bukan saat race
+  berjalan): H.264 + AAC opsional, 1920x1080, 30 fps, latar kroma hijau
+  #00b140, faststart; tanpa WebM transparan/ProRes. TTS video mengikuti
+  pengaturan Suara dan mencerminkan pengumuman live tanpa beep/horn. Video
+  memuat klasemen berjalan sepanjang sesi dan jeda klasemen akhir singkat.
+* Tombol Simpan overlay hanya di halaman sesi Quick Race setelah simpan,
+  footer modal detail Hasil Quick Race, dan tab Timing Event untuk sesi
+  tersimpan; alurnya Simpan overlay -> progres -> Unduh MP4 + Render ulang.
+  Sesi lama tanpa timeline ditolak dengan penjelasan. Hapus sesi/Event ikut
+  membersihkan timeline dan berkas overlay. Semua data tetap lokal.
+* Pipeline render: jendela renderer Electron tersembunyi (fallback iframe
+  browser) menggambar bingkai 1920x1080 dengan overlay-canvas.js bersama,
+  meng-encode H.264 Annex-B lewat WebCodecs VideoEncoder, mengirim chunk ke
+  backend lokal; backend menyintesis TTS dan me-mux MP4 dengan FFmpeg.
+* FFmpeg GPL BtbN (ffmpeg-master-latest-win64-gpl.zip) diunduh dan
+  diverifikasi tools/fetch_ffmpeg.py sesudah PyInstaller dan sebelum
+  electron-builder ke desktop/engine/ffmpeg/ bersama LICENSE.txt + SOURCE.txt,
+  lalu dibundel ke resources/engine/ffmpeg/. Workflow memeriksa ffmpeg.exe
+  -version, dukungan libx264, dan keberadaan berkas di paket Electron.
+  THIRD-PARTY.md memuat pemberitahuan GPL-3.0-or-later; pengembangan source
+  dapat memakai PATH atau YURLAPS_FFMPEG.
+* Timeline ringan (snapshot payload live + event race dengan offset ms)
+  dicatat selama timing dan disimpan di SQLite skema 22 (tabel overlay
+  timeline + metadata video). Migrasi dari skema 21 berjalan otomatis.
+* Versi 2.0.0 di app/config.py, desktop/package.json, package-lock.json,
+  installer/stintlab.iss, dan dokumen. Kontrak v1.0.7 dipertahankan.
 
 Yang berubah di 1.0.7
 ---------------------
@@ -227,46 +268,76 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-1.0.7-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-2.0.0-full.zip | grep "tools/fetch_ffmpeg.py"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -l yurlaps-2.0.0-full.zip | grep "app/overlay.py"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/live.py | grep "def live_payload"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/config.py | grep 'APP_VERSION = "2.0.0"'
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/club.py | grep "SCHEMA_VERSION = 22"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/static/quickrace.html | grep 'id="view-settings"'
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/static/quickrace.html | grep 'data-settings-tab="overlay"'
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip app/static/overlay-canvas.js | grep "00b140"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip .github/workflows/build-windows.yml | grep "tools/fetch_ffmpeg.py"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip THIRD-PARTY.md | grep "BtbN/FFmpeg-Builds"
+      -> harus ADA
+
+  unzip -l yurlaps-2.0.0-full.zip | grep "desktop/build/driver.nsh"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.0-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-1.0.7-full.zip VERSI-PAKET.txt | grep "decoder-v0.2.1"
+  unzip -p yurlaps-2.0.0-full.zip VERSI-PAKET.txt | grep "2.0.0"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-2.0.0-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-2.0.0-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
+  unzip -p yurlaps-2.0.0-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
       -> harus ADA
 
-  unzip -l yurlaps-1.0.7-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
+  unzip -l yurlaps-2.0.0-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/race.py | grep "def next_tick_delay"
+  unzip -p yurlaps-2.0.0-full.zip app/race.py | grep "def next_tick_delay"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+  unzip -p yurlaps-2.0.0-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/tts.py | grep "def sanitize_tts_text"
+  unzip -p yurlaps-2.0.0-full.zip app/tts.py | grep "def sanitize_tts_text"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/events.py | grep "LEGACY_HEAT_MESSAGE"
+  unzip -p yurlaps-2.0.0-full.zip app/events.py | grep "LEGACY_HEAT_MESSAGE"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/config.py | grep "DECODER_GAIN_DB = 49.0"
+  unzip -p yurlaps-2.0.0-full.zip app/config.py | grep "DECODER_GAIN_DB = 49.0"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip app/race_results.py | grep "def canonical_status"
+  unzip -p yurlaps-2.0.0-full.zip app/race_results.py | grep "def canonical_status"
       -> harus ADA
 
-  unzip -p yurlaps-1.0.7-full.zip docs/EVENT-SPEC.md | grep "results_state"
+  unzip -p yurlaps-2.0.0-full.zip docs/EVENT-SPEC.md | grep "results_state"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

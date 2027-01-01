@@ -1,4 +1,4 @@
-# Build YurLaps Windows 1.0.7
+# Build YurLaps Windows 2.0.0
 
 Paket ini adalah source repository. Installer Windows belum terbentuk hanya
 karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
@@ -12,10 +12,14 @@ karena ZIP source sudah dibuat. Gunakan repository yang sudah ada:
    `node_modules`, `.venv`, database pribadi, atau hasil build.
 3. Buka **Actions -> Build Windows -> Run workflow**. Push ke `main` juga memicu build.
 4. Workflow menjalankan tes, mengunduh release YurLaps Decoder beserta DLL-nya
-   yang dipin, membundel mesin Python beserta UI, kemudian membangun installer
-   Electron.
+   yang dipin, mengunduh 17 aset Supertonic 3, membundel mesin Python beserta
+   UI, lalu mengunduh FFmpeg GPL lewat `tools/fetch_ffmpeg.py` sesudah
+   PyInstaller (ke `desktop/engine/ffmpeg/`), baru kemudian membangun installer
+   Electron. Langkah FFmpeg memverifikasi `ffmpeg.exe -version`, dukungan
+   `libx264`, serta keberadaan `ffmpeg.exe`, `LICENSE.txt`, dan `SOURCE.txt`
+   di paket `dist-electron/win-unpacked/resources/engine/ffmpeg/`.
 5. Setelah semua job hijau, unduh artifact `YurLaps-Windows`.
-6. Jalankan **YurLaps-Setup-1.0.7.exe**. Jangan memilih file `*-full.exe` sebagai
+6. Jalankan **YurLaps-Setup-2.0.0.exe**. Jangan memilih file `*-full.exe` sebagai
    installer utama. ZIP portable, bila dibutuhkan, harus diekstrak seluruhnya.
 
 Jika build merah, installer belum siap. Baca langkah yang gagal; jangan mengambil
@@ -33,9 +37,12 @@ lisensi/atribusi decoder.
 
 Jalankan `build_exe.bat`. Script memasang `requirements.txt`, memverifikasi file,
 mengunduh dan memeriksa ukuran + SHA-256 atas 17 aset Supertonic 3 lewat
-`python tools\fetch_tts_assets.py`, membangun `YurLapsEngine.exe`, kemudian
-menjalankan `npm ci` dan `npm run dist` di `desktop`. Hasil ada di
-`dist-electron`. Aset Supertonic (`app/tts_voices/LICENSE`, `onnx/*.onnx`,
+`python tools\fetch_tts_assets.py`, membangun `YurLapsEngine.exe` lewat
+`tools\engine.spec`, lalu menjalankan `python tools\fetch_ffmpeg.py` untuk
+mengunduh arsip FFmpeg GPL BtbN dan mengekstrak `ffmpeg.exe` + `LICENSE.txt` +
+`SOURCE.txt` ke `desktop\engine\ffmpeg\`, kemudian menjalankan `npm ci` dan
+`npm run dist` di `desktop`. Hasil ada di `dist-electron`. Aset Supertonic
+(`app/tts_voices/LICENSE`, `onnx/*.onnx`,
 `onnx/*.json`, `voice_styles/*.json`) tidak disimpan di repo; workflow CI atau
 build lokal yang mengunduhnya. Setelah build lokal,
 `python tools\smoke_supertonic.py --engine desktop\engine\YurLapsEngine.exe`
@@ -69,17 +76,18 @@ Jalur `stintlab.spec` adalah fallback developer dan bukan installer utama.
    `YURLAPS_SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
    `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_PUBLIC_BASE_URL`. Service-role
    key dan kredensial R2 hanya ada di CI.
-4. Pastikan `app/config.py`, `desktop/package.json`, dan lockfile memiliki versi
-   yang sama. Buat tag `v1.0.7` pada commit tersebut, lalu push tag. Push tag
-   memicu build Windows dan artifact `YurLaps-Windows`, belum mempublikasikan
-   rilis.
+4. Pastikan `app/config.py`, `desktop/package.json`, lockfile, dan
+   `installer/stintlab.iss` memiliki versi yang sama (`2.0.0`). Buat tag
+   `v2.0.0` pada commit tersebut, lalu push tag. Push tag memicu build Windows
+   dan artifact `YurLaps-Windows`, belum mempublikasikan rilis.
 5. Setelah artifact dan pengujian Windows lolos, jalankan **Actions → Build
-   Windows → Run workflow**, pilih tag `v1.0.7` (bukan branch), centang
+   Windows → Run workflow**, pilih tag `v2.0.0` (bukan branch), centang
    `publish_release`, lalu **Run workflow**. Job publish mengunggah installer +
    blockmap ke Cloudflare R2, lalu menulis `latest.yml` dan `manifest.json`
    (berisi URL R2) ke storage release website.
-6. Verifikasi halaman download website dan menu Pembaruan di aplikasi Windows
-   versi sebelumnya. Pengguna mengunduh dari hosting sendiri tanpa pindah GitHub.
+6. Verifikasi halaman download website dan **Pengaturan → Aplikasi → Pembaruan
+   aplikasi** di aplikasi Windows versi sebelumnya. Pengguna mengunduh dari
+   hosting sendiri tanpa pindah GitHub.
 
 Jangan menimpa binary untuk versi yang sudah terpasang di pengguna. Naikkan versi
 jika memperbaiki release yang sudah dipublikasikan, karena updater membandingkan
@@ -95,4 +103,6 @@ aplikasi menyimpan data, berhenti, memasang program baru, lalu dibuka kembali.
 ## Pemeriksaan sebelum rilis
 
 Lihat `docs/PRODUCTION-CHECKLIST.md`. Jangan menyimpulkan decoder plug-and-play,
-TTS, atau update Windows berhasil hanya dari tes Python/JavaScript pada macOS.
+TTS, Layar Live di monitor eksternal, render MP4 dengan FFmpeg, atau update
+Windows berhasil hanya dari tes Python/JavaScript pada macOS. Uji Layar Live
+dan ekspor overlay MP4 juga harus dilakukan langsung di Windows hasil build.

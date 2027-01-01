@@ -13,6 +13,7 @@ hidden = collect_submodules("zmq") + [
     "app.main", "app.native", "app.desktop", "app.webapp", "app.cloud", "app.cloud_credentials", "app.cloud_entities",
         "app.member_sync", "app.race_upload", "app.club", "app.race_report", "app.race_results", "app.decoder", "app.online",
     "app.decoder_manager", "app.devices", "app.updater", "app.net", "app.native", "app.tts",
+    "app.live", "app.timeline", "app.overlay", "app.overlay_tts",
 ]
 
 # Komponen pihak ketiga (lihat tools/fetch_vendor.py):

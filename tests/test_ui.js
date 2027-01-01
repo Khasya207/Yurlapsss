@@ -1328,7 +1328,7 @@ test('driver install notice clears after a successful recheck',async()=>{
 
 test('Event redesign exposes class catalog, five tabs, sensor check-in, and modern timing without legacy heat UI',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
- const order=['practice','quickrace','event','championship','history','member','guest','track','class','decoder','sound']
+ const order=['practice','quickrace','event','championship','history','member','guest','track','class','decoder','settings']
   .map(v=>html.indexOf(`data-view="${v}"`));
  assert.ok(order.every(i=>i>=0),'semua menu utama ada');
  assert.deepEqual([...order].sort((a,b)=>a-b),order,'Class berada tepat setelah Track');
@@ -2150,7 +2150,9 @@ test('i18n save failure restores the select and shows a toast',async()=>{
 test('language controls exist in the shell and load before quickrace.js',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  assert.match(html,/id="uiLanguage"[^>]*data-ui-language/);
- assert.match(html,/id="uiLanguagePage"[^>]*data-ui-language/);
+ assert.doesNotMatch(html,/id="uiLanguagePage"/, 'satu kontrol bahasa di Pengaturan → Umum');
+ assert.match(html,/data-settings-tab="umum"/);
+ assert.match(html,/data-settings-panel="umum"[\s\S]*id="uiLanguage"/);
  assert.match(html,/Bahasa antarmuka/);
  assert.match(html,/Bahasa TTS/);
  assert.ok(html.indexOf('/static/i18n.js')>=0);

@@ -736,4 +736,28 @@ PATTERNS: list[tuple[str, str]] = [
     ('^(.+) dan ([0-9]+) sesi lain$', '{?1} and {2} more sessions'),
     ('^(.+), (.+)$', '{?1}, {?2}'),
 
+    # v2: overlay MP4, Layar Live, encoder and TTS status
+    ('^Encoder video siap \\((.+)\\)\\.$', 'Video encoder ready ({1}).'),
+    ('^Status TTS: (.+)$', 'TTS status: {?1}'),
+    ('^Audio/TTS: (.+)$', 'Audio/TTS: {?1}'),
+    ('^Gagal menyimpan pengaturan overlay: (.+)$', 'Failed to save overlay settings: {?1}'),
+    ('^Gagal memuat: (.+)$', 'Failed to load: {?1}'),
+    ('^Gagal menyimpan pilihan monitor: (.+)$', 'Failed to save monitor selection: {?1}'),
+    ('^Gagal membuka Layar Live: (.+)$', 'Failed to open Live Screen: {?1}'),
+    ('^Gagal menutup Layar Live: (.+)$', 'Failed to close Live Screen: {?1}'),
+    ('^Gagal mengunduh video: (.+)$', 'Failed to download video: {?1}'),
+    ('^Gagal mengunduh MP4 \\(HTTP ([0-9]+)\\)$', 'Failed to download MP4 (HTTP {1})'),
+    ('^(.+) \\(Utama\\)$', '{?1} (Primary)'),
+    ('^(.+) · Laptop$', '{?1} · Laptop'),
+    ('^(.+) · Eksternal$', '{?1} · External'),
+    ('^Monitor ([0-9]+)$', 'Monitor {1}'),
+    ('^(.+) · monitor utama$', '{?1} · primary monitor'),
+    ('^(.+) · layar laptop$', '{?1} · laptop screen'),
+    ('^(.+) px$', '{1} px'),
+    ('^(Membuat overlay…|Menyiapkan audio & TTS…|Menyusun MP4…|Menunggu giliran render…) ([0-9]+)%$', '{?1} {2}%'),
+    ('^(.+) harus warna hex #rrggbb$', '{?1} must be a #rrggbb hex color'),
+    ('^Encoder MP4 gagal: (.+)$', 'MP4 encoder failed: {?1}'),
+    ('^TTS video tidak tersedia: (.+)$', 'Overlay TTS audio is not available: {1}'),
+    ('^TTS video dilewati: (.+)$', 'Overlay TTS audio skipped: {1}'),
+
 ]

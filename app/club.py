@@ -33,7 +33,7 @@ from typing import Optional
 
 from .config import default_data_dir
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -274,6 +274,35 @@ CREATE TABLE IF NOT EXISTS event_lap_history (
 );
 CREATE INDEX IF NOT EXISTS idx_event_lap_history_stage
     ON event_lap_history(event_id, stage_id, id);
+
+-- v2.0.0: lightweight session timeline and post-race overlay MP4 metadata.
+-- scope: 'race' (Quick Race, sub_id='') or 'event_stage' (ref_id=event id,
+-- sub_id=stage id).  Files live in <data>/overlays.
+CREATE TABLE IF NOT EXISTS overlay_timeline (
+    scope         TEXT NOT NULL,
+    ref_id        TEXT NOT NULL,
+    sub_id        TEXT NOT NULL DEFAULT '',
+    payload_json  TEXT NOT NULL,
+    summary_json  TEXT,
+    created_at    REAL NOT NULL,
+    updated_at    REAL NOT NULL,
+    PRIMARY KEY (scope, ref_id, sub_id)
+);
+
+CREATE TABLE IF NOT EXISTS overlay_video (
+    scope         TEXT NOT NULL,
+    ref_id        TEXT NOT NULL,
+    sub_id        TEXT NOT NULL DEFAULT '',
+    file_name     TEXT NOT NULL,
+    size_bytes    INTEGER NOT NULL DEFAULT 0,
+    duration_ms   INTEGER NOT NULL DEFAULT 0,
+    has_audio     INTEGER NOT NULL DEFAULT 0,
+    frames        INTEGER NOT NULL DEFAULT 0,
+    settings_json TEXT,
+    warnings_json TEXT,
+    rendered_at   REAL NOT NULL,
+    PRIMARY KEY (scope, ref_id, sub_id)
+);
 """
 
 def locked(method):
@@ -681,6 +710,170 @@ class ClubStore:
              str(uuid.uuid4()), track_id))
         self._conn.commit()
 
+    # -- overlay timeline & video (v2) -----------------------------------
+    @staticmethod
+    def _overlay_file_unlink(file_name: str) -> None:
+        name = Path(str(file_name or "")).name
+        if not name:
+            return
+        try:
+            from .overlay import overlay_dir
+            target = overlay_dir() / name
+            if target.is_file():
+                target.unlink()
+        except Exception:
+            # A missing/locked file must never fail local result cleanup.
+            pass
+
+    def _overlay_purge(self, scope: str, ref_id: str,
+                       sub_id: Optional[str] = None) -> list[str]:
+        """Delete overlay rows for a target; returns video file names to unlink.
+
+        Caller holds ``self.lock`` and owns the transaction/commit.
+        """
+        where = "scope=? AND ref_id=?"
+        args: list = [str(scope), str(ref_id)]
+        if sub_id is not None:
+            where += " AND sub_id=?"
+            args.append(str(sub_id))
+        files: list[str] = []
+        for row in self._conn.execute(
+                "SELECT file_name FROM overlay_video WHERE " + where, args):
+            name = str(row["file_name"] or "").strip()
+            if name:
+                files.append(name)
+        self._conn.execute("DELETE FROM overlay_video WHERE " + where, args)
+        self._conn.execute("DELETE FROM overlay_timeline WHERE " + where, args)
+        return files
+
+    @locked
+    def save_timeline(self, scope: str, ref_id: str, sub_id: str = "",
+                      payload: Optional[dict] = None) -> Optional[dict]:
+        """Store (or replace) the lightweight timeline of one saved session."""
+        from .timeline import timeline_summary
+        if not isinstance(payload, dict):
+            raise ValueError("Timeline harus berupa objek")
+        summary = timeline_summary(payload)
+        if not summary:
+            raise ValueError("Timeline tidak memiliki frame")
+        now = time.time()
+        self._conn.execute(
+            "INSERT INTO overlay_timeline(scope, ref_id, sub_id, payload_json,"
+            " summary_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?)"
+            " ON CONFLICT(scope, ref_id, sub_id) DO UPDATE SET"
+            " payload_json=excluded.payload_json, summary_json=excluded.summary_json,"
+            " updated_at=excluded.updated_at",
+            (str(scope), str(ref_id), str(sub_id or ""),
+             json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+             json.dumps(summary, ensure_ascii=False), now, now))
+        self._conn.commit()
+        return summary
+
+    @locked
+    def timeline(self, scope: str, ref_id: str, sub_id: str = "") -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT payload_json FROM overlay_timeline"
+            " WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or ""))).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row["payload_json"] or "null")
+        except (TypeError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    @locked
+    def delete_timeline(self, scope: str, ref_id: str,
+                        sub_id: str = "") -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM overlay_timeline WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or "")))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    @locked
+    def overlay_video(self, scope: str, ref_id: str,
+                      sub_id: str = "") -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT file_name, size_bytes, duration_ms, has_audio, frames,"
+            " settings_json, warnings_json, rendered_at FROM overlay_video"
+            " WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or ""))).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        try:
+            data["settings"] = json.loads(data.pop("settings_json", "") or "null") or {}
+        except (TypeError, ValueError):
+            data["settings"] = {}
+            data.pop("settings_json", None)
+        try:
+            data["warnings"] = json.loads(data.pop("warnings_json", "") or "null") or []
+        except (TypeError, ValueError):
+            data["warnings"] = []
+            data.pop("warnings_json", None)
+        data["has_audio"] = bool(data.get("has_audio"))
+        return data
+
+    @locked
+    def save_overlay_video(self, scope: str, ref_id: str, sub_id: str = "",
+                           record: Optional[dict] = None) -> Optional[str]:
+        """Persist rendered MP4 metadata; returns the previous file name."""
+        record = record if isinstance(record, dict) else {}
+        raw_name = str(record.get("file_name") or "").strip()
+        file_name = Path(raw_name).name if raw_name else ""
+        if file_name in ("", ".", ".."):
+            raise ValueError("Nama file overlay wajib diisi")
+        row = self._conn.execute(
+            "SELECT file_name FROM overlay_video"
+            " WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or ""))).fetchone()
+        old_name = str(row["file_name"] or "") if row else None
+        self._conn.execute(
+            "INSERT INTO overlay_video(scope, ref_id, sub_id, file_name, size_bytes,"
+            " duration_ms, has_audio, frames, settings_json, warnings_json, rendered_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(scope, ref_id, sub_id) DO UPDATE SET"
+            " file_name=excluded.file_name, size_bytes=excluded.size_bytes,"
+            " duration_ms=excluded.duration_ms, has_audio=excluded.has_audio,"
+            " frames=excluded.frames, settings_json=excluded.settings_json,"
+            " warnings_json=excluded.warnings_json, rendered_at=excluded.rendered_at",
+            (str(scope), str(ref_id), str(sub_id or ""), file_name,
+             int(record.get("size_bytes") or 0),
+             int(record.get("duration_ms") or 0),
+             1 if record.get("has_audio") else 0,
+             int(record.get("frames") or 0),
+             json.dumps(record.get("settings") or {}, ensure_ascii=False),
+             json.dumps(record.get("warnings") or [], ensure_ascii=False),
+             float(record.get("rendered_at") or time.time())))
+        self._conn.commit()
+        return old_name or None
+
+    @locked
+    def delete_overlay_video(self, scope: str, ref_id: str, sub_id: str = "",
+                             *, remove_file: bool = True) -> bool:
+        row = self._conn.execute(
+            "SELECT file_name FROM overlay_video"
+            " WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or ""))).fetchone()
+        self._conn.execute(
+            "DELETE FROM overlay_video WHERE scope=? AND ref_id=? AND sub_id=?",
+            (str(scope), str(ref_id), str(sub_id or "")))
+        self._conn.commit()
+        if row and remove_file:
+            self._overlay_file_unlink(str(row["file_name"] or ""))
+        return bool(row)
+
+    @locked
+    def delete_overlay_data(self, scope: str, ref_id: str,
+                            sub_id: str = "") -> None:
+        """Remove timeline, video row and MP4 file for one session target."""
+        files = self._overlay_purge(scope, ref_id, sub_id)
+        self._conn.commit()
+        for name in files:
+            self._overlay_file_unlink(name)
+
     # -- event -----------------------------------------------------------
     @locked
     def save_event(self, document: dict) -> dict:
@@ -989,7 +1182,10 @@ class ClubStore:
         self._conn.execute("DELETE FROM event_stage_result WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap WHERE event_id=?", (event_id,))
         self._conn.execute("DELETE FROM event_lap_history WHERE event_id=?", (event_id,))
+        overlay_files = self._overlay_purge("event_stage", event_id)
         self._conn.commit()
+        for name in overlay_files:
+            self._overlay_file_unlink(name)
         if cur.rowcount > 0:
             for track_id in track_ids:
                 self.recompute_track_records(track_id)
@@ -1016,7 +1212,10 @@ class ClubStore:
             "DELETE FROM event_lap_history WHERE event_id=? AND stage_id=?",
             (event_id, stage_id),
         )
+        overlay_files = self._overlay_purge("event_stage", event_id, stage_id)
         self._conn.commit()
+        for name in overlay_files:
+            self._overlay_file_unlink(name)
         return cur.rowcount > 0
 
     @locked
@@ -1828,6 +2027,9 @@ class ClubStore:
                 self._conn.execute("INSERT OR IGNORE INTO race_deletion(id,club_id,remote_id,deleted_at) VALUES (?,?,?,?)",
                                    (rid, row["club_id"], row["remote_id"], time.time()))
             self._conn.execute("DELETE FROM race WHERE id=?", (rid,))
+            overlay_files = self._overlay_purge("race", str(rid))
+        for name in overlay_files:
+            self._overlay_file_unlink(name)
         # Recompute overall + per-class records from remaining saved results.
         self.recompute_track_records(str(row["track_id"] or ""))
         return True

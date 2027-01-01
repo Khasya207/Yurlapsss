@@ -28,6 +28,7 @@ disalin atau dibundel. Catatan provenance decoder ada di repo decoder
 | **NumPy** | https://numpy.org (paket `numpy==2.5.5`) | 2.5.5 | BSD-3-Clause | Array sampel audio untuk runtime Supertonic. |
 | **python-soundfile (`soundfile`)** | https://github.com/bastibe/python-soundfile (paket `soundfile==0.14.0`) | 0.14.0 | BSD-3-Clause | Dependensi audio runtime Supertonic yang dipin di build Windows. |
 | **Hugging Face Hub (`huggingface-hub`)** | https://github.com/huggingface/huggingface_hub (paket `huggingface-hub==2.8.0`) | 2.8.0 | Apache-2.0 | Dependensi runtime Supertonic; aplikasi memuat aset lokal (`model_dir`, `auto_download=False`) sehingga tidak mengunduh model saat berjalan. |
+| **FFmpeg (build GPL BtbN)** | `ffmpeg.exe` dari arsip `ffmpeg-master-latest-win64-gpl.zip` (https://github.com/BtbN/FFmpeg-Builds/releases/tag/latest); dibundel di `resources/engine/ffmpeg/` bersama `LICENSE.txt` dan `SOURCE.txt`; diunduh `tools/fetch_ffmpeg.py` saat build | `master-latest` win64 GPL (SHA-256 dicatat di `SOURCE.txt` saat build) | GPL-3.0-or-later (teks lengkap dari `LICENSE.txt` arsip) | Eksekusi terpisah (subprocess) untuk me-mux stream video H.264 + audio AAC menjadi MP4 overlay; tidak ditautkan ke kode YurLaps. |
 
 ## Pemberitahuan distribusi
 
@@ -42,6 +43,28 @@ tercantum pada tabel di atas atau dokumentasi paketnya, dan harus ditinjau
 ulang terhadap versi yang dipin sebelum distribusi komersial/tertutup. Tanpa
 runtime atau aset tersebut, UI hanya memakai fallback suara browser dengan
 locale yang sama (`id-ID`/`en-US`).
+
+### FFmpeg untuk overlay MP4 (v2)
+
+Ekspor video overlay MP4 memakai **FFmpeg** build GPL untuk Windows x64 dari
+[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)
+(`ffmpeg-master-latest-win64-gpl.zip`, rilis `latest`). Build Windows
+menjalankan `tools/fetch_ffmpeg.py` setelah PyInstaller: skrip mengunduh arsip
+tersebut, mengekstrak `ffmpeg.exe` dan `LICENSE.txt` tanpa modifikasi ke
+`desktop/engine/ffmpeg/`, lalu menulis `SOURCE.txt` berisi URL arsip, nama
+arsip, ukuran, dan SHA-256 `ffmpeg.exe` serta `LICENSE.txt`. Folder
+`desktop/engine/` dibundel electron-builder ke
+`resources/engine/ffmpeg/` di aplikasi terpasang.
+
+FFmpeg dipanggil sebagai proses terpisah oleh `app/overlay.py` untuk me-mux
+stream H.264 hasil render (WebCodecs) dan audio AAC opsional menjadi berkas
+MP4 (`-c:v copy`, fallback `libx264`, `-movflags +faststart`). Biner tidak
+ditautkan ke kode YurLaps dan tidak diubah; karena berlisensi GPL, teks
+lisensi lengkap disertakan di `LICENSE.txt` pada folder yang sama, dan kode
+sumber FFmpeg tersedia di https://ffmpeg.org/download.html serta resep build
+di https://github.com/BtbN/FFmpeg-Builds. Pengguna dapat mengganti
+`ffmpeg.exe` dengan build FFmpeg sendiri. Untuk pengembangan dari source,
+lokasi FFmpeg dapat diarahkan lewat variabel lingkungan `YURLAPS_FFMPEG`.
 
 ### Decoder dan DLL pihak ketiga
 

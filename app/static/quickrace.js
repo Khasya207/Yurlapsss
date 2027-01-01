@@ -495,7 +495,7 @@ async function segarkanSesi(){
 /* ============================================================================
    NAVIGASI
    ========================================================================== */
-const VIEWS = ['practice','quickrace','event','championship','history','member','guest','track','class','decoder','sound'];
+const VIEWS = ['practice','quickrace','event','championship','history','member','guest','track','class','decoder','settings'];
 async function show(v){
   if(v !== 'event' && DATA.eventDirty && $('eventDetailPane') && !$('eventDetailPane').hidden){
     if(!(await uiConfirm('Perubahan setup Event belum disimpan. Tinggalkan Event tanpa menyimpan?', {
@@ -535,7 +535,7 @@ async function show(v){
   if(v === 'track') renderTrackPage();
   if(v === 'class') renderClassPage();
   if(v === 'decoder'){ segarkanDecoder(); renderDecoderLog(); }
-  if(v === 'sound' && window.YurLapsSound) window.YurLapsSound.load();
+  if(v === 'settings' && window.YurLapsOverlayClient) window.YurLapsOverlayClient.loadSettings();
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => show(t.dataset.view));
 
@@ -646,8 +646,34 @@ function renderChips(){
 function unresolvedWarnings(){
   return ((sesi && sesi.warnings) || []).filter(w=>!w.reviewed);
 }
+/* Arahkan widget "Simpan overlay" ke hasil sesi yang sedang tampil.
+   Elemen hanya memuat ulang status saat target benar-benar berubah. */
+function setOverlayTarget(el, scope, refId, stageId){
+  if(!el)return;
+  const next=[scope||'race',refId||'',stageId||''];
+  const cur=[
+    (el.getAttribute&&el.getAttribute('data-scope'))||(el.dataset&&el.dataset.scope)||'',
+    (el.getAttribute&&el.getAttribute('data-ref-id'))||(el.dataset&&el.dataset.refId)||'',
+    (el.getAttribute&&el.getAttribute('data-stage-id'))||(el.dataset&&el.dataset.stageId)||''
+  ];
+  const key=next.join('|');
+  if(el.__ovTargetKey===key&&cur.join('|')===key)return;
+  el.__ovTargetKey=key;
+  if(el.dataset){el.dataset.scope=next[0];el.dataset.refId=next[1];el.dataset.stageId=next[2];}
+  if(typeof el.setAttribute==='function'){
+    el.setAttribute('data-scope',next[0]);
+    el.setAttribute('data-ref-id',next[1]);
+    el.setAttribute('data-stage-id',next[2]);
+  }
+  if(window.YurLapsOverlayClient&&typeof window.YurLapsOverlayClient.mount==='function'){
+    window.YurLapsOverlayClient.mount(el);
+  }
+}
 function renderWarnings(){
   const strip=$('warnStrip');
+  const saved=!!(sesi&&sesi.saved_id);
+  const discarded=!!(sesi&&sesi.discarded);
+  setOverlayTarget($('qrOverlayAction'),'race',saved?sesi.saved_id:'','');
   if(!strip)return;
   const open=unresolvedWarnings();
   const canCorrect=!!(sesi&&sesi.can_correct);
@@ -660,8 +686,6 @@ function renderWarnings(){
   }
   const lock=$('lockStrip');
   if(!lock)return;
-  const saved=!!(sesi&&sesi.saved_id);
-  const discarded=!!(sesi&&sesi.discarded);
   lock.hidden=!(saved||discarded);
   if(lock.hidden)return;
   $('lockText').textContent=saved
@@ -1009,6 +1033,7 @@ function practiceDetail(item, tp){
     <div class="metrics practice-metrics">${[['Laps',d.laps],['Total time',fmtLap(d.total)],['Best lap',fmtLap(d.best)],['Top3 avg',fmtLap(d.top3)],['Top3 consecutive',fmtLap(d.cons)],['P80 avg',fmtLap(d.p80)],['Consistency',d.consistency==null?'—':d.consistency.toFixed(1)+'%'],['Top speed',speed(d.topSpeed)]].map(([label,value])=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`).join('')}</div>
     <h3>Detail setiap lap</h3><div class="report-table"><table><thead><tr><th>Lap</th><th>Waktu lap</th><th>Selisih best</th><th>Waktu passing</th><th>Sinyal</th><th>Hit</th><th>Passing · µs</th><th>Speed</th></tr></thead><tbody>${passes.map((p,i)=>`<tr><td>${p.origin?'Start':p.seq??i+1}</td><td class="${p.lap_ms===d.best?'best':'num'}">${fmtLap(p.lap_ms)}</td><td class="num">${p.lap_ms!=null&&d.best!=null?'+'+((p.lap_ms-d.best)/1000).toFixed(3):'—'}</td><td class="num">${p.at?esc(fmtTgl(p.at)):p.decoder_timecode!=null?numeric(p.decoder_timecode)+' ms':'—'}</td><td class="num">${signalCell(p)}</td><td class="num">${numeric(p.hit_count)}</td><td class="num">${numeric(p.pass_duration_us)}</td><td class="num">${speed(p.speed_kmh)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Passing pertama membuka clock. Menunggu lap pertama.</td></tr>'}</tbody></table></div>`;
   $('sesiPdf').style.display='none';$('modalSesi').hidden=false;
+  clearSesiOverlayTarget();
 }
 function renderPractice(){
   const ps=practiceData.state||{}, active=ps.session||null;
@@ -2112,8 +2137,12 @@ async function bukaSesi(id){
     + '<p class="note">P80 avg: rata-rata 80% lap tercepat (dibulatkan ke atas). Consistency: 100 × (1 − σ/rata-rata). Passing pertama membuka clock; statistik dihitung dari lap penuh.</p>'
     + '<h3>Detail pembalap</h3>'+ds.map(d=>`<details class="side-card"><summary>${esc(d.nick||d.name)}</summary><p>Top speed: ${speed(d.top_speed_kmh)} · Average speed: ${speed(d.average_speed_kmh)}</p><p class="note">Dari passing duration dan jarak antarkabel ${r.loop_width_m ?? '—'} m.</p></details>`).join('');
   $('modalSesi').hidden = false;
+  setOverlayTarget($('sesiOverlayAction'),'race',id,'');
 }
-$('sesiClose').onclick = () => { $('modalSesi').hidden = true; };
+function clearSesiOverlayTarget(){
+  setOverlayTarget($('sesiOverlayAction'),'race','','');
+}
+$('sesiClose').onclick = () => { $('modalSesi').hidden = true; clearSesiOverlayTarget(); };
 $('histFilter').onchange = renderHistory;
 
 /* ============================================================================
@@ -5801,6 +5830,7 @@ function renderEventTiming(force){
       <button type="button" class="btn sm" data-ev-finalize>Finalisasi Event</button></div>` : ''}
     ${saved ? `<p class="note">Hasil sesi sudah tersimpan${String(stage.status) === 'locked' ? ' dan terkunci karena sesi berikutnya sudah dimulai' : String(stage.status) === 'published' ? ' dan dikunci oleh Finalisasi Event' : ''}.${saved && canCorrect ? ' Koreksi lap dibuka sampai sesi berikutnya di kelas ini dimulai; Finalisasi Event menutup semua koreksi.' : saved && correctReason ? ' Koreksi ditutup: ' + esc(correctReason) + '.' : ''}</p>` : ''}
     ${!saved && !done && review ? '<p class="note">Hasil sesi sudah dihentikan. Simpan sesi atau reset sesi.</p>' : ''}
+    ${saved ? `<div class="overlay-result-bar"><div class="overlay-action" data-overlay-action data-scope="event_stage" data-ref-id="${esc(event.id)}" data-stage-id="${esc(stage.id)}"></div></div>` : ''}
     <section class="board-card" aria-label="Klasemen sesi">
       <div class="board-head"><div class="board-title"><h2>Klasemen</h2></div></div>
       ${eventTimingTower(stage)}
@@ -5809,6 +5839,9 @@ function renderEventTiming(force){
       <div class="log-head"><h2>Passing log</h2><span id="evLogN">${active && sesi?.log ? sesi.log.length : (DATA.eventStageLaps[stage.id] || []).length} lintasan</span></div>
       <div class="plog table-scroll" id="evLog">${eventTimingLog(stage)}</div>
     </section>`;
+  if(saved && window.YurLapsOverlayClient && typeof window.YurLapsOverlayClient.mount === 'function'){
+    window.YurLapsOverlayClient.mount($('eventTab-timing'));
+  }
 }
 
 function tickEventTimingClock(){

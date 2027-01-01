@@ -477,7 +477,7 @@
   @media(max-width:700px){.topbar .where{width:100%}.topbar .pill{font-size:10px}.account-btn{margin-left:auto}.preset-manager{gap:6px}.two{grid-template-columns:1fr}.barrow select{min-width:120px;flex:1}#view-decoder .stat{grid-template-columns:repeat(2,minmax(0,1fr))}.practice-detail-banner{display:block}aside{overflow-x:auto}aside .tab{min-width:80px}.page{padding:16px 12px}.topbar{padding:10px 12px}.warn-strip #warnText{white-space:normal}}
   .sound-grid{display:grid;gap:12px}.sound-grid .check-label{display:flex;gap:9px;align-items:center;color:var(--ink);font-size:12px}.sound-grid input{width:17px;height:17px;accent-color:var(--blue)}
   .btn.danger{color:var(--bad);border-color:#f5c2be}
-  #view-sound .check-label{display:flex;gap:9px;align-items:center;margin:10px 0}.sound-test-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}.sound-test-item{border:1px solid var(--line);border-radius:10px;padding:11px;background:#f8fbfd}.sound-test-item b{display:block;color:var(--ink);font-size:12px}.sound-test-item .note{margin:5px 0 9px;min-height:32px}.practice-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member img.avatar{object-fit:cover}#dLapList{max-height:240px}.plog{max-height:300px}.plog td{font-size:11px}.plog td.nm{min-width:110px}.plog tr.skip{color:var(--muted)}@media(max-width:700px){.practice-metrics{grid-template-columns:1fr 1fr}}
+  #view-settings .check-label{display:flex;gap:9px;align-items:center;margin:10px 0}.sound-test-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}.sound-test-item{border:1px solid var(--line);border-radius:10px;padding:11px;background:#f8fbfd}.sound-test-item b{display:block;color:var(--ink);font-size:12px}.sound-test-item .note{margin:5px 0 9px;min-height:32px}.practice-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.practice-member img.avatar{object-fit:cover}#dLapList{max-height:240px}.plog{max-height:300px}.plog td{font-size:11px}.plog td.nm{min-width:110px}.plog tr.skip{color:var(--muted)}@media(max-width:700px){.practice-metrics{grid-template-columns:1fr 1fr}}
 </style>
 <link rel="stylesheet" href="/static/yurlaps-ui.css">
 </head>
@@ -547,12 +547,11 @@
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 13a8 8 0 0116 0"/><path d="M7 17a4.5 4.5 0 019 0"/><circle cx="13" cy="20" r="1.4"/></svg> Decoder
     </button>
-    <button class="tab" data-view="sound"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h4l5 4V6l-5 4H4z"/><path d="M17 9a4 4 0 010 6M19 6a8 8 0 010 12"/></svg> Suara</button>
+    <button class="tab" data-view="settings"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg> Pengaturan</button>
 
     <div class="aside-foot">
       <b>YurLaps Decoder</b>
       <span id="asideDec">aktif · menunggu lintasan</span>
-      <button class="btn sm" id="btnUpdates" style="margin-top:12px">Pembaruan aplikasi</button>
     </div>
   </aside>
 
@@ -561,9 +560,6 @@
       <div class="where">Club: <b id="topClub">—</b> · Track: <b id="topTrack">—</b></div>
       <span class="pill offline" id="topDecoder"><span class="dot"></span><span id="topDecoderText">Decoder tidak terhubung</span></span>
       <span class="pill offline" id="pill"><span class="dot"></span><span id="pilltxt">Offline — 0 sesi menunggu sinkronisasi</span></span>
-      <select id="uiLanguage" class="lang-select" data-ui-language aria-label="Bahasa antarmuka" title="Bahasa antarmuka">
-        <option value="id">ID</option><option value="en">EN</option>
-      </select>
       <button class="account-btn" id="btnAkun" title="Panel akun">
         <span class="avatar" id="akunAv">—</span>
         <span class="who"><b id="akunNick">—</b><span id="akunRole">lokal · belum masuk</span></span>
@@ -631,6 +627,7 @@
       <div class="warn-strip lock-strip" id="lockStrip" hidden role="status">
         <span class="warn-ico">✓</span><span id="lockText"></span>
         <button type="button" class="btn sm" id="lockHistory">Lihat History</button>
+        <div class="overlay-action" id="qrOverlayAction" data-overlay-action data-scope="race" data-ref-id="" data-stage-id=""></div>
       </div>
 
       <section class="board-card" aria-label="Klasemen race">
@@ -984,15 +981,134 @@
       </div>
     </div>
 
-    <!-- ==================== SOUND ==================== -->
-    <div class="page" id="view-sound" style="display:none">
-      <div class="head"><div><h1>Suara</h1><div class="lead">Beep realtime untuk setiap passing. Pengumuman suara dibaca bergantian.</div></div></div>
-      <div class="grid"><div class="big"><div class="big-bar"><span>Pengaturan pengumuman</span><span class="chip" id="soundSaved">Memuat pengaturan…</span></div>
-        <div style="padding:16px">
-          <div class="card"><h3>Bahasa antarmuka</h3>
-            <div class="field"><label for="uiLanguagePage">Bahasa aplikasi</label><select id="uiLanguagePage" data-ui-language><option value="id">Indonesia</option><option value="en">English</option></select>
-              <p class="note">Berlaku untuk seluruh aplikasi web dan jendela desktop. Bahasa TTS dan pengaturan suara tetap terpisah.</p></div>
+    <!-- ==================== PENGATURAN ==================== -->
+    <div class="page" id="view-settings" style="display:none">
+      <div class="head"><div><h1>Pengaturan</h1><div class="lead">Pengaturan global aplikasi: bahasa, Layar Live, overlay MP4, suara, dan pembaruan.</div></div></div>
+      <div class="settings-tabs" role="tablist" aria-label="Bagian pengaturan">
+        <button type="button" class="settings-tab on" role="tab" aria-selected="true" data-settings-tab="umum">Umum</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="overlay">Overlay</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="suara">Suara</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="aplikasi">Aplikasi</button>
+      </div>
+
+      <!-- ===== Umum ===== -->
+      <div class="settings-panel on" data-settings-panel="umum">
+        <div class="card"><h3>Bahasa antarmuka</h3>
+          <div class="field"><label for="uiLanguage">Bahasa aplikasi</label>
+            <select id="uiLanguage" data-ui-language><option value="id">Indonesia</option><option value="en">English</option></select>
+            <p class="note">Berlaku untuk seluruh aplikasi web, jendela desktop, dan teks overlay. Bahasa TTS dan pengaturan suara tetap terpisah di tab Suara.</p>
           </div>
+        </div>
+        <div class="big" style="margin-top:16px">
+          <div class="big-bar"><span>Layar Live</span><span class="chip" id="liveStatusChip">Belum dibuka</span></div>
+          <div class="settings-body">
+            <div class="card">
+              <h3>Tampilan timing di monitor eksternal</h3>
+              <p class="note">Layar Live menampilkan klasemen dan clock secara realtime di monitor yang terhubung ke laptop (proyektor/HDMI), mengikuti pengaturan Overlay global. Operator tetap bekerja di jendela utama.</p>
+              <div class="live-controls">
+                <div class="field" id="liveDisplayField"><label for="liveDisplay">Monitor tujuan</label>
+                  <select id="liveDisplay"></select>
+                  <p class="note" id="liveDisplayInfo"></p>
+                </div>
+                <label class="check-label" id="liveFullscreenField"><input id="liveFullscreen" type="checkbox" checked> Tampilkan layar penuh di monitor terpilih</label>
+              </div>
+              <div class="live-actions">
+                <button class="btn primary" type="button" id="liveOpen">Buka Layar Live</button>
+                <button class="btn" type="button" id="liveClose" hidden>Tutup Layar Live</button>
+              </div>
+              <p class="note" id="liveHint">Pilih monitor yang terhubung ke laptop. Layar Live tampil di monitor itu, mengikuti pengaturan Overlay global, dan operator tetap bekerja di jendela utama.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Overlay ===== -->
+      <div class="settings-panel" data-settings-panel="overlay" hidden>
+        <div class="overlay-layout">
+          <div class="overlay-preview-col">
+            <div class="big">
+              <div class="big-bar"><span>Pratinjau 16:9</span><span class="note">1920×1080 · layar hijau #00b140</span></div>
+              <div class="settings-body">
+                <div class="ov-preview-wrap">
+                  <div class="ov-preview"><canvas id="ovPreviewCanvas" width="1920" height="1080"></canvas></div>
+                </div>
+                <p class="note">Pratinjau memakai data contoh. Video overlay MP4 dibuat setelah sesi selesai dari data tersimpan, memakai pengaturan global ini dan pengaturan Suara saat render.</p>
+                <p class="note" id="ovEncoderNote"></p>
+                <p class="note" id="ovTtsStatus">Status TTS mengikuti pengaturan tab Suara.</p>
+                <button class="btn sm" type="button" id="ovOpenSound">Atur suara &amp; TTS di tab Suara</button>
+              </div>
+            </div>
+          </div>
+          <div class="overlay-form-col">
+            <div class="big">
+              <div class="big-bar"><span>Pengaturan overlay global</span><span class="chip" id="ovSaved">Memuat pengaturan…</span></div>
+              <div class="settings-body">
+                <form id="ovForm" autocomplete="off">
+                  <div class="card"><h3>Template &amp; tata letak</h3>
+                    <div class="two">
+                      <div class="field"><label for="ovPreset">Template</label><select id="ovPreset">
+                        <option value="broadcast">Broadcast — panel siaran klasik</option>
+                        <option value="minimal">Minimal — tanpa panel berat</option>
+                        <option value="motorsport">Motorsport — aksen balap tegas</option>
+                      </select></div>
+                      <div class="field"><label for="ovFont">Jenis huruf</label><select id="ovFont">
+                        <option value="system">Sistem</option><option value="condensed">Condensed</option><option value="mono">Mono</option>
+                      </select></div>
+                      <div class="field"><label for="ovRows">Jumlah baris klasemen <b id="ovRowsVal">10</b></label><input id="ovRows" type="range" min="3" max="20" step="1" value="10"></div>
+                      <div class="field"><label for="ovRadius">Sudut panel <b id="ovRadiusVal">18 px</b></label><input id="ovRadius" type="range" min="0" max="40" step="1" value="18"></div>
+                      <div class="field"><label for="ovPanelOpacity">Kepekatan panel <b id="ovPanelOpacityVal">88%</b></label><input id="ovPanelOpacity" type="range" min="0.2" max="1" step="0.02" value="0.88"></div>
+                    </div>
+                  </div>
+                  <div class="card"><h3>Warna panel</h3>
+                    <div class="ov-colors">
+                      <div class="field"><label for="ovPanelColor">Panel</label><input id="ovPanelColor" type="color" value="#0b1b2b"></div>
+                      <div class="field"><label for="ovAccentColor">Aksen</label><input id="ovAccentColor" type="color" value="#00a8e8"></div>
+                      <div class="field"><label for="ovTextColor">Teks</label><input id="ovTextColor" type="color" value="#ffffff"></div>
+                      <div class="field"><label for="ovMutedColor">Teks redup</label><input id="ovMutedColor" type="color" value="#b8c7d6"></div>
+                      <div class="field"><label for="ovHighlightColor">Sorotan</label><input id="ovHighlightColor" type="color" value="#ffd166"></div>
+                    </div>
+                  </div>
+                  <div class="card"><h3>Kolom klasemen</h3>
+                    <div class="sound-grid ov-columns">
+                      <label class="check-label"><input type="checkbox" data-ov-column="pos" checked> Posisi</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="name" checked> Nama pembalap</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="laps" checked> Jumlah lap</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="last" checked> Lap terakhir</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="best" checked> Best lap</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="gap" checked> Selisih</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="total"> Total waktu</label>
+                      <label class="check-label"><input type="checkbox" data-ov-column="status" checked> Status</label>
+                    </div>
+                  </div>
+                  <div class="card"><h3>Header &amp; branding</h3>
+                    <div class="sound-grid ov-columns">
+                      <label class="check-label"><input id="ovHeader" type="checkbox" checked> Tampilkan header</label>
+                      <label class="check-label"><input id="ovShowEvent" type="checkbox" checked> Nama Event</label>
+                      <label class="check-label"><input id="ovShowTrack" type="checkbox" checked> Nama track</label>
+                      <label class="check-label"><input id="ovShowClock" type="checkbox" checked> Clock / sisa waktu</label>
+                      <label class="check-label"><input id="ovShowTarget" type="checkbox" checked> Target sesi</label>
+                      <label class="check-label"><input id="ovShowBranding" type="checkbox" checked> Branding</label>
+                    </div>
+                    <div class="field" style="margin-top:10px"><label for="ovBrandingText">Teks branding</label>
+                      <input id="ovBrandingText" type="text" maxlength="24" value="YurLaps">
+                    </div>
+                  </div>
+                  <div class="ov-actions">
+                    <button class="btn primary" type="button" id="ovSave">Simpan pengaturan</button>
+                    <button class="btn" type="button" id="ovReset">Kembalikan bawaan</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Suara ===== -->
+      <div class="settings-panel" data-settings-panel="suara" hidden>
+        <div class="head" style="margin-bottom:12px"><div><h2 style="margin:0;font-size:18px">Suara</h2><div class="lead">Beep realtime untuk setiap passing. Pengumuman suara dibaca bergantian. Pengaturan ini juga dipakai untuk audio TTS video overlay.</div></div></div>
+        <div class="grid"><div class="big"><div class="big-bar"><span>Pengaturan pengumuman</span><span class="chip" id="soundSaved">Memuat pengaturan…</span></div>
+        <div style="padding:16px">
           <div class="card"><h3>Start &amp; Countdown</h3><p class="note">Beep selalu aktif untuk setiap passing. Nada berbeda menandai passing yang diabaikan, terlalu cepat, bukan peserta, atau driver sudah finish. Beep langsung berbunyi meskipun TTS sedang berbicara.</p>
             <label class="check-label"><input id="soundCountdown" type="checkbox"> Hitungan suara countdown dan horn saat GO</label>
             <label class="check-label"><input id="hornEnabled" type="checkbox"> Gunakan suara horn saat GO (Grid)</label>
@@ -1043,9 +1159,20 @@
             <p class="note">Supertonic 3 adalah mesin TTS lokal dan offline untuk bahasa Indonesia dan Inggris. Tidak ada teks atau suara yang dikirim ke internet. Pengumuman mengikuti bahasa TTS yang dipilih.</p>
             <p class="note">Status: <span class="chip" id="supertonicStatus">Memuat status Supertonic…</span></p>
             <p class="note">Jika runtime Supertonic lokal belum terpasang atau gagal, aplikasi memakai suara browser dengan bahasa yang sama sebagai cadangan terakhir. Katalog suara bawaan: F1–F5 wanita dan M1–M5 pria.</p>
+            <p class="note">Audio TTS video overlay memakai bahasa, suara, kecepatan, posisi, lap, best lap, last lap, finish, dan sisa waktu dari tab ini. Beep dan horn hanya untuk timing langsung dan tidak masuk ke video overlay.</p>
           </div>
         </div>
       </div><div><div class="side-card"><h3>Nama pengumuman</h3><p class="note">Race memakai nama TTS member. Practice memakai nama TTS jika tersedia, lalu ID transponder sebagai cadangan.</p></div><div class="side-card"><h3>Audio perangkat</h3><p class="note" id="soundAudioState">Suara memakai output perangkat yang aktif, termasuk speaker Bluetooth. Jika membuka melalui browser, tekan salah satu tombol tes suara sekali untuk mengaktifkan audio.</p></div></div></div>
+      </div>
+
+      <!-- ===== Aplikasi ===== -->
+      <div class="settings-panel" data-settings-panel="aplikasi" hidden>
+        <div class="card" style="max-width:640px"><h3>Pembaruan aplikasi</h3>
+          <p class="note" id="appVersion">YurLaps 2.0.0</p>
+          <p class="note">Pembaruan diunduh dari website YurLaps. Data lokal tetap tersimpan di komputer ini. Pasang pembaruan setelah race selesai.</p>
+          <button class="btn primary" type="button" id="btnUpdates">Pembaruan aplikasi</button>
+        </div>
+      </div>
     </div>
 
     <!-- ==================== DECODER ==================== -->
@@ -1451,6 +1578,7 @@
     <div class="sub" id="sesiSub"></div>
     <div id="sesiBody"></div>
     <div class="foot">
+      <div class="overlay-action" id="sesiOverlayAction" data-overlay-action data-scope="race" data-ref-id="" data-stage-id=""></div>
       <button class="btn primary" id="sesiPdf">Export PDF</button><button class="btn" id="sesiClose">Tutup</button>
     </div>
   </div>
@@ -1512,6 +1640,6 @@
 </div>
 
 <div class="modal" id="modalUpdates" hidden><div class="dlg"><h2>Pembaruan YurLaps</h2><p class="sub" id="updateVersion"></p><p id="updateStatus" role="status">Memuat status pembaruan…</p><progress id="updateProgress" max="100" value="0" hidden style="width:100%"></progress><p class="note" id="updateNotes" style="white-space:pre-wrap"></p><p class="note">Pembaruan diunduh dari website YurLaps. Data lokal tetap tersimpan. Pasang pembaruan setelah race selesai.</p><div class="foot"><button class="btn" id="updateClose">Tutup</button><button class="btn primary" id="updateAction">Cek pembaruan</button></div></div></div>
-<script src="/static/auth.js"></script><script src="/static/i18n.js"></script><script src="/static/quickrace.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script>
+<script src="/static/auth.js"></script><script src="/static/i18n.js"></script><script src="/static/overlay-canvas.js"></script><script src="/static/quickrace.js"></script><script src="/static/sounds.js"></script><script src="/static/updates.js"></script><script src="/static/overlay-client.js"></script>
 </body>
 </html>

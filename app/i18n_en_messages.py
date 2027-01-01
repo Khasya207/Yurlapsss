@@ -1413,4 +1413,29 @@ EXACT = {
     'melihat lap dan statistik. Klik judul kolom untuk mengurutkan tampilan.':
         'Round classification combines all groups. Click a driver row to view '
         'laps and statistics. Click column headers to sort the view.',
+
+    # v2: overlay MP4 settings, render jobs, timeline and Layar Live
+    'id sesi wajib diisi': 'session id is required',
+    'scope overlay tidak dikenal': 'unknown overlay scope',
+    'preset overlay tidak dikenal': 'unknown overlay preset',
+    'font overlay tidak dikenal': 'unknown overlay font',
+    'columns harus objek': 'columns must be an object',
+    'Render overlay untuk sesi ini masih berjalan': 'Overlay render for this session is still running',
+    'Job render tidak ditemukan': 'Render job not found',
+    'Job render tidak sedang menerima video': 'Render job is not accepting video',
+    'Ukuran video melebihi batas aman': 'Video size exceeds the safe limit',
+    'Render gagal': 'Render failed',
+    'Render overlay gagal': 'Overlay render failed',
+    'Render dibatalkan': 'Render cancelled',
+    'Video overlay belum dibuat': 'Overlay video has not been created yet',
+    'Sesi lama ini belum memiliki timeline. Overlay hanya dapat dibuat dari sesi yang dijalankan setelah fitur overlay tersedia.': 'This old session has no timeline yet. Overlays can only be created from sessions run after the overlay feature became available.',
+    'Encoder video (ffmpeg) belum tersedia. Pasang build aplikasi Windows lengkap atau atur YURLAPS_FFMPEG menuju executable ffmpeg.': 'The video encoder (ffmpeg) is not available yet. Install the full Windows app build or set YURLAPS_FFMPEG to the ffmpeg executable.',
+    'Encoder video (ffmpeg) belum tersedia. Render overlay memerlukan build desktop Windows lengkap atau YURLAPS_FFMPEG.': 'The video encoder (ffmpeg) is not available yet. Overlay rendering requires the full Windows desktop build or YURLAPS_FFMPEG.',
+    'Encoder tidak menerima stream video dari renderer.': 'The encoder did not receive a video stream from the renderer.',
+    'ffmpeg menolak stream': 'ffmpeg rejected the stream',
+    'Jendela render tidak merespons. Pastikan aplikasi desktop atau browser mendukung encoder H.264.': 'The render window is not responding. Make sure the desktop app or browser supports the H.264 encoder.',
+    'Render berhenti merespons dan dibatalkan.': 'The render stopped responding and was cancelled.',
+    'Encoder MP4 gagal': 'MP4 encoder failed',
+    'TTS video tidak tersedia': 'Overlay TTS audio is not available',
+    'TTS video dilewati': 'Overlay TTS audio skipped',
 }

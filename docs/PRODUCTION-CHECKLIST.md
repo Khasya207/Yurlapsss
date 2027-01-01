@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 1.0.7
+# Checklist produksi YurLaps 2.0.0
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -56,21 +56,33 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Website | Community publik tanpa login, card dapat dibuka, foto club, personal dashboard, top 10 race-only per track, baris hasil Event dapat diperluas untuk detail lap/statistik | repository website |
 | Update | Download via website, unduh di aplikasi, larang install saat race aktif/belum disimpan, data dipertahankan; `publish.url` harus `https://www.yurlaps.com/releases/`, bukan URL deployment Vercel | desktop/src/main/updates.js, desktop/package.json |
 | Hosting rilis R2 | Installer + blockmap diunggah ke Cloudflare R2; `latest.yml` dan `manifest.json` tetap di `https://www.yurlaps.com/releases/` dan URL installer menunjuk R2, tanpa tautan GitHub | tools/publish_release.mjs, .github/workflows/build-windows.yml, docs/DEPLOY-CLOUDFLARE-R2.md |
+| Pengaturan global | Satu halaman Pengaturan dengan empat tab: Umum (bahasa antarmuka ID/EN + Layar Live), Overlay, Suara (pengaturan suara/TTS dipindahkan ke sini), dan Aplikasi (versi + tombol Pembaruan aplikasi). Tidak ada tab Suara mandiri, pemilih bahasa di topbar, atau tombol pembaruan di footer sidebar; overlay bukan pengaturan per sesi | app/static/quickrace.html, app/static/quickrace.js, app/static/i18n.js |
+| Layar Live | Jendela Electron kedua di monitor eksternal menampilkan klasemen, clock, dan status sesi realtime lewat SSE `live_state` + `overlay_config` memakai kanvas overlay yang sama dengan pratinjau/video. Operator memilih monitor tujuan, layar penuh, lalu Buka/Tutup Layar Live dari Pengaturan → Umum; jendela utama tetap dipakai operator. Pilihan monitor disimpan di `userData/live-display.json` (preferensi bawaan monitor non-utama non-internal), mengikuti hotplug dan jatuh kembali ke monitor tersedia; menutup jendela utama menutup jendela live dan worker render. Di browser tanpa Electron, Layar Live dibuka sebagai popup | app/live.py, app/static/live.html, app/static/live.js, desktop/src/main/index.js, desktop/src/preload/index.js |
+| Overlay MP4 | Hanya dibuat setelah sesi selesai dari timeline tersimpan memakai pengaturan Overlay + Suara global saat render: MP4 H.264 + AAC opsional, 1920×1080, 30 fps, latar kroma hijau `#00b140`, `+faststart`; tanpa WebM transparan/ProRes. Tiga template bawaan (`broadcast`, `minimal`, `motorsport`), pilihan kolom/header/warna/opacity/radius/branding, pratinjau 16:9 memakai renderer kanvas bersama. TTS video mengikuti bahasa, suara, kecepatan, mode posisi, lap, mode/interval best lap, last lap, finish, dan sisa waktu; mencerminkan pengumuman live tanpa beep/horn. Video memuat klasemen berjalan sepanjang sesi dan jeda klasemen akhir singkat tanpa klip rekap terpisah | app/overlay.py, app/overlay_tts.py, app/static/overlay-canvas.js, app/static/overlay-render.html, app/static/overlay-render.js, app/static/overlay-client.js |
+| Aksi Simpan overlay | Tombol **Simpan overlay** hanya muncul di halaman sesi Quick Race setelah simpan, footer modal detail di Hasil Quick Race, dan tab Timing Event untuk sesi tersimpan (`data-scope="event_stage"`); tidak ada di Setup/Peserta/Sesi/Klasemen maupun timing aktif/review. Alurnya Simpan overlay → progres → Unduh MP4 + Render ulang; tidak ada popup gaya/TTS di lokasi hasil. Sesi lama tanpa timeline ditolak/dinonaktifkan dengan penjelasan. Tidak ada unggahan video ke website/Supabase | app/static/quickrace.html, app/static/quickrace.js, app/static/overlay-client.js, app/webapp.py, app/timeline.py |
+| Timeline & pembersihan | Recorder menyimpan snapshot payload live dan event race dengan offset milidetik selama timing di SQLite skema 22 (tabel timeline + metadata video overlay); migrasi dari skema 21 otomatis dan data lama dipertahankan. Menghapus sesi/Event ikut membersihkan timeline dan berkas overlay. Data tetap lokal | app/timeline.py, app/club.py, app/overlay.py, app/webapp.py |
+| Pipeline render & FFmpeg | Jendela renderer Electron tersembunyi (fallback iframe browser) menggambar bingkai 1920×1080 dengan `overlay-canvas.js` bersama, meng-encode H.264 Annex-B lewat WebCodecs `VideoEncoder`, lalu mengirim chunk ke backend lokal; backend menyintesis TTS dan me-mux MP4 dengan FFmpeg (`-c:v copy` + AAC, fallback `libx264`). FFmpeg GPL BtbN diunduh `tools/fetch_ffmpeg.py` sesudah PyInstaller dan sebelum electron-builder ke `desktop/engine/ffmpeg/` bersama `LICENSE.txt` + `SOURCE.txt`, dibundel ke `resources/engine/ffmpeg/`; workflow memeriksa `ffmpeg -version`, `libx264`, dan keberadaan berkas di paket. Tanpa FFmpeg, render ditolak dengan pesan encoder tidak tersedia; source non-Windows memakai `PATH` atau `YURLAPS_FFMPEG` | tools/fetch_ffmpeg.py, app/overlay.py, desktop/src/main/index.js, tools/engine.spec, .github/workflows/build-windows.yml, THIRD-PARTY.md |
 
 ## Gerbang tes otomatis
 
 Jalankan `python3 tools/verifikasi_file.py`, `node --check app/static/auth.js`,
 `node --check app/static/i18n.js`, `node --check app/static/quickrace.js`,
 `node --check app/static/sounds.js`, `node --check app/static/updates.js`,
+`node --check app/static/live.js`, `node --check app/static/overlay-canvas.js`,
+`node --check app/static/overlay-client.js`, `node --check app/static/overlay-render.js`,
 `node --check desktop/src/main/index.js`, `node --check desktop/src/preload/index.js`,
-`node tests/test_ui.js`, kemudian seluruh unittest di `tests/`. Di repository
+`node tests/test_ui.js`, kemudian seluruh unittest di `tests/` (termasuk
+`tests/test_overlay.py` dan `tests/test_ffmpeg_assets.py`). Di repository
 website jalankan juga `npm test`, `npm run test:events`, dan `npm run build`.
 `verifikasi_file.py` menolak `publish.url` yang bukan `https://www.yurlaps.com/releases/`
 atau yang masih memakai domain deployment Vercel, agar rilis tidak kehilangan jalur update.
 Script legacy `test_smoke.py`, `test_integration.py`, dan `test_manager.py` juga
 harus dijalankan langsung karena sebagian pengujiannya bukan kelas unittest.
-CI memeriksa sintaks JavaScript, membangun mesin, memuat UI melalui Electron,
-dan memeriksa decoder bisa dieksekusi. Simulator hanya ada di folder test.
+CI memeriksa sintaks JavaScript, membangun mesin, mengunduh serta memverifikasi
+FFmpeg GPL (termasuk `libx264` dan berkas di paket Electron), memuat UI melalui
+Electron (termasuk menu Pengaturan, jembatan preload Layar Live + overlay, dan
+API overlay/live lokal), dan memeriksa decoder bisa dieksekusi. Simulator hanya
+ada di folder test.
 
 Hasil verifikasi lokal terbaru dilaporkan terpisah oleh agen/CI. Dokumen ini
 tidak mengklaim pengujian yang belum dijalankan.
@@ -217,18 +229,62 @@ tidak mengklaim pengujian yang belum dijalankan.
   Buka club publik dalam browser tanpa login.
 - Periksa PDF dengan nama panjang, banyak peserta, banyak lap, dan beberapa
   halaman. Nama peserta tidak boleh berubah ketika transponder dipindah akun.
+- Uji Layar Live di Windows dengan dua monitor (satu internal + satu eksternal/HDMI):
+  buka **Pengaturan → Umum**, pilih monitor eksternal, centang layar penuh, lalu
+  **Buka Layar Live**. Jendela kedua harus muncul di monitor tujuan menampilkan
+  klasemen dan clock realtime saat practice/race berjalan; jendela utama tetap
+  dapat dioperasikan. Ganti pilihan monitor saat jendela hidup, cabut/pasang
+  kabel monitor (hotplug), dan pastikan jendela berpindah atau jatuh ke monitor
+  tersedia. Tutup lalu buka ulang aplikasi: pilihan monitor tetap tersimpan di
+  `%APPDATA%\YurLaps\live-display.json`. Tanpa monitor eksternal, pastikan
+  fallback monitor tersedia dan tidak crash. Di browser biasa, tombol membuka
+  popup Layar Live. Tutup jendela utama: jendela live dan worker render ikut
+  tertutup tanpa proses yatim.
+- Uji pengaturan global di Windows: empat tab **Umum/Overlay/Suara/Aplikasi**
+  tampil; bahasa ID/EN di tab Umum mengganti bahasa antarmuka; tab Suara berisi
+  lima tombol tes terpisah dan pengaturan TTS; tab Aplikasi menampilkan versi
+  2.0.0 dan tombol **Pembaruan aplikasi**. Pastikan tidak ada tab Suara mandiri,
+  pemilih bahasa di topbar, atau tombol pembaruan di footer sidebar.
+- Uji overlay MP4 di Windows: selesaikan satu sesi Quick Race dan simpan, lalu
+  pastikan tombol **Simpan overlay** muncul di halaman sesi; ulangi dari footer
+  modal detail **Hasil Quick Race** dan tab **Timing** Event untuk sesi
+  tersimpan. Pastikan tombol yang sama tidak muncul di Setup/Peserta/Sesi/
+  Klasemen maupun timing aktif/review. Klik **Simpan overlay**: progres berjalan,
+  lalu muncul **Unduh MP4** + **Render ulang** (tanpa popup gaya/TTS). Periksa
+  berkas hasil: MP4 H.264 + AAC (bila TTS aktif), 1920×1080, 30 fps, latar kroma
+  hijau `#00b140` (mudah di-chroma-key), `+faststart`, klasemen berjalan
+  sepanjang sesi dan jeda klasemen akhir singkat tanpa klip rekap terpisah.
+  Putar di pemutar Windows dan pastikan audio TTS mengikuti pengaturan Suara
+  (bahasa, suara, kecepatan, posisi, lap, best lap, last lap, finish, sisa
+  waktu) tanpa beep/horn. Uji ketiga template (`broadcast`, `minimal`,
+  `motorsport`) dan pratinjau 16:9 di tab Overlay.
+- Uji sesi lama tanpa timeline: tombol overlay harus nonaktif/ditolak dengan
+  penjelasan bahwa sesi lama belum memiliki timeline; sesi baru harus dapat
+  dirender. Hapus sesi/Event yang memiliki overlay dan pastikan baris timeline,
+  metadata, serta berkas MP4 di folder overlay ikut terhapus. Pastikan tidak ada
+  unggahan video ke website/Supabase (data tetap lokal).
+- Uji paket FFmpeg: `resources\engine\ffmpeg\` memuat `ffmpeg.exe`, `LICENSE.txt`,
+  dan `SOURCE.txt`; `SOURCE.txt` mencantumkan URL BtbN, nama arsip, dan SHA-256.
+  Jalankan `ffmpeg.exe -version` dan pastikan ada `libx264`. Uji dengan
+  `YURLAPS_FFMPEG` diarahkan ke biner lain atau tanpa FFmpeg: aplikasi tetap
+  berjalan dan render overlay menolak dengan pesan encoder tidak tersedia.
 - Uji update dari versi Windows sebelumnya, dengan database berisi data dan
-  antrean offline; setelah restart pastikan data tetap tersedia.
+  antrean offline; setelah restart pastikan data tetap tersedia dan skema SQLite
+  naik otomatis dari 21 ke 22 tanpa kehilangan data lama.
 - Periksa folder aplikasi terpasang: `resources\engine\_internal\licenses\`
-  memuat `LICENSE` dan `THIRD-PARTY.md`; `resources\engine\_internal\vendor\decoder\`
+  memuat `LICENSE` dan `THIRD-PARTY.md` (dengan pemberitahuan FFmpeg GPL);
+  `resources\engine\ffmpeg\` memuat `ffmpeg.exe`, `LICENSE.txt`, `SOURCE.txt`;
+  `resources\engine\_internal\vendor\decoder\`
   memuat `LICENSE`, `NOTICES.txt`, `licenses\SOURCES.md`, dan tiga arsip
   source terpin. Halaman Hasil Quick Race tidak menampilkan tombol impor.
 
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v1.0.7 tetap
-memakai skema 21 seperti v1.0.3–v1.0.6. Token Windows memakai DPAPI. Installer tidak
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v2.0.0 memakai
+skema 22 (menambah tabel timeline dan metadata video overlay) dan bermigrasi
+otomatis dari skema 21 yang dipakai v1.0.3–v1.0.7 tanpa menghapus data lama.
+Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
 atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
@@ -252,20 +308,19 @@ dengan service-role key memakai `scripts/apply-event-lap-backfill.mjs` sesuai
 boleh masuk ke aplikasi atau bundle website. Status backfill live belum dapat
 diklaim dari tes lokal.
 
-Desktop v1.0.7 tidak menambah migrasi SQL lokal maupun mewajibkan migrasi
-website baru. Perubahan rilis ini: Event hanya mengenal fase `qualifying` dan
-`final` (dokumen `heat`/`2h-final` ditolak, kualifikasi `points_drop` atau
-`best_result`), publikasi tetap manual lewat **Finalisasi Event** dengan
-proyeksi live `results_state="live"` sampai finalisasi, gain decoder dikunci
-49 dB tanpa kontrol/endpoint (noise realtime, kolom Kekuatan sinyal memakai
-RSSI mentah), target waktu tidak pernah menghasilkan DNF (FIN/DNQ/DNS; DNF
-hanya target lap), serta perbaikan hasil audit dan sinkronisasi dokumentasi.
-Kontrak v1.0.6 (impor eksternal dihapus, lisensi/sumber decoder lengkap) tetap
-dipertahankan.
+Desktop v2.0.0 menambah migrasi SQL lokal ke skema 22 (tabel timeline dan
+metadata video overlay) dan tidak mewajibkan migrasi website baru; data tetap
+lokal dan tidak ada video yang diunggah ke website/Supabase. Perubahan rilis
+ini: **Layar Live** (jendela eksternal realtime), **Pengaturan** global empat
+tab (Umum/Overlay/Suara/Aplikasi), **Overlay MP4** pasca-race dari timeline
+tersimpan dengan aksi **Simpan overlay** di lokasi hasil yang ditentukan, serta
+bundling FFmpeg GPL untuk mux H.264 + AAC. Kontrak v1.0.7 (Event hanya
+`qualifying`/`final`, gain decoder terkunci 49 dB, target waktu tanpa DNF,
+impor eksternal dihapus, lisensi/sumber decoder lengkap) tetap dipertahankan.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar
 (termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
-release, dan deploy website. Push tag `v1.0.7` hanya membangun artifact;
+release, dan deploy website. Push tag `v2.0.0` hanya membangun artifact;
 publikasi ke R2 dan penulisan manifest dilakukan manual lewat workflow_dispatch
 dengan `publish_release=true` pada tag `v*` setelah artifact diuji.
 `latest.yml` dan `manifest.json` tetap berada di

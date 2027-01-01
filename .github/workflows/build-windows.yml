@@ -48,7 +48,10 @@ jobs:
           test -f desktop/build/driver.nsh || { echo "desktop/build/driver.nsh tidak ada"; exit 1; }
           grep -q '"include": "build/driver.nsh"' desktop/package.json || { echo "package.json belum memakai driver.nsh"; exit 1; }
           if [ -f desktop/build/installer-hooks.nsh ]; then echo "hook NSIS lama masih ada"; exit 1; fi
-          echo "OK: paket terbaru (driver wdi-simple + NSIS include)"
+          test -f tools/fetch_ffmpeg.py || { echo "tools/fetch_ffmpeg.py tidak ada: zip lama"; exit 1; }
+          test -f app/overlay.py || { echo "app/overlay.py tidak ada: zip lama"; exit 1; }
+          grep -q "Yang berubah di 2.0.0" VERSI-PAKET.txt || { echo "penanda paket bukan v2.0.0: unggah ulang zip terbaru"; exit 1; }
+          echo "OK: paket terbaru (driver wdi-simple + NSIS include + v2.0.0)"
       - name: Cek cepat Python polos (tanpa paket apa pun)
         run: python -S tools/verifikasi_file.py
       - name: Verifikasi kelengkapan file
@@ -68,8 +71,13 @@ jobs:
           node --check app/static/quickrace.js
           node --check app/static/sounds.js
           node --check app/static/updates.js
+          node --check app/static/live.js
+          node --check app/static/overlay-canvas.js
+          node --check app/static/overlay-client.js
+          node --check app/static/overlay-render.js
           node --check desktop/src/main/index.js
           node --check desktop/src/main/updates.js
+          node --check desktop/src/preload/index.js
       - name: Tes integrasi REST + SSE
         run: python tests/test_integration.py
         env:
@@ -157,6 +165,12 @@ jobs:
           if ($t -notmatch "driver-wdi-simple") {
             throw "Penanda paket tidak cocok: unggah ulang zip terbaru (lihat VERSI-PAKET.txt)."
           }
+          if (-not (Test-Path "tools/fetch_ffmpeg.py")) {
+            throw "tools/fetch_ffmpeg.py tidak ada: paket lama. Unggah ulang ZIP sumber YurLaps v2.0.0."
+          }
+          if (-not $t.Contains("Yang berubah di 2.0.0")) {
+            throw "Penanda paket bukan v2.0.0: unggah ulang ZIP sumber terbaru (lihat VERSI-PAKET.txt)."
+          }
           if (Test-Path "desktop/build/installer-hooks.nsh") {
             throw "Masih ada desktop/build/installer-hooks.nsh: paket lama. File itu sudah dihapus."
           }
@@ -229,11 +243,35 @@ jobs:
         working-directory: ${{ steps.detect.outputs.root }}
         run: pyinstaller --noconfirm --clean tools/engine.spec
 
+      # PyInstaller menulis ulang desktop/engine/, jadi FFmpeg diunduh sesudahnya
+      # dan sebelum electron-builder (extraResources: engine -> resources/engine).
+      - name: Unduh dan verifikasi FFmpeg GPL (overlay MP4)
+        working-directory: ${{ steps.detect.outputs.root }}
+        run: python tools/fetch_ffmpeg.py
+
+      - name: Pastikan FFmpeg dapat dijalankan di Windows
+        working-directory: ${{ steps.detect.outputs.root }}
+        shell: pwsh
+        run: |
+          $ff = "desktop\engine\ffmpeg\ffmpeg.exe"
+          foreach ($f in @($ff, "desktop\engine\ffmpeg\LICENSE.txt", "desktop\engine\ffmpeg\SOURCE.txt")) {
+            if (-not (Test-Path $f)) { throw "Berkas FFmpeg tidak lengkap: $f" }
+          }
+          $version = & $ff -hide_banner -version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch "ffmpeg version") {
+            throw "FFmpeg gagal dijalankan: $version"
+          }
+          $encoders = & $ff -hide_banner -encoders 2>&1 | Out-String
+          if ($encoders -notmatch "libx264") {
+            throw "FFmpeg tidak menyediakan encoder libx264 untuk fallback MP4"
+          }
+          Write-Host "OK: FFmpeg GPL berjalan dan menyediakan libx264"
+
       - name: Pastikan UI ikut di dalam mesin
         working-directory: ${{ steps.detect.outputs.root }}
         shell: pwsh
         run: |
-          foreach ($file in @("quickrace.html", "quickrace.js", "auth.js", "i18n.js", "sounds.js", "updates.js", "assets/yurlaps-logo.png")) {
+          foreach ($file in @("quickrace.html", "quickrace.js", "auth.js", "i18n.js", "sounds.js", "updates.js", "live.html", "live.js", "overlay-canvas.js", "overlay-client.js", "overlay-render.html", "overlay-render.js", "assets/yurlaps-logo.png")) {
             if (-not (Test-Path "desktop\engine\_internal\app\static\$file")) {
               throw "UI web $file tidak ikut dibundel"
             }
@@ -384,6 +422,18 @@ jobs:
       - name: Build installer Electron (NSIS + portable)
         working-directory: ${{ steps.detect.outputs.root }}/desktop
         run: npm run dist
+
+      - name: Pastikan FFmpeg + lisensi ikut di paket Electron
+        working-directory: ${{ steps.detect.outputs.root }}
+        shell: pwsh
+        run: |
+          $dir = "dist-electron\win-unpacked\resources\engine\ffmpeg"
+          foreach ($name in @("ffmpeg.exe", "LICENSE.txt", "SOURCE.txt")) {
+            if (-not (Test-Path (Join-Path $dir $name))) {
+              throw "FFmpeg tidak ikut dalam paket Electron: resources\engine\ffmpeg\$name"
+            }
+          }
+          Write-Host "OK: FFmpeg + lisensi ada di paket Electron"
 
       - name: Siapkan aplikasi untuk installer pembaruan (Inno)
         working-directory: ${{ steps.detect.outputs.root }}

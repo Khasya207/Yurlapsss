@@ -20,6 +20,7 @@ EXCLUDED_DIRS = {
     "build",
     "dist",
     "dist-electron",
+    "engine",
     ".venv",
     "venv",
 }

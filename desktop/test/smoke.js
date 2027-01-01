@@ -5,9 +5,10 @@
  * Yang diperiksa — semuanya hal yang tidak bisa dijamin oleh uji Python:
  *   1. mesin Python benar-benar dijalankan dan mengirim {"event":"ready"}
  *   2. jendela memuat URL mesin dan selesai memuat (did-finish-load)
- *   3. UI yang tampil adalah UI YurLaps (menu Quick Race/History/Member/Track/Decoder ada)
- *   4. mesin dimatikan rapi saat aplikasi ditutup (tidak ada proses yatim)
- *   5. port hanya 127.0.0.1 (tidak terbuka ke jaringan)
+ *   3. UI yang tampil adalah UI YurLaps (menu Quick Race/History/Member/Track/Decoder/Pengaturan ada)
+ *   4. jembatan v2 Layar Live + overlay MP4 tersedia dan API lokalnya merespons
+ *   5. mesin dimatikan rapi saat aplikasi ditutup (tidak ada proses yatim)
+ *   6. port hanya 127.0.0.1 (tidak terbuka ke jaringan)
  *
  * Jalankan:  npx electron test/smoke.js   (di folder desktop/)
  */
@@ -113,17 +114,40 @@ app.whenReady().then(async () => {
       }
       let apiOk = false;
       try { const response = await fetch('/api/state'); apiOk = response.ok; } catch (_) {}
+      let overlayOk = false;
+      try {
+        const response = await fetch('/api/overlay/config');
+        const body = await response.json();
+        overlayOk = response.ok && !!(body && body.config && body.config.output);
+      } catch (_) {}
+      let liveOk = false;
+      try {
+        const response = await fetch('/api/live/state');
+        const body = await response.json();
+        liveOk = response.ok && !!(body && body.ok && body.payload);
+      } catch (_) {}
       return {
         title: document.title,
         hash: window.location.hash || '',
         search: window.location.search || '',
         authExchanged: !!(window.YurLapsAuth && window.YurLapsAuth.exchanged),
         apiOk,
+        overlayOk,
+        liveOk,
         quickrace: !!document.querySelector('[data-view="quickrace"]'),
         history: !!document.querySelector('[data-view="history"]'),
         member: !!document.querySelector('[data-view="member"]'),
         track: !!document.querySelector('[data-view="track"]'),
         decoder: !!document.querySelector('[data-view="decoder"]'),
+        settings: !!document.querySelector('[data-view="settings"]'),
+        settingsTabs: document.querySelectorAll('[data-settings-tab]').length,
+        overlayModules: !!(window.YurLapsOverlay && window.YurLapsOverlayClient),
+        liveBridge: !!(window.yurlapsShell &&
+          typeof window.yurlapsShell.liveDisplays === 'function' &&
+          typeof window.yurlapsShell.liveStatus === 'function' &&
+          typeof window.yurlapsShell.openLive === 'function' &&
+          typeof window.yurlapsShell.overlayRender === 'function' &&
+          typeof window.yurlapsShell.overlayDone === 'function'),
         shell: !!(window.yurlapsShell && window.yurlapsShell.isAppWindow),
         bodyText: (document.body.innerText || '').slice(0, 120).replace(/\\s+/g, ' '),
       };
@@ -138,6 +162,12 @@ app.whenReady().then(async () => {
   check('menu Member ada', !!info.member);
   check('menu Track ada', !!info.track);
   check('menu Decoder ada', !!info.decoder);
+  check('menu Pengaturan ada', !!info.settings);
+  check('tab Pengaturan Umum/Overlay/Suara/Aplikasi ada', info.settingsTabs === 4, String(info.settingsTabs));
+  check('modul overlay & Layar Live termuat', !!info.overlayModules);
+  check('jembatan preload Layar Live + overlay aktif', !!info.liveBridge);
+  check('API konfigurasi overlay lokal tersedia', !!info.overlayOk);
+  check('API live state lokal tersedia', !!info.liveOk);
   check('preload aktif (mode aplikasi)', !!info.shell);
   check('token dihapus dari URL', info.hash === '' && info.search === '', `${info.hash}${info.search}`);
   check('token ditukar menjadi cookie sesi', !!info.authExchanged);

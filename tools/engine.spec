@@ -11,6 +11,9 @@ Beda dengan stintlab.spec (yang membangun aplikasi Tk lengkap):
     lewat tools/fetch_tts_assets.py.
   * Lisensi aplikasi (LICENSE, THIRD-PARTY.md) dibundel ke _internal/licenses/;
     vendor/decoder sudah membawa LICENSE, NOTICES.txt, dan licenses/ decoder.
+  * FFmpeg GPL untuk ekspor overlay MP4 TIDAK disalin di sini: spec ini
+    menghapus lalu menulis ulang desktop/engine/, jadi tools/fetch_ffmpeg.py
+    harus dijalankan SESUDAH PyInstaller dan SEBELUM electron-builder.
 
 Build:  python -m PyInstaller tools/engine.spec
 """
@@ -123,6 +126,10 @@ a = Analysis(
         "app.devices",
         "app.updater",
         "app.tts",
+        "app.live",            # v2: payload Layar Live + website
+        "app.timeline",        # v2: perekam timeline sesi
+        "app.overlay",         # v2: pengaturan overlay, job render, mux MP4
+        "app.overlay_tts",     # v2: cue TTS + trek audio video overlay
         "zmq",
     ] + supertonic_hidden,
     hookspath=[],

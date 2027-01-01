@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # (file, penanda yang HARUS ada, keterangan)
 CHECKS = [
     ("app/static/quickrace.html", 'id="view-practice"', "halaman Practice produksi"),
-    ("app/static/quickrace.html", 'id="view-sound"', "pengaturan Suara"),
+    ("app/static/quickrace.html", 'id="view-settings"', "pengaturan global Umum/Overlay/Suara/Aplikasi"),
     ("app/static/quickrace.html", 'id="view-track"', "pengaturan Track"),
     ("app/static/quickrace.html", 'id="driverCard"', "kartu status driver WinUSB"),
     ("desktop/build/driver.nsh", "customInstall", "langkah driver NSIS"),
@@ -128,6 +128,39 @@ CHECKS = [
     ("app/events.py", "LEGACY_HEAT_MESSAGE", "penolakan format heat/2h-final"),
     ("app/config.py", "DECODER_GAIN_DB = 49.0", "gain decoder terkunci 49 dB"),
     ("app/race_results.py", "def canonical_status", "status hasil kanonik tanpa DNF target waktu"),
+    # v2.0.0: Layar Live, Pengaturan global, overlay MP4, timeline, FFmpeg GPL.
+    ("app/live.py", "def live_payload", "payload Layar Live realtime"),
+    ("app/timeline.py", "class TimelineRecorder", "recorder timeline sesi"),
+    ("app/overlay.py", '"-movflags", "+faststart"', "mux MP4 faststart"),
+    ("app/overlay_tts.py", "def build_tts_cues", "cue TTS overlay video"),
+    ("app/club.py", "SCHEMA_VERSION = 22", "skema SQLite 22"),
+    ("app/club.py", "CREATE TABLE IF NOT EXISTS overlay_timeline", "tabel timeline overlay"),
+    ("app/club.py", "CREATE TABLE IF NOT EXISTS overlay_video", "tabel metadata video overlay"),
+    ("app/webapp.py", "self.live_bus", "EventBus Layar Live"),
+    ("app/webapp.py", '"/api/live/state"', "endpoint state Layar Live"),
+    ("app/webapp.py", "TimelineRecorder(", "timeline aktif selama timing"),
+    ("app/static/quickrace.html", 'id="view-settings"', "halaman Pengaturan global"),
+    ("app/static/quickrace.html", 'data-settings-tab="overlay"', "tab Overlay"),
+    ("app/static/quickrace.html", 'id="liveOpen"', "tombol Buka Layar Live"),
+    ("app/static/quickrace.html", 'id="ovPreviewCanvas"', "pratinjau overlay 16:9"),
+    ("app/static/quickrace.html", "/static/overlay-client.js", "klien aksi Simpan overlay"),
+    ("app/static/quickrace.html", "/static/overlay-canvas.js", "renderer kanvas bersama"),
+    ("app/static/live.html", "/static/live.js", "UI Layar Live"),
+    ("app/static/live.js", "live_state", "Layar Live membaca SSE live_state"),
+    ("app/static/overlay-canvas.js", "#00b140", "latar kroma hijau overlay"),
+    ("app/static/overlay-render.html", "/static/overlay-render.js", "halaman renderer video"),
+    ("app/static/overlay-render.js", "VideoEncoder", "encoder H.264 WebCodecs"),
+    ("app/static/overlay-client.js", "data-overlay-action", "widget Simpan overlay"),
+    ("desktop/src/main/index.js", "live-display.json", "preferensi monitor Layar Live"),
+    ("desktop/src/main/index.js", "yurlaps:overlay-render", "IPC renderer overlay"),
+    ("desktop/src/preload/index.js", "overlayRender", "jembatan preload overlay"),
+    ("tools/fetch_ffmpeg.py", "BtbN/FFmpeg-Builds", "unduhan FFmpeg GPL BtbN"),
+    (".github/workflows/build-windows.yml", "python tools/fetch_ffmpeg.py",
+     "FFmpeg diunduh setelah PyInstaller"),
+    (".github/workflows/build-windows.yml", "node --check app/static/live.js",
+     "cek sintaks live.js di CI"),
+    ("tools/engine.spec", '"app.overlay"', "modul overlay ikut PyInstaller"),
+    ("THIRD-PARTY.md", "GPL-3.0-or-later", "pemberitahuan lisensi FFmpeg GPL"),
 ]
 
 
@@ -138,6 +171,10 @@ STALE = [
      "syarat lama >= 2 (bikin gagal kalau hanya 1 pesan masuk)"),
     ("installer/stintlab.iss", 'Name: "id"; MessagesFile',
      "dua bahasa dengan file pesan sama (ditolak Inno 6.7)"),
+    ("app/static/quickrace.html", 'id="view-sound"',
+     "tab Suara mandiri sudah digabung ke Pengaturan (v2.0.0)"),
+    ("app/static/quickrace.html", 'data-view="sound"',
+     "tampilan Suara mandiri sudah dihapus (v2.0.0)"),
 ]
 
 
@@ -179,12 +216,17 @@ REQUIRED = [
     "app/updater.py", "app/webapp.py",
     "app/static/quickrace.html", "app/static/quickrace.js", "app/static/sounds.js",
     "app/static/auth.js", "app/static/i18n.js",
+    "app/static/live.html", "app/static/live.js",
+    "app/static/overlay-canvas.js", "app/static/overlay-client.js",
+    "app/static/overlay-render.html", "app/static/overlay-render.js",
+    "app/live.py", "app/timeline.py", "app/overlay.py", "app/overlay_tts.py",
     "app/practice.py", "app/race.py", "app/race_results.py", "app/race_config.py",
     "app/cloud.py", "app/club.py", "app/member_sync.py", "app/race_upload.py",
     "app/tts.py", "app/signal_quality.py", "app/events.py", "app/event_laps.py",
     "app/event_lap_backfill.py",
     "app/tts_voices/README.md",
     "tools/fetch_tts_assets.py", "tools/smoke_supertonic.py",
+    "tools/fetch_ffmpeg.py",
     "tools/publish_release.mjs",
     "tools/export_event_lap_backfill.py",
     "tools/siapkan_lisensi_decoder.py",
@@ -203,6 +245,7 @@ REQUIRED = [
     "tests/test_auth_security.py", "tests/test_tts_assets.py",
     "tests/test_event_lap_backfill.py", "tests/test_i18n.py",
     "tests/test_recovery.py", "tests/test_decoder_selection.py",
+    "tests/test_overlay.py", "tests/test_ffmpeg_assets.py",
 ]
 
 
@@ -487,7 +530,8 @@ def check_gitignore() -> bool:
         print("  HILANG  .gitignore")
         return False
     t = f.read_text(encoding="utf-8", errors="replace")
-    wajib = ["node_modules/", "*.sqlite3", "__pycache__/", "build/", "dist/"]
+    wajib = ["node_modules/", "*.sqlite3", "__pycache__/", "build/", "dist/",
+             "desktop/engine/"]
     kurang = [w for w in wajib if w not in t]
     if kurang:
         print(f"  GAGAL   .gitignore belum mengecualikan: {', '.join(kurang)}")
@@ -799,10 +843,14 @@ def check_versions() -> bool:
     if any(value != version for value in versions):
         print(f"  GAGAL    versi mesin {version} tidak sama dengan Electron/lock: {versions}")
         return False
+    installer = (ROOT / "installer/stintlab.iss").read_text(encoding="utf-8")
+    if f'#define AppVersion "{version}"' not in installer:
+        print(f"  GAGAL    installer/stintlab.iss: AppVersion harus {version}")
+        return False
     if version not in (ROOT / "VERSI-PAKET.txt").read_text(encoding="utf-8"):
         print("  GAGAL    penanda paket tidak memuat versi aplikasi")
         return False
-    print(f"  ok       versi mesin, Electron, lockfile, dan paket: {version}")
+    print(f"  ok       versi mesin, Electron, lockfile, installer, dan paket: {version}")
     return True
 
 
@@ -1125,8 +1173,12 @@ def check_v105_features() -> bool:
     return ok
 
 
-def check_v107_features() -> bool:
-    """Guard rilis v1.0.7: versi/penanda konsisten; kontrak v1.0.6 dipertahankan."""
+def check_v200_features() -> bool:
+    """Guard rilis v2.0.0: Layar Live, Pengaturan global, overlay MP4, FFmpeg GPL, skema 22.
+
+    Kontrak lama (impor eksternal dihapus, lisensi/sumber decoder lengkap,
+    Event qualifying/final, gain 49 dB, target waktu tanpa DNF) tetap dijaga.
+    """
     ok = True
 
     def fail(message: str):
@@ -1137,7 +1189,7 @@ def check_v107_features() -> bool:
     def read(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
-    expected = "1.0.7"
+    expected = "2.0.0"
     config_version = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
                                read("app/config.py"), re.M)
     if not config_version or config_version.group(1) != expected:
@@ -1159,20 +1211,28 @@ def check_v107_features() -> bool:
         "VERSI-PAKET.txt": [
             f"PAKET       : {expected} (Electron)",
             f"Yang berubah di {expected}",
+            "tools/fetch_ffmpeg.py",
+            "Layar Live",
         ],
         "README.md": [
             f"# YurLaps {expected}",
             f"## Perubahan {expected}",
             f"YurLaps-Setup-{expected}.exe",
+            "Layar Live",
+            "Simpan overlay",
         ],
         "PANDUAN-BUILD-EXE.md": [
             f"# Build YurLaps Windows {expected}",
             f"YurLaps-Setup-{expected}.exe",
             f"v{expected}",
+            "tools\\fetch_ffmpeg.py",
         ],
         "docs/PRODUCTION-CHECKLIST.md": [
             f"# Checklist produksi YurLaps {expected}",
             f"v{expected}",
+            "skema 22",
+            "Layar Live",
+            "Simpan overlay",
         ],
         "DEPLOY-UPDATE-WEBSITE.md": [
             f"YurLaps-Setup-{expected}.exe",
@@ -1348,8 +1408,149 @@ def check_v107_features() -> bool:
     if not libzmq_rows or "MPL-2.0" not in libzmq_rows[0]:
         fail("THIRD-PARTY.md: baris libzmq harus menyebut MPL-2.0")
 
+    # ---- v2.0.0: Pengaturan global empat tab -------------------------------
+    webapp_py = read("app/webapp.py")
+    desktop_main = read("desktop/src/main/index.js")
+    html = read("app/static/quickrace.html")
+    if html.count('data-settings-tab="') != 4:
+        fail("quickrace.html: harus ada tepat 4 tab Pengaturan (umum/overlay/suara/aplikasi)")
+    for tab in ("umum", "overlay", "suara", "aplikasi"):
+        if f'data-settings-tab="{tab}"' not in html:
+            fail(f"quickrace.html: tab Pengaturan {tab} tidak ada")
+    for ident in ("view-settings", "uiLanguage", "liveOpen", "liveFullscreen",
+                  "ovPreviewCanvas", "ovForm", "ovSave", "btnUpdates"):
+        if f'id="{ident}"' not in html:
+            fail(f"quickrace.html: elemen v2 {ident} tidak ada")
+    for stale_id in ('id="view-sound"', 'data-view="sound"'):
+        if stale_id in html:
+            fail(f"quickrace.html: masih memuat penanda Suara mandiri lama ({stale_id})")
+    if "/static/overlay-canvas.js" not in html or "/static/overlay-client.js" not in html:
+        fail("quickrace.html: overlay-canvas.js + overlay-client.js harus dimuat")
+    if not (0 <= html.find("/static/overlay-canvas.js") < html.find("/static/quickrace.js")
+            < html.find("/static/overlay-client.js")):
+        fail("quickrace.html: urutan skrip overlay-canvas -> quickrace -> overlay-client salah")
+    if "Simpan overlay" in html:
+        fail("quickrace.html: label Simpan overlay harus dibuat oleh overlay-client.js, bukan literal di halaman")
+
+    # ---- v2.0.0: skema 22 + timeline + pembersihan file --------------------
+    club = read("app/club.py")
+    if "SCHEMA_VERSION = 22" not in club:
+        fail("app/club.py: SCHEMA_VERSION harus 22")
+    for marker in ("CREATE TABLE IF NOT EXISTS overlay_timeline",
+                   "CREATE TABLE IF NOT EXISTS overlay_video",
+                   "DELETE FROM overlay_timeline",
+                   "DELETE FROM overlay_video"):
+        if marker not in club:
+            fail(f"app/club.py belum memuat kontrak timeline/overlay ({marker})")
+
+    # ---- v2.0.0: aksi Simpan overlay hanya di lokasi yang ditentukan ------
+    if html.count("data-overlay-action") != 2:
+        fail("quickrace.html: harus tepat 2 wadah overlay (Quick Race + modal detail)")
+    qr_js = read("app/static/quickrace.js")
+    if qr_js.count("data-overlay-action") != 1:
+        fail("quickrace.js: hanya tab Timing Event tersimpan yang boleh membuat wadah overlay")
+    if 'data-scope="event_stage"' not in qr_js:
+        fail("quickrace.js: wadah overlay tab Timing Event harus memakai data-scope event_stage")
+    for ident in ("qrOverlayAction", "sesiOverlayAction"):
+        if f'id="{ident}"' not in html:
+            fail(f"quickrace.html: wadah overlay {ident} tidak ada")
+
+    # ---- v2.0.0: kontrak overlay MP4 (H.264/AAC, 1920x1080, 30 fps, #00b140)
+    overlay_py = read("app/overlay.py")
+    for marker in ('"#00b140"', "WIDTH = 1920", "HEIGHT = 1080", "FPS = 30",
+                   '"container": "mp4"', '"video": "h264"', '"audio": "aac"',
+                   '"-movflags", "+faststart"', '"-c:v", "copy"',
+                   '"libx264"', '"broadcast"', '"minimal"', '"motorsport"'):
+        if marker not in overlay_py:
+            fail(f"app/overlay.py belum memuat spesifikasi overlay MP4 ({marker})")
+    canvas_js = read("app/static/overlay-canvas.js")
+    if "#00b140" not in canvas_js or "1920" not in canvas_js or "1080" not in canvas_js:
+        fail("overlay-canvas.js harus memakai latar kroma #00b140 dan kanvas 1920x1080")
+    render_js = read("app/static/overlay-render.js")
+    for marker in ("VideoEncoder", "/api/overlay/job/", "overlayDone"):
+        if marker not in render_js:
+            fail(f"app/static/overlay-render.js belum memuat pipeline render ({marker})")
+
+    # ---- v2.0.0: Layar Live + timeline + EventBus live ---------------------
+    live_py = read("app/live.py")
+    if "def live_payload" not in live_py:
+        fail("app/live.py: live_payload tidak ada")
+    timeline_py = read("app/timeline.py")
+    for marker in ("class TimelineRecorder", "def timeline_summary"):
+        if marker not in timeline_py:
+            fail(f"app/timeline.py belum memuat {marker}")
+    tts_py = read("app/overlay_tts.py")
+    for marker in ("def build_tts_cues", "def build_audio_track", "def time_words"):
+        if marker not in tts_py:
+            fail(f"app/overlay_tts.py belum memuat {marker}")
+    for marker in ("self.live_bus = EventBus()", "def _publish_race_event",
+                   '"/api/live/state"', '"/api/overlay/config"',
+                   "/api/overlay/job/", "TimelineRecorder", "live_q = ctx.live_bus.subscribe()"):
+        if marker not in webapp_py:
+            fail(f"app/webapp.py belum memuat jalur v2 ({marker})")
+    live_js = read("app/static/live.js")
+    for marker in ("EventSource", "live_state", "overlay_config"):
+        if marker not in live_js:
+            fail(f"app/static/live.js belum memuat Layar Live SSE ({marker})")
+
+    # ---- v2.0.0: jembatan Electron Layar Live + worker overlay ------------
+    for marker in ("live-display.json", "yurlaps:live-displays",
+                   "yurlaps:live-status", "yurlaps:live-get-display",
+                   "yurlaps:live-set-display", "yurlaps:live-open",
+                   "yurlaps:live-close", "yurlaps:overlay-render",
+                   "yurlaps:overlay-done", "yurlaps:displays-changed"):
+        if marker not in desktop_main:
+            fail(f"desktop main belum memuat IPC Layar Live/overlay ({marker})")
+    preload = read("desktop/src/preload/index.js")
+    for marker in ("liveDisplays", "liveStatus", "getLiveDisplay", "setLiveDisplay",
+                   "openLive", "closeLive", "onLiveStatus", "onDisplaysChanged",
+                   "overlayRender", "overlayDone"):
+        if marker not in preload:
+            fail(f"desktop preload belum memuat jembatan Layar Live/overlay ({marker})")
+
+    # ---- v2.0.0: FFmpeg GPL diunduh setelah PyInstaller, sebelum Electron --
+    fetch_py = read("tools/fetch_ffmpeg.py")
+    for marker in ("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/",
+                   "ffmpeg-master-latest-win64-gpl.zip",
+                   "DEFAULT_DEST", "LICENSE.txt", "SOURCE.txt", "verify_bundle",
+                   "extract_ffmpeg", "--archive", "--force", "--verify-only"):
+        if marker not in fetch_py:
+            fail(f"tools/fetch_ffmpeg.py belum memuat {marker!r}")
+    fetch_pos = workflow.find("python tools/fetch_ffmpeg.py")
+    if not (0 <= workflow.find(pyinstaller) < fetch_pos < workflow.find("run: npm run dist")):
+        fail("urutan workflow harus PyInstaller -> tools/fetch_ffmpeg.py -> npm run dist")
+    for marker in ("desktop\\engine\\ffmpeg\\ffmpeg.exe",
+                   "dist-electron\\win-unpacked\\resources\\engine\\ffmpeg",
+                   "libx264", "-hide_banner -version", "ffmpeg version"):
+        if marker not in workflow:
+            fail(f"workflow belum memverifikasi bundel FFmpeg ({marker!r})")
+    for script in ("live.js", "overlay-canvas.js", "overlay-client.js",
+                   "overlay-render.js"):
+        if f"node --check app/static/{script}" not in workflow:
+            fail(f"workflow belum memeriksa sintaks {script}")
+    if "node --check desktop/src/preload/index.js" not in workflow:
+        fail("workflow belum memeriksa sintaks preload/index.js")
+    for marker in ('"app.overlay"', '"app.overlay_tts"', '"app.timeline"',
+                   '"app.live"'):
+        if marker not in spec:
+            fail(f"tools/engine.spec belum memasukkan hidden import {marker}")
+    for marker in ("FFmpeg", "BtbN/FFmpeg-Builds", "GPL-3.0-or-later",
+                   "ffmpeg.exe", "LICENSE.txt", "SOURCE.txt", "fetch_ffmpeg.py"):
+        if marker not in third:
+            fail(f"THIRD-PARTY.md belum memuat pemberitahuan FFmpeg ({marker})")
+    bat = read("build_exe.bat")
+    if not (0 <= bat.find("tools\\engine.spec") < bat.find("tools\\fetch_ffmpeg.py")
+            < bat.find("npm run dist")):
+        fail("build_exe.bat harus menjalankan fetch_ffmpeg.py setelah PyInstaller dan sebelum npm run dist")
+
+    # ---- v2.0.0: berkas JS baru tetap offline (tanpa URL internet) --------
+    for rel in ("app/static/live.js", "app/static/overlay-canvas.js",
+                "app/static/overlay-client.js", "app/static/overlay-render.js"):
+        if re.search(r"https?://", read(rel)):
+            fail(f"{rel} memanggil alamat internet (aplikasi harus tetap lokal)")
+
     if ok:
-        print("  ok       fitur rilis 1.0.7: versi/penanda 1.0.7 konsisten; impor dihapus dan lisensi/sumber decoder v1.0.6 dipertahankan")
+        print("  ok       fitur rilis 2.0.0: Layar Live, Pengaturan 4 tab, overlay MP4 + FFmpeg GPL, skema 22; kontrak v1.0.7 dipertahankan")
     return ok
 
 
@@ -1371,7 +1572,7 @@ def main() -> int:
     ok = check_event_contract() and ok
     ok = check_v103_features() and ok
     ok = check_v105_features() and ok
-    ok = check_v107_features() and ok
+    ok = check_v200_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

@@ -26,4 +26,22 @@ contextBridge.exposeInMainWorld('yurlapsShell', {
   onFullscreenChanged: (cb) => {
     ipcRenderer.on('yurlaps:fullscreen', (_e, value) => cb(value));
   },
+
+  /* ---- Layar Live (v2): jendela kedua di monitor eksternal ---- */
+  liveDisplays: () => ipcRenderer.invoke('yurlaps:live-displays'),
+  liveStatus: () => ipcRenderer.invoke('yurlaps:live-status'),
+  getLiveDisplay: () => ipcRenderer.invoke('yurlaps:live-get-display'),
+  setLiveDisplay: (payload) => ipcRenderer.invoke('yurlaps:live-set-display', payload || {}),
+  openLive: (payload) => ipcRenderer.invoke('yurlaps:live-open', payload || {}),
+  closeLive: () => ipcRenderer.invoke('yurlaps:live-close'),
+  onLiveStatus: (cb) => {
+    ipcRenderer.on('yurlaps:live-status', (_e, status) => cb(status));
+  },
+  onDisplaysChanged: (cb) => {
+    ipcRenderer.on('yurlaps:displays-changed', (_e, displays) => cb(displays));
+  },
+
+  /* ---- Renderer overlay MP4 tersembunyi (v2) ---- */
+  overlayRender: (jobId) => ipcRenderer.invoke('yurlaps:overlay-render', String(jobId || '')),
+  overlayDone: (payload) => ipcRenderer.send('yurlaps:overlay-done', payload || {}),
 });

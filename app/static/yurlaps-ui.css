@@ -2605,3 +2605,81 @@ tr.bestround > td, tr.hasbest > td.leader { background: #fffdf3; }
   .champ-class-card .ev-card-head { flex-direction: column; align-items: stretch; }
   .champ-class-actions { justify-content: flex-start; }
 }
+
+/* ==========================================================================
+   v2: Pengaturan (Umum / Overlay / Suara / Aplikasi) + Layar Live + overlay
+   ========================================================================== */
+.settings-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; padding: 0 0 2px; border-bottom: 1px solid var(--line); }
+.settings-tab { padding: 9px 15px; border-radius: 9px 9px 0 0; color: var(--muted); font-size: 12.5px; font-weight: 700; letter-spacing: .2px; border-bottom: 2px solid transparent; transition: background-color .15s ease, color .15s ease; }
+.settings-tab:hover { color: var(--ink); background: #f3f8fb; }
+.settings-tab.on { color: var(--blue); background: var(--blue-l); border-bottom-color: var(--blue); }
+.settings-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.settings-panel[hidden] { display: none !important; }
+.settings-panel { display: grid; gap: 13px; }
+.settings-body { padding: 16px; }
+.settings-panel .card { margin-bottom: 13px; }
+.settings-panel .card:last-child { margin-bottom: 0; }
+
+/* Umum: Layar Live */
+.live-controls { display: grid; gap: 6px; margin: 10px 0 4px; }
+.live-controls .field { margin-bottom: 4px; max-width: 520px; }
+.live-controls .check-label { margin: 6px 0; }
+.live-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+#liveStatusChip.on { color: #075d39; background: var(--ok-l); border-color: #b7e2cb; }
+#liveFullscreenField[hidden], #liveDisplayField[hidden] { display: none !important; }
+
+/* Overlay */
+.overlay-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 15px; align-items: start; }
+.overlay-preview-col { position: sticky; top: 84px; }
+.ov-preview-wrap { margin-bottom: 10px; }
+.ov-preview {
+  aspect-ratio: 16 / 9; width: 100%; overflow: hidden; border-radius: 10px;
+  border: 1px solid var(--line); background: #00b140;
+  box-shadow: 0 10px 26px rgba(13, 43, 69, .12);
+}
+.ov-preview canvas { display: block; width: 100%; height: 100%; }
+.ov-colors { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ov-colors .field { margin-bottom: 0; }
+.ov-colors input[type="color"] {
+  width: 100%; height: 38px; padding: 3px; border: 1px solid var(--line);
+  border-radius: 8px; background: #fff; cursor: pointer;
+}
+.ov-columns { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 14px; }
+.ov-columns .check-label { margin: 0; }
+.ov-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+#ovForm input[type="range"] { padding: 0; accent-color: var(--blue); }
+#ovForm input[type="text"] { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; background: #fff; }
+#ovSaved { white-space: nowrap; }
+#ovEncoderNote.ov-warn, .overlay-action .ov-note.ov-warn { color: #7a5410; }
+
+/* Shared "Simpan overlay" widget */
+.overlay-action { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.overlay-action:empty { display: none; }
+.overlay-action .ov-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.overlay-action .ov-note.ov-warn { color: #7a5410; }
+.overlay-action .btn { flex: none; }
+.ov-progress { display: inline-block; width: 150px; height: 8px; border-radius: 999px; background: #e1ecf3; overflow: hidden; }
+.ov-progress i { display: block; height: 100%; background: var(--blue); border-radius: 999px; transition: width .25s ease; }
+.overlay-result-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 10px 0 12px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fbfdfe;
+}
+.overlay-result-bar:has(.overlay-action:empty) { display: none; }
+.lock-strip { flex-wrap: wrap; }
+.lock-strip #lockText { flex: 1 1 220px; min-width: 0; }
+.lock-strip #lockHistory { margin-left: auto; }
+.lock-strip .overlay-action { margin-left: 0; }
+.lock-strip .overlay-action .btn { margin-left: 0; }
+.dlg .foot .overlay-action { margin-right: auto; }
+
+@media (max-width: 1100px) {
+  .overlay-layout { grid-template-columns: 1fr; }
+  .overlay-preview-col { position: static; }
+}
+@media (max-width: 700px) {
+  .ov-colors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dlg .foot { flex-wrap: wrap; }
+  .dlg .foot .overlay-action { margin-right: 0; width: 100%; }
+  .overlay-result-bar { align-items: flex-start; flex-direction: column; }
+}
