@@ -39,43 +39,68 @@ def test_gain_args():
     import json, pathlib, tempfile
     from unittest.mock import patch
     from app import config as cfgmod
-    from app.config import DECODER_GAIN_DB
-    check(DECODER_GAIN_DB == 49.0, "gain decoder dikunci 49 dB")
+    from app.config import (DECODER_GAIN_DEFAULT_DB, DECODER_GAIN_MAX_DB,
+                            DECODER_GAIN_MIN_DB, clamp_decoder_gain)
+    check((DECODER_GAIN_MIN_DB, DECODER_GAIN_MAX_DB, DECODER_GAIN_DEFAULT_DB)
+          == (0.0, 49.0, 20.0), "rentang gain decoder 0–49 dB (default 20)")
+    check(clamp_decoder_gain(80) == 49.0 and clamp_decoder_gain(-3) == 0.0
+          and clamp_decoder_gain("bad") == 20.0
+          and clamp_decoder_gain(float("nan")) == 20.0,
+          "clamp_decoder_gain membatasi 0..49 dan nilai tidak valid ke default")
     cfg = Config()
     cfg.decoder_bias_tee = True
     cfg.decoder_args = ""
     args = cfg.effective_decoder_args()
-    check(args[:2] == ["-g", "49"], "gain selalu 49 dB: " + " ".join(args))
+    check(args[:2] == ["-g", "20"], "gain default 20 dB: " + " ".join(args))
     check("-b" in args, "bias tee ikut sebagai -b")
-    check(not hasattr(cfg, "decoder_gain"), "Config tanpa field decoder_gain")
+    cfg.decoder_gain = 37.5
+    args = cfg.effective_decoder_args()
+    check(args[:2] == ["-g", "37.5"],
+          "gain tersimpan dipakai: " + " ".join(args))
+    cfg.decoder_gain = 99
+    check(cfg.effective_decoder_args()[:2] == ["-g", "49"],
+          "gain di atas 49 dibatasi 49 dB")
+    cfg.decoder_gain = -4
+    check(cfg.effective_decoder_args()[:2] == ["-g", "0"],
+          "gain di bawah 0 dibatasi 0 dB")
+    cfg.decoder_gain = 20
     cfg.decoder_args = "-g 28 -m -g17"
     args = cfg.effective_decoder_args()
-    check(args[:2] == ["-g", "49"] and args.count("-g") == 1
+    check(args[:2] == ["-g", "20"] and args.count("-g") == 1
           and "28" not in args and "17" not in args and "-m" in args,
           "override -g di decoder_args dibuang: " + " ".join(args))
-    # migrasi setelan lama: gain di field, argumen, dan profil perangkat
+    # migrasi setelan lama: -g di decoder_args dan profil perangkat
     d = pathlib.Path(tempfile.mkdtemp(prefix="stintlab-cfg-"))
     path = d / "config.json"
     path.write_text(json.dumps({
-        "decoder_gain": 20, "decoder_args": "-g 40 -b -m",
+        "decoder_args": "-g 40 -b -m",
         "decoder_devices": {"YD0001": {"enabled": True, "gain": 30}},
         "decoder_device_serial": "YD0001",
     }))
     with patch.object(cfgmod.Config, "path", return_value=path):
         c2 = cfgmod.Config.load()
-    check(not hasattr(c2, "decoder_gain"), "field decoder_gain dibuang dari config lama")
+    check(c2.decoder_gain == 40.0,
+          "config lama tanpa decoder_gain memigrasikan '-g 40'")
     check(c2.decoder_args == "" and c2.decoder_bias_tee and c2.decoder_monitor,
           "setelan lama '-g 40 -b -m' dimigrasikan tanpa -g")
-    check(c2.decoder_devices == {"YD0001": {"enabled": True}},
-          "gain per perangkat dibuang")
+    check(c2.decoder_devices == {"YD0001": {"enabled": True, "gain": 30.0}},
+          "gain per perangkat dipertahankan dan dirapikan")
     migrated_args = c2.effective_decoder_args()
-    check(migrated_args[:2] == ["-g", "49"] and migrated_args.count("-g") == 1
+    check(migrated_args[:2] == ["-g", "40"] and migrated_args.count("-g") == 1
           and "-b" in migrated_args and "-m" in migrated_args,
-          "config lama tetap memakai 49 dB")
+          "config lama memakai gain 40 dB hasil migrasi")
     stored = json.loads(path.read_text())
-    check("decoder_gain" not in stored and stored["decoder_args"] == ""
-          and stored["decoder_devices"] == {"YD0001": {"enabled": True}},
-          "pembersihan gain disimpan kembali ke config.json")
+    check(stored["decoder_gain"] == 40.0 and stored["decoder_args"] == ""
+          and stored["decoder_devices"]
+          == {"YD0001": {"enabled": True, "gain": 30.0}},
+          "migrasi gain disimpan kembali ke config.json")
+    path.write_text(json.dumps({"decoder_gain": 25,
+                                "decoder_args": "-g 44 -m"}))
+    with patch.object(cfgmod.Config, "path", return_value=path):
+        c3 = cfgmod.Config.load()
+    check(c3.decoder_gain == 25.0
+          and c3.effective_decoder_args()[:2] == ["-g", "25"],
+          "decoder_gain eksplisit menang atas -g lama")
 
 
 def test_pass_log():

@@ -157,6 +157,18 @@ class YurLaps:
         threading.Thread(target=self._tick_loop, name="tick", daemon=True).start()
         threading.Thread(target=self._device_loop, name="device-poll",
                          daemon=True).start()
+
+        # 4) pemanasan TTS di latar belakang (tidak memblokir start aplikasi)
+        self._start_tts_warmup()
+
+    def _start_tts_warmup(self) -> None:
+        """Preload Supertonic + fill the configured bank without blocking."""
+        try:
+            from . import tts
+            if tts.warmup(self.cfg):
+                self.engine.log("info", "Menjadwalkan pemanasan TTS di latar belakang")
+        except Exception as exc:
+            self.engine.log("warn", f"Pemanasan TTS gagal dimulai: {exc}")
     _device_seen = None
     _last_device_seen_at = 0.0
     _last_device_list = None

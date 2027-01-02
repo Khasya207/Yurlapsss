@@ -53,7 +53,7 @@ function harness(settings={},options={}){
  class ES{constructor(){sources.push(this);}}
  const context={console,URLSearchParams,Map,Set,Date,Promise,Number,Math,Error,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},EventSource:ES,
   document:{getElementById:get,createElement:element,addEventListener(){},querySelectorAll(){return [];}},setInterval(fn){intervals.push(fn);},setTimeout(fn){return 1;},clearInterval(){},clearTimeout(){}};
- context.window={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:context.SpeechSynthesisUtterance,speechSynthesis:{getVoices:()=>[],speak:u=>spoken.push(u)},YurLapsUI:{api:async(url,body)=>{requests.push([url,body]);return url==='/api/sound/settings'?{settings}:{race:{session_id:'warmup',events:[]}};}}};
+ context.window={location:{search:''},AudioContext:AC,SpeechSynthesisUtterance:context.SpeechSynthesisUtterance,speechSynthesis:{getVoices:()=>[{name:'Indo ID',lang:'id-ID'},{name:'English US',lang:'en-US'}],speak:u=>spoken.push(u)},YurLapsUI:{api:async(url,body)=>{requests.push([url,body]);return url==='/api/sound/settings'?{settings}:{race:{session_id:'warmup',events:[]}};}}};
  if(options.auth)context.window.YurLapsAuth=options.auth;
  context.speechSynthesis=context.window.speechSynthesis;
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
@@ -68,7 +68,7 @@ function speechHarness(settings={}){
  class AC{constructor(){this.state='running';this.currentTime=0;this.destination={};}createOscillator(){const o={frequency:{value:0},connect(){},disconnect(){},start(){tones.push(o);},stop(){}};return o;}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}}
  class ES{constructor(){sources.push(this);}}
  const synth={speaking:false,pending:false,paused:false,spoken,cancelCalls:0,resumeCalls:0,onSpeak:null,
-  getVoices(){return [];},
+  getVoices(){return [{name:'Indo ID',lang:'id-ID'},{name:'English US',lang:'en-US'}];},
   speak(u){spoken.push(u);if(synth.onSpeak)synth.onSpeak(u);},
   cancel(){this.cancelCalls++;this.speaking=false;this.pending=false;},
   resume(){this.resumeCalls++;this.paused=false;}};
@@ -302,10 +302,11 @@ test('localized TTS phrases cover countdown, remaining, time up and finish bound
  assert.deepEqual(en.drain(),['zero','eleven','twenty','Budi one second remaining',
   'Budi two seconds remaining','Budi two minutes remaining','Time is up','Race finished']);
 });
+const TEST_BANK_VERSION='supertonic-3-bc1ccad98fce';
 function supertonicVoices(){
- const ids=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'];
- return ids.map((id,index)=>({id,name:(index<5?'Wanita ':'Pria ')+String((index%5)+1),
-  gender:index<5?'female':'male',default:id==='M1'}));
+ const ids=['F1','F2','M1','M2'];
+ return ids.map((id,index)=>({id,name:(index<2?'Wanita ':'Pria ')+String((index%2)+1),
+  gender:index<2?'female':'male',default:id==='M1'}));
 }
 function supertonicHarness(options={}){
  const nodes=new Map(),spoken=[],tones=[],ttsRequests=[],audioCreated=[],apiCalls=[],intervals=[],revoked=[];
@@ -318,9 +319,14 @@ function supertonicHarness(options={}){
   tts_rate:1,tts_voice:'M1',tts_language:'id-ID',beep_volume:.6,beep_duration_ms:80,
   horn_enabled:true,horn_file:'builtin'},options.settings||{});
  const voices=options.voicesList||supertonicVoices();
+ const bankVersion=options.bankVersion||TEST_BANK_VERSION;
+ const bankReady=options.bankReady!==false;
  const status=options.status||{language:'id-ID',
   runtime:{available:true,detail:'Supertonic siap dipakai'},
-  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1'};
+  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1',
+  bank_version:bankVersion,bank_ready:bankReady,
+  bank:{ready:bankReady,version:bankVersion,total:options.bankTotal??54,
+   present:options.bankPresent??(bankReady?54:0),language:'id-ID',voice:'M1'}};
  const browserVoices=options.browserVoices||[];
  const synth={speaking:false,pending:false,paused:false,getVoices:()=>browserVoices,
   speak(u){spoken.push(u);this.speaking=true;},cancel(){this.speaking=false;},resume(){this.paused=false;}};
@@ -328,8 +334,8 @@ function supertonicHarness(options={}){
   ttsRequests.push({url,init});
   return {ok:true,status:200,blob:async()=>({size:9000,type:'audio/wav'})};
  });
- const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/synthesize'))return fetchImpl(url,init);throw new Error('unexpected fetch '+url);};
- class FakeAudio{constructor(src){this.src=String(src);this.volume=1;this.played=0;audioCreated.push(this);}
+ const realFetch=async(url,init)=>{if(String(url).startsWith('/api/tts/assemble'))return fetchImpl(url,init);throw new Error('unexpected fetch '+url);};
+ class FakeAudio{constructor(src){this.src=String(src);this.volume=1;this.played=0;this.playbackRate=1;this.preservesPitch=false;audioCreated.push(this);}
   play(){this.played++;return Promise.resolve();}pause(){}}
  const URLStub={createObjectURL(){return 'blob:supertonic-'+(audioCreated.length+1);},revokeObjectURL(url){revoked.push(url);}};
  const context={console,URLSearchParams,Map,Set,Promise,Number,Math,Error,String,Date,Array,Object,
@@ -348,28 +354,31 @@ function supertonicHarness(options={}){
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'sounds.js'),'utf8'),context);
  return {context,nodes,get,ttsRequests,audioCreated,apiCalls,spoken,tones,status,revoked,intervals,sound:context.window.YurLapsSound};
 }
-test('Supertonic TTS renders built-in voices, plays cached WAVs, and saves voice and language',async()=>{
+test('Supertonic TTS uses four voices, assembles bank parts at normal speed, and saves voice and language',async()=>{
  const h=supertonicHarness({settings:{tts_voice:'F3'}});await settleLong();
- assert.equal(h.nodes.get('supertonicStatus').textContent,'Supertonic siap · 10 suara');
+ assert.equal(h.nodes.get('supertonicStatus').textContent,'Supertonic siap · 4 suara · bank siap');
  assert.equal(h.nodes.get('soundLanguage').value,'id-ID');
  const voiceSelect=h.nodes.get('soundVoice');
- assert.equal(voiceSelect.value,'F3');
- assert.deepEqual(voiceSelect.__children.map(o=>o.value),['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5']);
+ assert.equal(voiceSelect.value,'F1','legacy F3 migrates to F1');
+ assert.deepEqual(voiceSelect.__children.map(o=>o.value),['F1','F2','M1','M2']);
  assert.equal(voiceSelect.__children[0].textContent,'Wanita 1 · F1');
- assert.equal(voiceSelect.__children[5].textContent,'Pria 1 · M1');
- voiceSelect.value='M3';
+ assert.equal(voiceSelect.__children[1].textContent,'Wanita 2 · F2');
+ assert.equal(voiceSelect.__children[2].textContent,'Pria 1 · M1');
+ assert.equal(voiceSelect.__children[3].textContent,'Pria 2 · M2');
+ voiceSelect.value='M2';
  await voiceSelect.handlers.change();
  assert.deepEqual(h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>JSON.parse(JSON.stringify(body))),
-  [{tts_voice:'M3'}]);
- assert.equal(voiceSelect.value,'M3');
+  [{tts_voice:'M2'}]);
+ assert.equal(voiceSelect.value,'M2');
  h.sound.say('Budi lap 1');
  await settleLong();
  assert.equal(h.ttsRequests.length,1);
- assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
+ assert.equal(h.ttsRequests[0].url,'/api/tts/assemble');
  assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),
-  {text:'Budi lap 1',language:'id-ID',voice:'M3'});
+  {parts:[{kind:'text',text:'Budi lap 1'}],language:'id-ID',voice:'M2'});
  assert.equal(h.audioCreated.length,1);
  assert.equal(h.audioCreated[0].played,1);
+ assert.equal(h.audioCreated[0].playbackRate,1);
  h.sound.say('Budi lap 1');
  await settleLong();
  assert.equal(h.ttsRequests.length,1,'second copy waits in the FIFO queue');
@@ -385,8 +394,9 @@ test('Supertonic TTS renders built-in voices, plays cached WAVs, and saves voice
  h.nodes.get('soundTestTts').handlers.click();
  await settleLong();
  assert.equal(h.ttsRequests.length,2);
+ assert.equal(h.ttsRequests[1].url,'/api/tts/assemble');
  assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),
-  {text:'Tes suara YurLaps',language:'id-ID',voice:'M3'});
+  {parts:[{kind:'phrase',key:'sound_test'}],language:'id-ID',voice:'M2'});
  h.audioCreated[2].onended();
  await settleLong();
  h.nodes.get('soundLanguage').value='en-US';
@@ -394,13 +404,28 @@ test('Supertonic TTS renders built-in voices, plays cached WAVs, and saves voice
  const languages=h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>JSON.parse(JSON.stringify(body)));
  assert.equal(languages.length,2);
  assert.equal(languages[1].tts_language,'en-US');
- assert.equal(languages[1].tts_voice,'M3');
+ assert.equal(languages[1].tts_voice,'M2');
  assert.equal(languages[1].tts_rate,1);
  h.nodes.get('soundTestTts').handlers.click();
  await settleLong();
  assert.equal(h.ttsRequests.length,3);
  assert.deepEqual(JSON.parse(h.ttsRequests[2].init.body),
-  {text:'YurLaps sound test',language:'en-US',voice:'M3'});
+  {parts:[{kind:'phrase',key:'sound_test'}],language:'en-US',voice:'M2'});
+});
+test('TTS speed applies at playback only and never enters bank requests',async()=>{
+ const h=supertonicHarness({settings:{tts_rate:0.8}});await settleLong();
+ h.sound.say('Budi selesai');
+ await settleLong();
+ assert.equal(h.ttsRequests.length,1);
+ assert.equal(h.ttsRequests[0].url,'/api/tts/assemble');
+ const body=JSON.parse(h.ttsRequests[0].init.body);
+ assert.equal('rate' in body,false,'bank request never contains playback speed');
+ assert.equal('tts_rate' in body,false);
+ assert.deepEqual(body,{parts:[{kind:'text',text:'Budi selesai'}],language:'id-ID',voice:'M1'});
+ assert.equal(h.audioCreated.length,1);
+ assert.equal(h.audioCreated[0].playbackRate,0.8);
+ assert.equal(h.audioCreated[0].preservesPitch,true);
+ assert.equal(h.nodes.get('soundRate').value,0.8);
 });
 test('sound tests are separate: passing beep, ignored beep, countdown, horn, and TTS',async()=>{
  const h=supertonicHarness();await settleLong();
@@ -416,8 +441,8 @@ test('sound tests are separate: passing beep, ignored beep, countdown, horn, and
  assert.equal(h.tones.length,2);assert.equal(h.ttsRequests.length,0);
  h.nodes.get('soundTestTts').handlers.click();
  await settleLong();
- assert.equal(h.ttsRequests.length,1);assert.equal(h.ttsRequests[0].url,'/api/tts/synthesize');
- assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{text:'Tes suara YurLaps',language:'id-ID',voice:'M1'});
+ assert.equal(h.ttsRequests.length,1);assert.equal(h.ttsRequests[0].url,'/api/tts/assemble');
+ assert.deepEqual(JSON.parse(h.ttsRequests[0].init.body),{parts:[{kind:'phrase',key:'sound_test'}],language:'id-ID',voice:'M1'});
  assert.equal(runs(),2);assert.equal(h.tones.length,2);
  h.audioCreated[1].onended();
  await settleLong();
@@ -425,7 +450,7 @@ test('sound tests are separate: passing beep, ignored beep, countdown, horn, and
  await settleLong();
  assert.equal(h.tones.length,3);assert.equal(h.tones[2].frequency.value,650+3*28);
  assert.equal(h.ttsRequests.length,2);
- assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),{text:'tiga',language:'id-ID',voice:'M1'});
+ assert.deepEqual(JSON.parse(h.ttsRequests[1].init.body),{parts:[{kind:'countdown',value:3}],language:'id-ID',voice:'M1'});
 });
 test('Supertonic failure falls back to matching-locale browser speech only',async()=>{
  let calls=0;
@@ -460,9 +485,24 @@ test('Supertonic failure falls back to matching-locale browser speech only',asyn
  await settleLong();
  wrongLocale.sound.say('halo');
  await settleLong();
- assert.equal(wrongLocale.spoken.length,1);
- assert.equal(wrongLocale.spoken[0].lang,'id-ID');
- assert.equal(wrongLocale.spoken[0].voice,undefined,'wrong-locale browser voice is never chosen');
+ assert.equal(wrongLocale.spoken.length,0,'no matching-locale voice means silent skip, never a wrong accent');
+ assert.equal(wrongLocale.audioCreated.length,0);
+ // Bare language prefix (for example "id") is accepted for the same language.
+ const prefix=supertonicHarness({browserVoices:[{name:'Indo generic',lang:'id'}],
+  settings:{tts_language:'id-ID'},fetchImpl:async()=>{throw new Error('down');}});
+ await settleLong();
+ prefix.sound.say('halo');
+ await settleLong();
+ assert.equal(prefix.spoken.length,1);
+ assert.equal(prefix.spoken[0].lang,'id-ID');
+ assert.equal(prefix.spoken[0].voice.name,'Indo generic');
+ // en-US never accepts an en-GB voice even though both start with "en".
+ const wrongAccent=supertonicHarness({browserVoices:[{name:'English UK',lang:'en-GB'}],
+  settings:{tts_language:'en-US'},fetchImpl:async()=>{throw new Error('down');}});
+ await settleLong();
+ wrongAccent.sound.say('hello');
+ await settleLong();
+ assert.equal(wrongAccent.spoken.length,0,'en-GB voice is not used for en-US');
  const english=supertonicHarness({browserVoices:[{name:'English UK',lang:'en-GB'},{name:'English US',lang:'en_US'}],
   settings:{tts_language:'en-US'},fetchImpl:async()=>{throw new Error('down');}});
  await settleLong();
@@ -487,11 +527,23 @@ test('Supertonic unavailable status is plain and keeps Indonesian browser fallba
  assert.equal(missing.nodes.get('supertonicStatus').textContent,'Status Supertonic tidak tersedia');
  assert.equal(missing.nodes.get('soundVoice').value,'M1');
  assert.deepEqual(missing.nodes.get('soundVoice').__children.map(o=>o.value),
-  ['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5']);
+  ['F1','F2','M1','M2']);
  const notReady=supertonicHarness({status:{language:'id-ID',
   runtime:{available:false,detail:''},voices,default_voice:'M1',selected:'M1'}});
  await settleLong();
  assert.equal(notReady.nodes.get('supertonicStatus').textContent,'Supertonic belum siap');
+ // Bank labels: partial pack reports present/total; empty bank reports not ready.
+ const partial=supertonicHarness({bankReady:false,bankPresent:12,bankTotal:54});
+ await settleLong();
+ assert.equal(partial.nodes.get('supertonicStatus').textContent,'Supertonic siap · 4 suara · bank 12/54');
+ const empty=supertonicHarness({bankReady:false,bankPresent:0,bankTotal:0});
+ await settleLong();
+ assert.equal(empty.nodes.get('supertonicStatus').textContent,'Supertonic siap · 4 suara · bank belum siap');
+ const legacy=supertonicHarness({status:{language:'id-ID',
+  runtime:{available:true,detail:'Supertonic siap dipakai'},voices,default_voice:'M1',selected:'M1'}});
+ await settleLong();
+ assert.equal(legacy.nodes.get('supertonicStatus').textContent,'Supertonic siap · 4 suara · bank belum siap',
+  'status without bank fields is treated as bank not ready');
 });
 test('sound page exposes separate sound tests and Supertonic voice controls without legacy voice management',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
@@ -511,7 +563,13 @@ test('sound page exposes separate sound tests and Supertonic voice controls with
  assert.match(html,/id="soundRate"[^>]*max="1"/);
  assert.match(html,/Kecepatan di atas 1\.0 membuat pelafalan Supertonic kurang jelas\./);
  assert.match(html,/Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan browser\./);
- assert.match(html,/10 suara Supertonic 3 \(F1–F5 wanita, M1–M5 pria\)/);
+ assert.match(html,/Empat suara bawaan Supertonic 3 \(F1–F2 wanita, M1–M2 pria\)/);
+ assert.match(html,/4 suara Supertonic 3 \(F1–F2 wanita, M1–M2 pria\)/);
+ assert.match(html,/dirender pada kecepatan normal; kecepatan bicara diterapkan saat pemutaran dengan nada suara tetap terjaga\./);
+ assert.match(html,/dirender sekali ke bank suara lalu dipakai ulang; hanya nama pembalap yang disintesis/);
+ assert.match(html,/Jika tidak ada suara browser dengan bahasa tersebut, pengumuman dilewati tanpa memakai suara beraksen lain\./);
+ for(const bad of ['10 suara','F1–F5 wanita','M1–M5 pria','Suara F3','voice_styles/F3'])
+  assert.doesNotMatch(html,new RegExp(bad),bad);
  for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage'])
   assert.doesNotMatch(html,new RegExp(`id="${id}"`));
  assert.doesNotMatch(html,/Kokoro|Piper|af_heart|am_michael|espeak/i);
@@ -554,15 +612,27 @@ test('signal quality renders decoder dB values and never a percent score',()=>{
  assert.match(html,/Kualitas sinyal/);
  assert.doesNotMatch(html,/<span>RSSI<\/span>|<span>MER<\/span>|<span>SNR<\/span>/);
 });
-test('decoder overview omits technical details and gain controls but keeps realtime noise',()=>{
+test('decoder overview omits technical details, restores 0–49 dB gain controls, and keeps realtime noise',()=>{
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8');
  const quick=fs.readFileSync(path.join(root,'quickrace.js'),'utf8');
  for(const id of ['decoderDetails','decDiagnostic','noiseChart','decTimingBody','decSelectedSerial',
-   'driverService','decGain','gainRange','gainVal','gainStatus','gainHealth','gainDev'])
+   'driverService','decGainState','gainHealth'])
   assert.doesNotMatch(html,new RegExp(`id="${id}"`),`${id} is removed from the UI`);
+ for(const id of ['decGain','gainRange','gainVal','gainStatus','gainDev'])
+  assert.ok(html.includes(`id="${id}"`),`${id} is restored for configurable gain`);
  assert.doesNotMatch(html,/Detail teknis decoder/);
- assert.doesNotMatch(html,/Gain penerima|Gain tuner/);
- assert.doesNotMatch(quick,/decoder\/gain|apply_gain|gainRange/);
+ assert.match(html,/Gain penerima/);
+ assert.match(html,/Gain tuner/);
+ assert.match(quick,/decoder\/gain/);
+ assert.match(quick,/gainRange/);
+ assert.doesNotMatch(quick,/decGainState|gainHealth/);
+ const range=html.match(/<input[^>]*id="gainRange"[^>]*>/);
+ assert.ok(range,'gainRange slider exists');
+ assert.match(range[0],/type="range"/);
+ assert.match(range[0],/min="0"/);
+ assert.match(range[0],/max="49"/);
+ assert.match(range[0],/step="0\.1"/);
+ assert.match(range[0],/value="20"/);
  for(const id of ['decLed','decSignal','decSignalLabel','decNoise','decNoiseMeta','decRate'])
   assert.ok(html.includes(`id="${id}"`),`${id} stays in the plain overview`);
  const logBody=html.indexOf('id="decLogBody"');
@@ -577,6 +647,32 @@ test('decoder overview omits technical details and gain controls but keeps realt
  assert.match(card,/id="btnDriverCheck"/);
  assert.match(card,/id="btnDriverInstall"[^>]*hidden/);
  assert.doesNotMatch(card,/id="driverService"/);
+});
+test('decoder gain slider confirms, saves 0–49 dB via /api/decoder/gain, and locks during a live session',async()=>{
+ const decoder={online:true,selected_serial:'SN1',gain:20,status:{},counters:{},passes:[],
+  devices:[{serial:'SN1',active:true,selectable:true,gain:20}]};
+ const h=appHarness({status:'idle',session_id:'gain-s1',cfg:{start_mode:'grid',cd:5}},{decoder});
+ for(let i=0;i<16;i++)await settle();
+ assert.equal(h.nodes.get('decGain').textContent,'20.0 dB');
+ assert.equal(h.nodes.get('gainVal').textContent,'20.0 dB');
+ assert.equal(Number(h.nodes.get('gainRange').value),20);
+ assert.equal(h.nodes.get('gainRange').disabled,false);
+ const range=h.nodes.get('gainRange');
+ range.value='37.5';
+ range.oninput({target:range});
+ assert.equal(h.nodes.get('gainVal').textContent,'37.5 dB');
+ assert.equal(h.nodes.get('gainStatus').textContent,'belum disimpan');
+ const change=range.onchange({target:range});
+ assert.equal(h.nodes.get('modalConfirm').hidden,false,'gain change asks for confirmation first');
+ assert.match(h.nodes.get('confirmMessage').textContent,/37\.5 dB/);
+ assert.equal(h.gainPosts.length,0,'nothing is saved before confirmation');
+ h.nodes.get('confirmOk').onclick();
+ await change;
+ assert.deepEqual(h.gainPosts,[{gain:37.5}]);
+ assert.equal(h.nodes.get('gainStatus').textContent,'disimpan · decoder tidak sedang dikelola YurLaps');
+ const live=appHarness({status:'live',session_id:'gain-s2',cfg:{start_mode:'grid',cd:5}},{decoder});
+ for(let i=0;i<16;i++)await settle();
+ assert.equal(live.nodes.get('gainRange').disabled,true,'gain slider is locked while a session is running');
 });
 test('decoder page shows realtime status noise and raw RSSI strength only',async()=>{
  const decoder={online:true,status:{noise_power:-65,dc_offset:1.25,jitter_p95_ms:2.5},
@@ -624,7 +720,7 @@ test('race controls enforce finish then explicit reset and lock paused settings'
 function appHarness(overrides={},options={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
  const nodes=new Map(ids.map(id=>[id,element()]));
- const intervals=[],calls=[],failures=[],lapBodies=[],listeners={},bodies=[];
+ const intervals=[],calls=[],failures=[],lapBodies=[],listeners={},bodies=[],gainPosts=[];
  let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
  Object.assign(now,JSON.parse(JSON.stringify(overrides)));
  const practice={active:true,idle_seconds:120,session:{track_name:'Real track'},active_sessions:[{id:'s',track_name:'Real track',started_at:100,drivers:[{driver_id:'owner',transponder:12,name:'Irul original',nickname:'Irul',laps_ms:[10000,11000,9000],passings:[{seq:1,lap_ms:10000,rssi:-26,hit_count:5,pass_duration_us:90000,speed_kmh:12}]}]}]};
@@ -664,6 +760,9 @@ function appHarness(overrides={},options={}){
   else if(route==='/api/race/save'){now.saved_id='saved';now.can_reset=true;data.tersimpan={nama:'Final'};}
   else if(route==='/api/race/reset'){now.status='idle';now.can_reset=false;data.race=clone(now);}
   else if(route==='/api/race/log/clear'){now.log=[];data.race=clone(now);}
+  else if(route==='/api/decoder/gain'){gainPosts.push(body);
+   data={ok:true,gain:Number(body.gain),restarted:!!options.gainRestarted,state:clone(now),
+    message:'Gain '+Number(body.gain).toFixed(1)+' dB disimpan'};}
   return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
@@ -672,7 +771,7 @@ function appHarness(overrides={},options={}){
  if(options.auth)context.window.YurLapsAuth=options.auth;
  if(options.events)context.window.YurLapsEvents=options.events;
  vm.createContext(context);vm.runInContext(options.source||quick,context);
- return {nodes,calls,bodies,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
+ return {nodes,calls,bodies,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,gainPosts,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -2320,6 +2419,12 @@ test('i18n translates Supertonic and shared sound status and error strings',()=>
   'Waktu latihan habis':'Practice time is up',
   'Nilai pengaturan tidak valid':'Invalid settings value'
  },[
+  ['^Supertonic siap · 1 suara · bank siap$','Supertonic ready · 1 voice · bank ready'],
+  ['^Supertonic siap · ([0-9]+) suara · bank siap$','Supertonic ready · {1} voices · bank ready'],
+  ['^Supertonic siap · 1 suara · bank ([0-9]+)/([0-9]+)$','Supertonic ready · 1 voice · bank {1}/{2}'],
+  ['^Supertonic siap · ([0-9]+) suara · bank ([0-9]+)/([0-9]+)$','Supertonic ready · {1} voices · bank {2}/{3}'],
+  ['^Supertonic siap · 1 suara · bank belum siap$','Supertonic ready · 1 voice · bank not ready'],
+  ['^Supertonic siap · ([0-9]+) suara · bank belum siap$','Supertonic ready · {1} voices · bank not ready'],
   ['^Supertonic siap · 1 suara$','Supertonic ready · 1 voice'],
   ['^Supertonic siap · ([0-9]+) suara$','Supertonic ready · {1} voices'],
   ['^Gagal: (.+)$','Failed: {?1}'],
@@ -2359,7 +2464,9 @@ test('i18n translates Supertonic and shared sound status and error strings',()=>
   'Nilai pengaturan tidak valid':'Invalid settings value',
   'Supertonic siap · 1 suara':'Supertonic ready · 1 voice',
   'Supertonic siap · 2 suara':'Supertonic ready · 2 voices',
-  'Supertonic siap · 10 suara':'Supertonic ready · 10 voices',
+  'Supertonic siap · 4 suara · bank siap':'Supertonic ready · 4 voices · bank ready',
+  'Supertonic siap · 4 suara · bank belum siap':'Supertonic ready · 4 voices · bank not ready',
+  'Supertonic siap · 4 suara · bank 12/54':'Supertonic ready · 4 voices · bank 12/54',
   'Supertonic gagal dimuat: boom':'Supertonic failed to load: boom',
   'Supertonic gagal membuat suara: boom':'Supertonic failed to generate speech: boom',
   'Gagal: Supertonic gagal dimuat: boom':'Failed: Supertonic failed to load: boom',
@@ -2807,6 +2914,21 @@ const ID_COUNTDOWN_WORDS=['lima','empat','tiga','dua','satu','enam','tujuh','del
  'sebelas','dua belas','tiga belas','empat belas','lima belas'];
 const EN_COUNTDOWN_WORDS=['five','four','three','two','one','six','seven','eight','nine','ten',
  'eleven','twelve','thirteen','fourteen','fifteen'];
+const ID_COUNTDOWN_BY_VALUE={1:'satu',2:'dua',3:'tiga',4:'empat',5:'lima',6:'enam',7:'tujuh',8:'delapan',9:'sembilan',10:'sepuluh',11:'sebelas',12:'dua belas',13:'tiga belas',14:'empat belas',15:'lima belas'};
+const EN_COUNTDOWN_BY_VALUE={1:'one',2:'two',3:'three',4:'four',5:'five',6:'six',7:'seven',8:'eight',9:'nine',10:'ten',11:'eleven',12:'twelve',13:'thirteen',14:'fourteen',15:'fifteen'};
+function partsLabel(body){
+ const parts=Array.isArray(body&&body.parts)?body.parts:[];
+ const words=body&&body.language==='en-US'?EN_COUNTDOWN_BY_VALUE:ID_COUNTDOWN_BY_VALUE;
+ return parts.map(part=>{
+  if(!part)return '';
+  const kind=String(part.kind||part.type||'');
+  if(kind==='text'||kind==='name')return String(part.text||'');
+  if(kind==='countdown')return words[Number(part.value)]||String(part.value);
+  if(kind==='phrase')return String(part.key||'');
+  if(kind==='number'||kind==='time'||kind==='remaining')return String(part.value);
+  return '';
+ }).join(' ');
+}
 function audioHarness(options={}){
  let now=1000000,seq=0,timerId=0,urlSeq=0;
  const timers=new Map(),intervals=new Map(),nodes=new Map(),spoken=[],tones=[],oscillators=[];
@@ -2831,7 +2953,7 @@ function audioHarness(options={}){
   }
   createGain(){return {gain:{value:1,setValueAtTime(v){this.value=v;},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
   createBufferSource(){
-   const source={buffer:null,connected:false,disconnected:false,stopped:false,startAt:null,onended:null,
+   const source={buffer:null,connected:false,disconnected:false,stopped:false,startAt:null,onended:null,playbackRate:{value:1},
     connect(){source.connected=true;},disconnect(){source.disconnected=true;},
     start(when){source.startAt=when;bufferSources.push(source);},stop(){source.stopped=true;}};
    return source;
@@ -2848,12 +2970,13 @@ function audioHarness(options={}){
   };
  }
  const synth={speaking:false,pending:false,paused:false,cancelCalls:0,resumeCalls:0,
-  voices:options.browserVoices||[],getVoices(){return synth.voices;},
+  voices:options.browserVoices||[{name:'Indo ID',lang:'id-ID'},{name:'English US',lang:'en-US'}],getVoices(){return synth.voices;},
   speak(u){spoken.push(u);synth.speaking=true;if(options.onSpeak)options.onSpeak(u);},
   cancel(){synth.cancelCalls++;synth.speaking=false;synth.pending=false;},
   resume(){synth.resumeCalls++;synth.paused=false;}};
  class FakeAudio{
   constructor(src){this.src=src===undefined?'':String(src);this.volume=1;this.played=0;this.paused=false;
+   this.playbackRate=1;this.preservesPitch=false;this.webkitPreservesPitch=false;
    this.currentTime=0;this.onended=null;this.onerror=null;audioCreated.push(this);}
   play(){this.played++;return options.playReject?Promise.reject(new Error('play')):Promise.resolve();}
   pause(){this.paused=true;}
@@ -2870,7 +2993,9 @@ function audioHarness(options={}){
   horn_enabled:true,horn_file:'builtin'},options.settings||{});
  const voices=options.voicesList||supertonicVoices();
  const status=options.status||{language:'id-ID',runtime:{available:true,detail:'Supertonic siap dipakai'},
-  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1'};
+  voices,default_voice:'M1',selected:voices.some(v=>v.id===settings.tts_voice)?settings.tts_voice:'M1',
+  bank_version:TEST_BANK_VERSION,bank_ready:true,
+  bank:{ready:true,version:TEST_BANK_VERSION,total:54,present:54,language:'id-ID',voice:'M1'}};
  let currentRace=options.race||{race:{session_id:'audio-warmup',status:'idle',cfg:{start_mode:'grid',cd:5},events:[]},active_event:null};
  let raceQueue=Array.isArray(options.raceQueue)?options.raceQueue.slice():null;
  const realFetch=(url,init)=>{
@@ -2878,11 +3003,11 @@ function audioHarness(options={}){
   const record={url:String(url),body,at:now};
   fetchCalls.push(record);
   let out;
-  try{out=options.fetchImpl?options.fetchImpl(url,init,body,record):makeBlob(body.text);}
+  try{out=options.fetchImpl?options.fetchImpl(url,init,body,record):makeBlob(partsLabel(body));}
   catch(error){out=Promise.reject(error);}
   return Promise.resolve(out).then(value=>{
    if(value&&typeof value.blob==='function'&&value.ok!==undefined)return value;
-   const blob=value||makeBlob(body.text);
+   const blob=value||makeBlob(partsLabel(body));
    return {ok:true,status:200,blob:async()=>blob};
   });
  };
@@ -2984,8 +3109,10 @@ test('countdown prewarm synthesizes and decodes 15 numbers in order, then serves
  assert.equal(h.sources.length,1);
  assert.equal(h.fetchCalls.length,0,'prewarm waits for a task after load');
  h.advance(0);await nextTurn();
- assert.deepEqual(h.fetchCalls.map(r=>r.body.text),ID_COUNTDOWN_WORDS);
- assert.ok(h.fetchCalls.every(r=>r.url==='/api/tts/synthesize'&&r.body.language==='id-ID'&&r.body.voice==='M1'));
+ assert.deepEqual(h.fetchCalls.map(r=>partsLabel(r.body)),ID_COUNTDOWN_WORDS);
+ assert.ok(h.fetchCalls.every(r=>r.url==='/api/tts/assemble'&&r.body.language==='id-ID'&&r.body.voice==='M1'));
+ assert.ok(h.fetchCalls.every(r=>r.body.parts.length===1&&r.body.parts[0].kind==='countdown'));
+ assert.deepEqual(h.fetchCalls.map(r=>r.body.parts[0].value),[5,4,3,2,1,6,7,8,9,10,11,12,13,14,15]);
  assert.equal(h.decodeCalls.length,15);
  const before=h.fetchCalls.length;
  h.sound.processEvents({session_id:'cd',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:5}]});
@@ -3003,7 +3130,7 @@ test('countdown prewarm pauses while the race is active and stops after a synthe
  h=audioHarness({race,fetchImpl:(url,init,body)=>{
   calls++;
   if(calls===3)throw new Error('tts down');
-  return h.makeBlob(body.text);
+  return h.makeBlob(partsLabel(body));
  }});
  await nextTurn();
  h.advance(0);await nextTurn();
@@ -3012,7 +3139,7 @@ test('countdown prewarm pauses while the race is active and stops after a synthe
  h.sound.processEvents({session_id:'active',status:'idle',cfg:{start_mode:'grid'},events:[]});
  h.advance(300);await nextTurn();
  assert.equal(h.fetchCalls.length,3,'prewarm stops at the first synthesis failure');
- assert.deepEqual(h.fetchCalls.map(r=>r.body.text),['lima','empat','tiga']);
+ assert.deepEqual(h.fetchCalls.map(r=>partsLabel(r.body)),['lima','empat','tiga']);
  assert.equal(h.decodeCalls.length,2);
  h.advance(5000);await nextTurn();
  assert.equal(h.fetchCalls.length,3,'no background retry after failure');
@@ -3021,7 +3148,8 @@ test('changing TTS language or voice invalidates cached countdown audio and prew
  const h=audioHarness({settings:{tts_language:'id-ID',tts_voice:'M1'}});
  await nextTurn();
  h.advance(0);await nextTurn();
- assert.deepEqual(h.fetchCalls.map(r=>r.body.text),ID_COUNTDOWN_WORDS);
+ assert.deepEqual(h.fetchCalls.map(r=>partsLabel(r.body)),ID_COUNTDOWN_WORDS);
+ assert.ok(h.fetchCalls.every(r=>r.url==='/api/tts/assemble'));
  assert.equal(h.decodeCalls.length,15);
  const lang=h.nodes.get('soundLanguage');
  assert.equal(lang.value,'id-ID');
@@ -3029,7 +3157,7 @@ test('changing TTS language or voice invalidates cached countdown audio and prew
  await lang.handlers.change();
  h.advance(0);await nextTurn();
  assert.equal(h.fetchCalls.length,30);
- assert.deepEqual(h.fetchCalls.slice(15).map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.deepEqual(h.fetchCalls.slice(15).map(r=>partsLabel(r.body)),EN_COUNTDOWN_WORDS);
  assert.ok(h.fetchCalls.slice(15).every(r=>r.body.language==='en-US'&&r.body.voice==='M1'));
  assert.equal(h.decodeCalls.length,30);
  const voice=h.nodes.get('soundVoice');
@@ -3037,7 +3165,7 @@ test('changing TTS language or voice invalidates cached countdown audio and prew
  await voice.handlers.change();
  h.advance(0);await nextTurn();
  assert.equal(h.fetchCalls.length,45);
- assert.deepEqual(h.fetchCalls.slice(30).map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.deepEqual(h.fetchCalls.slice(30).map(r=>partsLabel(r.body)),EN_COUNTDOWN_WORDS);
  assert.ok(h.fetchCalls.slice(30).every(r=>r.body.language==='en-US'&&r.body.voice==='F2'));
  assert.equal(h.decodeCalls.length,45);
  const saves=h.apiCalls.filter(([url])=>url==='/api/settings').map(([,body])=>body);
@@ -3052,7 +3180,7 @@ test('normal speech prefetch overlaps playback but never runs while the current 
   pending.push({body,resolve:value=>resolve(h.makeBlob(value)),reject});
  })});
  await nextTurn();
- const texts=()=>h.fetchCalls.map(r=>r.body.text);
+ const texts=()=>h.fetchCalls.map(r=>partsLabel(r.body));
  h.sound.say('satu');
  h.sound.say('dua');
  assert.deepEqual(texts(),['satu'],'prefetch never starts while the current job is fetching');
@@ -3095,13 +3223,13 @@ test('countdown number preempts normal audio and schedules on WebAudio after the
  assert.ok(Math.abs(src.startAt-12.64)<1e-9,'number starts 140 ms after the tone');
  h.sound.say('tiga');
  assert.equal(notes().length,1,'normal speech waits while countdown is active');
- assert.equal(h.fetchCalls.some(r=>r.body.text==='tiga'),false);
+ assert.equal(h.fetchCalls.some(r=>partsLabel(r.body)==='tiga'),false);
  src.onended();
  assert.equal(notes().length,1,'held countdown keeps the queue blocked until GO');
  h.sound.processEvents({session_id:'cd',status:'live',cfg:{start_mode:'grid',cd:5},events:[{id:2,kind:'go'}]});
  await nextTurn();
  assert.equal(notes().length,2,'queued phrase plays once GO releases countdown hold');
- assert.equal(h.fetchCalls.some(r=>r.body.text==='tiga'),true);
+ assert.equal(h.fetchCalls.some(r=>partsLabel(r.body)==='tiga'),true);
  assert.ok(h.audioCreated.some(a=>/air-horn\.mp3$/.test(a.src)),'GO horn plays');
  src.onended();
  assert.equal(h.spoken.length,0);
@@ -3111,7 +3239,7 @@ test('countdown HTMLAudio fallback waits for the remaining tone gap and holds un
  const h=audioHarness({noDecode:true,settings:{tts_language:'en-US',tts_voice:'M2'}});
  await nextTurn();
  h.advance(0);await nextTurn();
- assert.deepEqual(h.fetchCalls.map(r=>r.body.text),EN_COUNTDOWN_WORDS);
+ assert.deepEqual(h.fetchCalls.map(r=>partsLabel(r.body)),EN_COUNTDOWN_WORDS);
  assert.equal(h.decodeCalls.length,0);
  const before=h.audioCreated.length;
  h.sound.processEvents({session_id:'gc',status:'countdown',cfg:{start_mode:'grid',cd:5},events:[{id:1,kind:'countdown',value:4}]});
@@ -3135,7 +3263,7 @@ test('countdown HTMLAudio fallback waits for the remaining tone gap and holds un
  h.sound.processEvents({session_id:'gc',status:'live',cfg:{start_mode:'grid',cd:5},events:[{id:2,kind:'go'}]});
  await nextTurn();
  assert.equal(h.fetchCalls.length,16,'normal speech resumes after GO');
- assert.equal(h.fetchCalls[15].body.text,'enam');
+ assert.equal(partsLabel(h.fetchCalls[15].body),'enam');
 });
 test('countdown synthesis failure falls back to a synthetic browser-speech job without blocking normal status',async()=>{
  let h;

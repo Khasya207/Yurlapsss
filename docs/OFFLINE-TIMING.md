@@ -8,9 +8,11 @@ log simulasi di browser. Kartu ringkasan menampilkan status, kualitas sinyal
 Tabel Lintasan terakhir memuat transponder, pembalap (atau "Belum terdaftar"),
 dan **Kekuatan sinyal** berupa RSSI mentah (`rssi_dbfs`, fallback `rssi`, atau
 `—`). Proses YurLapsDecoder yang berjalan dibedakan dari aliran data yang
-benar-benar diterima. Gain decoder dikunci di backend pada 49 dB tanpa kontrol,
-tampilan, atau endpoint gain di UI; restart decoder mengubah epoch timestamp
-decoder.
+benar-benar diterima. Gain decoder (penguatan tuner) dapat diatur 0–49 dB
+(default 20 dB) lewat slider **Gain tuner** di menu Decoder atau endpoint
+`/api/decoder/gain`; setiap perangkat menyimpan profil `{enabled, gain}`,
+perubahan saat sesi berjalan ditolak, dan menyimpan gain menjalankan ulang
+decoder terkelola. Restart decoder mengubah epoch timestamp decoder.
 
 Protokol rujukan: [YurLapsDecoder v260830.1](https://github.com/zsellera/YurLapsDecoder/blob/v260830.1/docs/decoder-protocol.md).
 

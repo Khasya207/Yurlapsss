@@ -6,9 +6,11 @@ Beda dengan stintlab.spec (yang membangun aplikasi Tk lengkap):
   * console=True   -> stdout dipakai untuk memberi tahu port ke Electron
   * nama YurLapsEngine.exe, ditaruh di desktop/engine/ lalu dibundel
     electron-builder ke resources/engine/
-  * Supertonic 3 TTS lokal (supertonic + onnxruntime) dan aset model/voice
-    (17 berkas) ikut dibundel pada build Windows. Aset diunduh lebih dulu
-    lewat tools/fetch_tts_assets.py.
+  * Supertonic 3 TTS lokal (supertonic + onnxruntime), aset model/voice
+    (11 berkas: model + F1/F2/M1/M2) dan bank pengumuman pra-render
+    (app/tts_voices/bank) ikut dibundel pada build Windows. Aset diunduh
+    lebih dulu lewat tools/fetch_tts_assets.py lalu bank dirender lewat
+    tools/build_tts_bank.py.
   * Lisensi aplikasi (LICENSE, THIRD-PARTY.md) dibundel ke _internal/licenses/;
     vendor/decoder sudah membawa LICENSE, NOTICES.txt, dan licenses/ decoder.
   * FFmpeg GPL untuk ekspor overlay MP4 TIDAK disalin di sini: spec ini
@@ -38,15 +40,10 @@ SUPERTONIC_ASSET_FILES = (
     "onnx/vocoder.onnx",
     "voice_styles/F1.json",
     "voice_styles/F2.json",
-    "voice_styles/F3.json",
-    "voice_styles/F4.json",
-    "voice_styles/F5.json",
     "voice_styles/M1.json",
     "voice_styles/M2.json",
-    "voice_styles/M3.json",
-    "voice_styles/M4.json",
-    "voice_styles/M5.json",
 )
+BANK_DIR = PROJECT / "app" / "tts_voices" / "bank"
 
 
 def _collect_supertonic():
@@ -109,6 +106,10 @@ if sys.platform == "win32":
             raise SystemExit(
                 f"[engine] aset Supertonic {relative} belum ada. "
                 "Jalankan: python tools/fetch_tts_assets.py")
+    if not BANK_DIR.is_dir() or not any(BANK_DIR.rglob("*.wav")):
+        raise SystemExit(
+            "[engine] bank pengumuman Supertonic belum ada. "
+            "Jalankan: python tools/build_tts_bank.py")
 
 supertonic_datas, supertonic_binaries, supertonic_hidden = _collect_supertonic()
 

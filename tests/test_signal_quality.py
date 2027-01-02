@@ -98,7 +98,10 @@ class EngineSignalTests(unittest.TestCase):
         self.assertNotIn("percent", snapshot)
         self.assertNotIn("gain", snapshot)
         decoder = engine.snapshot()["decoder"]
-        self.assertNotIn("gain", decoder)
+        # v2.0.1: gain is a user setting exposed on the decoder snapshot;
+        # signal quality itself never carries gain/clip fields.
+        self.assertEqual(decoder["gain"], 20.0)
+        self.assertNotIn("gain", decoder["status"])
         self.assertEqual(decoder["status"]["noise_power"], -65.0)
 
     def test_saved_lap_fallback_to_snr_keeps_db(self):

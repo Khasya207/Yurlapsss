@@ -20,6 +20,7 @@ vendor/
 app/tts_voices/LICENSE
 app/tts_voices/onnx/
 app/tts_voices/voice_styles/
+app/tts_voices/bank/
 app/tts_voices/**/*.part
 
 # dependensi & hasil build desktop (JANGAN diunggah — 500+ MB)

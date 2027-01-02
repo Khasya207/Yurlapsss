@@ -26,17 +26,19 @@ website bersifat opsional dan tidak dipakai untuk TTS.
   lokal opsional untuk bahasa Indonesia/Inggris, dan Chromium kiosk.
   `requirements.txt` hanya memasang paket Supertonic (`supertonic`,
   `onnxruntime`, `numpy`, `soundfile`, `huggingface-hub`) pada Windows Python
-  ≥3.12; di Linux/ARM64 tidak dipasang otomatis. Bila runtime atau 17 aset
-  tidak tersedia/gagal, aplikasi hanya memakai suara browser dengan locale yang
-  sama (`id-ID`/`en-US`) sebagai cadangan terakhir.
+  ≥3.12; di Linux/ARM64 tidak dipasang otomatis. Bila runtime, 11 aset, atau
+  bank suara tidak tersedia/gagal, aplikasi hanya memakai suara browser dengan
+  locale yang persis sama (`id-ID`/`en-US`) sebagai cadangan terakhir dan
+  melewati pengumuman bila suara browser yang cocok tidak ada.
 - Offline: tidak memerlukan akun, token, atau API cloud. `online_enabled` dan
   `auto_check_updates` dimatikan saat instalasi awal.
 - Jangan memakai Raspberry Pi OS / image 32-bit; gunakan Armbian 64-bit.
 - Jangan melatih atau melakukan voice cloning. Katalog Supertonic 3 di
-  `app/tts.py` berisi 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria); pilihan
+  `app/tts.py` berisi 4 suara bawaan (`F1`–`F2` wanita, `M1`–`M2` pria); pilihan
   suara tidak bergantung pada bahasa TTS. Saat konfigurasi dimuat, `tts_voice_map`
-  lama dihapus, ID suara Piper/Kokoro/asing menjadi `M1`, bahasa tidak valid
-  menjadi `id-ID`, dan konfigurasi v1.0.3 dengan `en-US` tetap berbahasa Inggris.
+  lama dihapus, ID suara Piper/Kokoro/asing menjadi `M1`, `F3`–`F5` menjadi
+  `F1`, `M3`–`M5` menjadi `M1`, bahasa tidak valid menjadi `id-ID`, dan
+  konfigurasi v1.0.3 dengan `en-US` tetap berbahasa Inggris.
 
 ## Instalasi cepat
 
@@ -118,19 +120,25 @@ di Pengaturan Desktop/XFCE (Power Manager) agar layar tidak tidur saat lomba.
 
 TTS hanya memakai Supertonic 3 lokal; tidak ada ElevenLabs/cloud TTS/API key.
 Pengumuman mengikuti `tts_language` (`id-ID` atau `en-US`), termasuk countdown,
-lap, best lap, posisi, sisa waktu, finish, dan hasil. Katalog suara bawaan tetap
-10 suara (`F1`–`F5` wanita, `M1`–`M5` pria) dan tidak bergantung pada bahasa
-TTS. Bahasa antarmuka (`ui_language`) dan bahasa TTS (`tts_language`) tetap
-pengaturan terpisah. Dukungan ARM64 untuk runtime dan aset ini masih ditunda
-dan belum diverifikasi.
+lap, best lap, posisi, sisa waktu, finish, dan hasil. Katalog suara bawaan
+adalah 4 suara (`F1`–`F2` wanita, `M1`–`M2` pria) dan tidak bergantung pada
+bahasa TTS. Kalimat pengumuman tetap, kata bilangan, dan angka countdown 0–15
+diambil dari bank suara pra-render per bahasa/suara (8 paket, 480 klip); hanya
+nama pembalap dan klip bank yang belum ada yang disintesis saat dibutuhkan
+(cache). Kecepatan bicara 0.7–1.0 dirender pada 1.0 di bank lalu diterapkan
+saat pemutaran dengan nada terjaga. Saat aplikasi mulai, pemanasan bank
+berjalan di latar belakang tanpa memblokir UI. Bahasa antarmuka (`ui_language`)
+dan bahasa TTS (`tts_language`) tetap pengaturan terpisah. Dukungan ARM64
+untuk runtime, aset, dan bank ini masih ditunda dan belum diverifikasi.
 
 ### Runtime Supertonic
 
 Di Windows, workflow Build Windows memasang runtime Supertonic beserta
-dependensinya dan membundel 17 aset terpin. Di Orange Pi, `pip install -r
-requirements.txt` tidak memasang paket tersebut karena marker `sys_platform ==
-"win32"`. Bila ingin mencoba manual di venv (belum diverifikasi di ARM64),
-pasang `supertonic==1.3.1` beserta dependensinya (`onnxruntime`, `numpy`,
+dependensinya, membundel 11 aset terpin, dan membangun bank 8 paket lewat
+`tools/build_tts_bank.py`. Di Orange Pi, `pip install -r requirements.txt`
+tidak memasang paket tersebut karena marker `sys_platform == "win32"`. Bila
+ingin mencoba manual di venv (belum diverifikasi di ARM64), pasang
+`supertonic==1.3.1` beserta dependensinya (`onnxruntime`, `numpy`,
 `soundfile`, `huggingface-hub`) sesuai ketersediaan wheel untuk perangkat:
 
 ```bash
@@ -145,16 +153,18 @@ fallback ke locale lain atau layanan cloud.
 
 ### Aset model dan suara
 
-- Supertonic 3 membutuhkan 17 berkas yang dipin ke revisi Hugging Face
+- Supertonic 3 membutuhkan 11 berkas yang dipin ke revisi Hugging Face
   `724fb5abbf5502583fb520898d45929e62f02c0b` (`Supertone/supertonic-3`):
   `LICENSE`, enam berkas di `onnx/` (`duration_predictor.onnx`,
   `text_encoder.onnx`, `tts.json`, `unicode_indexer.json`,
-  `vector_estimator.onnx`, `vocoder.onnx`), dan sepuluh berkas
-  `voice_styles/F1.json`–`F5.json` serta `M1.json`–`M5.json`. Ukuran dan
+  `vector_estimator.onnx`, `vocoder.onnx`), dan empat berkas
+  `voice_styles/F1.json`, `F2.json`, `M1.json`, dan `M2.json`. Ukuran dan
   SHA-256 ada di `app/tts_voices/README.md`.
 - Berkas tersebut tidak disimpan di repo dan tidak diunduh otomatis oleh
   `setup.sh`. Untuk build Windows, `tools/fetch_tts_assets.py` mengunduh dan
-  memverifikasi ukuran + SHA-256 sebelum PyInstaller.
+  memverifikasi ukuran + SHA-256 sebelum PyInstaller, lalu
+  `tools/build_tts_bank.py` merender bank pengumuman ke
+  `app/tts_voices/bank/` agar ikut dibundel.
 - Bila mencoba di Orange Pi, arahkan unduhan ke folder aset pengguna
   (`/var/lib/yurlaps/tts/supertonic`, sesuai `YURLAPS_TTS_ASSETS` pada unit
   `yurlaps.service`) lalu verifikasi ulang:
@@ -170,9 +180,32 @@ fallback ke locale lain atau layanan cloud.
 - Alternatif: letakkan aset di `/opt/yurlaps/app/tts_voices/` atau folder yang
   ditunjuk `YURLAPS_TTS_BUNDLED`; backend membaca folder bawaan secara langsung
   tanpa menyalin aset ke folder data pengguna.
+
+### Bank suara pra-render
+
+- Kalimat pengumuman tetap, kata bilangan, dan angka countdown 0–15 dirender
+  sekali ke bank berversi `supertonic-3-bc1ccad98fce` (8 paket: `id-ID`/`en-US`
+  × `F1`/`F2`/`M1`/`M2`; 480 klip). Kecepatan bicara tidak masuk kunci bank.
+- Bank bawaan `app/tts_voices/bank/` dicari lebih dulu, lalu bank runtime
+  `/var/lib/yurlaps/tts/bank/`. Klip yang belum tersedia disintesis malas saat
+  dibutuhkan dan ditulis hanya ke bank runtime berizin user layanan.
+- Setelah runtime dan aset terpasang di Orange Pi, bangun bank ke folder
+  bawaan aplikasi (pastikan dapat ditulis user layanan) atau cukup biarkan
+  pengisian malas berjalan saat pemakaian:
+
+  ```bash
+  sudo -u orangepi /opt/yurlaps/.venv/bin/python /opt/yurlaps/tools/build_tts_bank.py
+  sudo -u orangepi /opt/yurlaps/.venv/bin/python /opt/yurlaps/tools/build_tts_bank.py --verify-only
+  ```
+
+- `tts.warmup()` menyiapkan mesin dan melengkapi bank untuk bahasa/suara
+  terpilih di latar belakang saat backend mulai (`YURLAPS_TTS_WARMUP_SYNC=1`
+  untuk menjalankannya sinkron saat diagnosis).
+
 - Tombol **Tes** di kartu Suara memutar contoh singkat. Bila Supertonic belum
-  terpasang, aset belum tersedia, atau sintesis gagal, UI hanya memakai suara
-  browser dengan locale yang sama (`id-ID` atau `en-US`).
+  terpasang, aset/bank belum tersedia, atau sintesis gagal, UI hanya memakai
+  suara browser dengan locale yang persis sama (`id-ID` atau `en-US`); tanpa
+  suara browser yang cocok, pengumuman dilewati.
 
 Setelah memasang runtime dan aset, restart backend:
 
@@ -182,9 +215,11 @@ curl -fsS http://127.0.0.1:8080/api/tts/status
 ```
 
 Respons status harus menunjukkan bahasa aktif `id-ID` atau `en-US`,
-`runtime.available: true`, 10 suara, dan `selected`. Contoh path cache suara:
-`/var/lib/yurlaps/tts/cache`. Anda boleh menghapus isi cache saat service
-berhenti; aset di `tts/supertonic/` jangan dihapus.
+`runtime.available: true`, 4 suara, `selected`, dan status bank
+(`bank.present`/`bank.total`, `bank_ready`). Contoh path cache nama pembalap:
+`/var/lib/yurlaps/tts/cache`; bank runtime di `/var/lib/yurlaps/tts/bank`.
+Anda boleh menghapus isi cache dan bank runtime saat service berhenti (bank
+akan diisi ulang); aset di `tts/supertonic/` jangan dihapus.
 
 ## Audio dan speaker
 
@@ -320,14 +355,16 @@ mempertahankan `/var/lib/yurlaps`.
   `kiosk.sh` agar flag autoplay aktif.
 - **Supertonic belum terpasang/gagal**: cek `curl /api/tts/status` dan
   `journalctl -u yurlaps.service`; pastikan modul `supertonic` dapat diimpor
-  oleh `/opt/yurlaps/.venv/bin/python` dan ke-17 aset ada di
+  oleh `/opt/yurlaps/.venv/bin/python` dan ke-11 aset ada di
   `/var/lib/yurlaps/tts/supertonic/` serta dapat dibaca user `orangepi`. Ingat
-  fallback hanya suara browser dengan locale sama, dan dukungan ARM64 belum
-  diverifikasi.
+  fallback hanya suara browser dengan locale sama (tanpa suara yang cocok,
+  pengumuman dilewati), dan dukungan ARM64 belum diverifikasi.
 - **Aset atau suara Supertonic tidak ditemukan**: jalankan
   `python3 tools/fetch_tts_assets.py --dest /var/lib/yurlaps/tts/supertonic
   --verify-only` untuk mencocokkan ukuran + SHA-256; pilihan `tts_voice` harus
-  salah satu dari `F1`–`F5`/`M1`–`M5`. Tidak ada unggah suara dari UI.
+  salah satu dari `F1`/`F2`/`M1`/`M2`. Tidak ada unggah suara dari UI. Bila
+  bank belum lengkap, jalankan `tools/build_tts_bank.py` atau biarkan klip
+  diisi malas saat pemakaian.
 - **Decoder tidak terdeteksi**: cek `lsusb`, izin `/dev/bus/usb`, grup
   `plugdev`, dan blacklist DVB-T; untuk decoder LAN cek `zmq_endpoint`,
   `manage_decoder=false`, dan firewall port 5556.
@@ -345,10 +382,11 @@ mempertahankan `/var/lib/yurlaps`.
       pesan error API mengikuti bahasa tanpa campuran; bahasa TTS tetap
       pengaturan terpisah (`id-ID`/`en-US`) dan pengumuman mengikuti bahasa TTS.
 - [ ] Speaker default benar; lima tombol tes suara dan pengumuman TTS terdengar.
-- [ ] Runtime Supertonic tersedia (`runtime.available=true`) dengan 17 aset dan
-      sintesis `id-ID`/`en-US` serta 10 suara, atau fallback suara browser
-      berlocale sama berjalan saat runtime/aset gagal. Status ini belum
-      diverifikasi di ARM64.
+- [ ] Runtime Supertonic tersedia (`runtime.available=true`) dengan 11 aset,
+      sintesis `id-ID`/`en-US` serta 4 suara, dan bank 8 paket siap (atau klip
+      diisi malas tanpa memblokir race); bila runtime/aset/bank gagal, fallback
+      suara browser berlocale sama berjalan dan tanpa locale yang cocok
+      pengumuman dilewati. Status ini belum diverifikasi di ARM64.
 - [ ] Putuskan internet/LAN, reboot: backend, kiosk, timing lokal, simpan
       hasil, regulasi PDF, dan TTS Supertonic (atau fallback browser) tetap
       berjalan; tidak ada error cloud yang menghalangi lomba.

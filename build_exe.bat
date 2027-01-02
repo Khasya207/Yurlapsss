@@ -23,6 +23,8 @@ python tools\verifikasi_file.py
 if errorlevel 1 goto failed
 python tools\fetch_tts_assets.py
 if errorlevel 1 goto failed
+python tools\build_tts_bank.py
+if errorlevel 1 goto failed
 python -m PyInstaller --noconfirm --clean tools\engine.spec
 if errorlevel 1 goto failed
 REM PyInstaller menulis ulang desktop\engine; FFmpeg diunduh sesudahnya.
@@ -34,7 +36,7 @@ if errorlevel 1 goto node_failed
 call npm run dist
 if errorlevel 1 goto node_failed
 popd
-echo Selesai. Installer ada di dist-electron\YurLaps-Setup-2.0.0.exe
+echo Selesai. Installer ada di dist-electron\YurLaps-Setup-2.0.1.exe
 pause
 exit /b 0
 

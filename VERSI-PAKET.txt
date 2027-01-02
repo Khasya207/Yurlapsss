@@ -1,8 +1,8 @@
 PENANDA VERSI PAKET — YurLaps
 =============================
 
-PAKET       : 2.0.0 (Electron)
-DIBUAT      : 2027-01-01
+PAKET       : 2.0.1 (Electron)
+DIBUAT      : 2027-01-02
 PATCH       : decoder-v0.2.1-v4-lite
 
 Kenapa file ini ada?
@@ -13,6 +13,40 @@ akan gagal dengan pesan jelas, bukan error membingungkan di tengah NSIS.
 
 Kalau kamu melihat pesan itu, JANGAN mencari bug di kode:
 unggah ulang zip terbaru dari workspace.
+
+Yang berubah di 2.0.1
+---------------------
+* Bank suara TTS: kalimat pengumuman tetap, kata bilangan, dan angka
+  countdown 0-15 dirender sekali ke bank WAV per versi aset, bahasa, dan
+  suara (8 paket: 4 suara x id-ID/en-US; 480 klip) lalu dipakai ulang.
+  Bank bawaan app/tts_voices/bank dicari lebih dulu, lalu bank runtime
+  _tts_root()/bank; klip yang belum ada diisi malas saat dibutuhkan. Hanya
+  nama pembalap yang disintesis saat pertama dipakai dan disimpan di cache
+  per bank/bahasa/suara/teks. Pemanasan bank berjalan di latar belakang saat
+  aplikasi dimulai tanpa memblokir race.
+* Empat suara Supertonic 3: F1-F2 wanita dan M1-M2 pria, masing-masing
+  mendukung id-ID dan en-US. Konfigurasi lama F3-F5 dimigrasikan ke F1 dan
+  M3-M5 ke M1.
+* Kecepatan bicara (tts_rate 0.7-1.0) tidak lagi masuk ke kunci bank/cache;
+  klip dirender pada 1.0 lalu diregangkan offline dengan nada terjaga (WSOLA)
+  untuk audio overlay dan diputar dengan playbackRate + preservesPitch di
+  browser.
+* Fallback TTS ketat: cadangan suara browser hanya untuk locale yang persis
+  sama; tanpa suara yang cocok pengumuman dilewati (tidak memakai suara
+  beraksen lain). Permintaan Supertonic yang lambat tidak memicu fallback
+  browser lebih awal.
+* Gain decoder dapat diatur lagi 0-49 dB (default 20 dB), menggantikan
+  penguncian 49 dB v2.0.0. Endpoint /api/decoder/gain aktif kembali;
+  /api/settings menerima decoder_gain (alias gain); profil perangkat
+  {enabled, gain}; profil lama dengan -g dimigrasi otomatis. UI Decoder
+  menampilkan slider Gain tuner 0-49 dB dengan konfirmasi, restart decoder
+  terkelola, dan terkunci saat sesi berjalan. Nilai di luar 0-49 ditolak 400.
+* Workflow Windows menjalankan tools/build_tts_bank.py setelah aset
+  Supertonic diunduh, memverifikasi 8 paket bank di bundel, dan tetap
+  memeriksa penanda paket ini. Pesan baru diterjemahkan ke Inggris.
+* Versi 2.0.1 di app/config.py, desktop/package.json, package-lock.json,
+  installer/stintlab.iss, dan dokumen. Skema SQLite tetap 22; kontrak v2.0.0
+  dipertahankan selain perubahan gain/TTS di atas.
 
 Yang berubah di 2.0.0
 ---------------------
@@ -53,7 +87,8 @@ Yang berubah di 2.0.0
   dicatat selama timing dan disimpan di SQLite skema 22 (tabel overlay
   timeline + metadata video). Migrasi dari skema 21 berjalan otomatis.
 * Versi 2.0.0 di app/config.py, desktop/package.json, package-lock.json,
-  installer/stintlab.iss, dan dokumen. Kontrak v1.0.7 dipertahankan.
+  installer/stintlab.iss, dan dokumen. Kontrak v1.0.7 dipertahankan (saat
+  itu termasuk penguncian gain decoder 49 dB, yang diganti di 2.0.1).
 
 Yang berubah di 1.0.7
 ---------------------
@@ -67,7 +102,8 @@ Yang berubah di 1.0.7
   meski semua sesi tersimpan, sampai finalisasi mengisi published_at,
   results_state="final", status completed, dan mengunci koreksi.
 * Gain decoder dikunci 49 dB di backend; kontrol, tampilan, dan endpoint gain
-  dihapus (/api/decoder/gain -> 410; decoder_gain/gain di API -> 400). Noise
+  dihapus (/api/decoder/gain -> 410; decoder_gain/gain di API -> 400).
+  Penguncian ini dibuka kembali di 2.0.1 (gain 0-49 dB dapat diatur). Noise
   decoder tampil realtime dari noise_power; kolom Kekuatan sinyal pada
   Lintasan terakhir memakai RSSI mentah (rssi_dbfs, fallback rssi).
 * Target waktu tidak pernah menghasilkan DNF: starter yang memenuhi minimum
@@ -268,76 +304,94 @@ Yang tetap dari paket sebelumnya
 
 Cara cepat memeriksa zip yang kamu punya
 ----------------------------------------
-  unzip -l yurlaps-2.0.0-full.zip | grep "tools/fetch_ffmpeg.py"
+  unzip -l yurlaps-2.0.1-full.zip | grep "tools/fetch_ffmpeg.py"
       -> harus ADA
 
-  unzip -l yurlaps-2.0.0-full.zip | grep "app/overlay.py"
+  unzip -l yurlaps-2.0.1-full.zip | grep "app/overlay.py"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/live.py | grep "def live_payload"
+  unzip -p yurlaps-2.0.1-full.zip app/live.py | grep "def live_payload"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/config.py | grep 'APP_VERSION = "2.0.0"'
+  unzip -p yurlaps-2.0.1-full.zip app/config.py | grep 'APP_VERSION = "2.0.1"'
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/club.py | grep "SCHEMA_VERSION = 22"
+  unzip -p yurlaps-2.0.1-full.zip app/club.py | grep "SCHEMA_VERSION = 22"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/static/quickrace.html | grep 'id="view-settings"'
+  unzip -p yurlaps-2.0.1-full.zip app/static/quickrace.html | grep 'id="view-settings"'
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/static/quickrace.html | grep 'data-settings-tab="overlay"'
+  unzip -p yurlaps-2.0.1-full.zip app/static/quickrace.html | grep 'data-settings-tab="overlay"'
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/static/overlay-canvas.js | grep "00b140"
+  unzip -p yurlaps-2.0.1-full.zip app/static/overlay-canvas.js | grep "00b140"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip .github/workflows/build-windows.yml | grep "tools/fetch_ffmpeg.py"
+  unzip -p yurlaps-2.0.1-full.zip .github/workflows/build-windows.yml | grep "tools/fetch_ffmpeg.py"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip THIRD-PARTY.md | grep "BtbN/FFmpeg-Builds"
+  unzip -p yurlaps-2.0.1-full.zip THIRD-PARTY.md | grep "BtbN/FFmpeg-Builds"
       -> harus ADA
 
-  unzip -l yurlaps-2.0.0-full.zip | grep "desktop/build/driver.nsh"
+  unzip -l yurlaps-2.0.1-full.zip | grep "desktop/build/driver.nsh"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip desktop/package.json | grep "build/driver.nsh"
+  unzip -p yurlaps-2.0.1-full.zip desktop/package.json | grep "build/driver.nsh"
       -> harus ADA (nsis.include)
 
-  unzip -p yurlaps-2.0.0-full.zip VERSI-PAKET.txt | grep "2.0.0"
+  unzip -p yurlaps-2.0.1-full.zip VERSI-PAKET.txt | grep "2.0.1"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
+  unzip -p yurlaps-2.0.1-full.zip VERSI-PAKET.txt | grep "driver-wdi-simple"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
+  unzip -p yurlaps-2.0.1-full.zip decoder/native/src/rtl.cpp | grep "rtlsdr_get_usb_strings(device"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
+  unzip -p yurlaps-2.0.1-full.zip decoder/NOTICES.txt | grep "libsodium-26.dll"
       -> harus ADA
 
-  unzip -l yurlaps-2.0.0-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
+  unzip -l yurlaps-2.0.1-full.zip | grep "decoder/licenses/librtlsdr-source.tar.gz"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/race.py | grep "def next_tick_delay"
+  unzip -p yurlaps-2.0.1-full.zip app/race.py | grep "def next_tick_delay"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
+  unzip -p yurlaps-2.0.1-full.zip app/static/sounds.js | grep "COUNTDOWN_PREWARM_VALUES"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/tts.py | grep "def sanitize_tts_text"
+  unzip -p yurlaps-2.0.1-full.zip app/tts.py | grep "def sanitize_tts_text"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/events.py | grep "LEGACY_HEAT_MESSAGE"
+  unzip -p yurlaps-2.0.1-full.zip app/events.py | grep "LEGACY_HEAT_MESSAGE"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/config.py | grep "DECODER_GAIN_DB = 49.0"
+  unzip -p yurlaps-2.0.1-full.zip app/config.py | grep "DECODER_GAIN_MAX_DB = 49.0"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip app/race_results.py | grep "def canonical_status"
+  unzip -p yurlaps-2.0.1-full.zip app/config.py | grep "DECODER_GAIN_DEFAULT_DB = 20.0"
       -> harus ADA
 
-  unzip -p yurlaps-2.0.0-full.zip docs/EVENT-SPEC.md | grep "results_state"
+  unzip -p yurlaps-2.0.1-full.zip app/decoder_manager.py | grep "def apply_gain"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.1-full.zip app/tts.py | grep "def bank_version"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.1-full.zip app/tts.py | grep "COUNTDOWN_MAX_CLIP = 15"
+      -> harus ADA
+
+  unzip -l yurlaps-2.0.1-full.zip | grep "tools/build_tts_bank.py"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.1-full.zip .github/workflows/build-windows.yml | grep "tools/build_tts_bank.py"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.1-full.zip app/race_results.py | grep "def canonical_status"
+      -> harus ADA
+
+  unzip -p yurlaps-2.0.1-full.zip docs/EVENT-SPEC.md | grep "results_state"
       -> harus ADA
 
 Kalau salah satu KOSONG, itu paket lama.

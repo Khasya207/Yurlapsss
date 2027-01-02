@@ -14,6 +14,8 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
+from app import tts as app_tts
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -27,6 +29,7 @@ def _load_tool(name):
 
 fetch = _load_tool("fetch_tts_assets.py")
 smoke = _load_tool("smoke_supertonic.py")
+build = _load_tool("build_tts_bank.py")
 
 EXPECTED_ASSETS = {
     "LICENSE": (
@@ -65,18 +68,6 @@ EXPECTED_ASSETS = {
         292423,
         "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6",
     ),
-    "voice_styles/F3.json": (
-        290794,
-        "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab",
-    ),
-    "voice_styles/F4.json": (
-        291808,
-        "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b",
-    ),
-    "voice_styles/F5.json": (
-        291479,
-        "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d",
-    ),
     "voice_styles/M1.json": (
         291748,
         "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
@@ -84,18 +75,6 @@ EXPECTED_ASSETS = {
     "voice_styles/M2.json": (
         292055,
         "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50",
-    ),
-    "voice_styles/M3.json": (
-        290198,
-        "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b",
-    ),
-    "voice_styles/M4.json": (
-        291522,
-        "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303",
-    ),
-    "voice_styles/M5.json": (
-        291469,
-        "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2",
     ),
 }
 
@@ -110,7 +89,10 @@ class TtsAssetPinTests(unittest.TestCase):
         self.assertEqual(fetch.RELEASE_URL, base)
         assets = {item["name"]: item for item in fetch.TTS_ASSETS}
         self.assertEqual(set(assets), set(EXPECTED_ASSETS))
-        self.assertEqual(len(fetch.TTS_ASSETS), 17)
+        self.assertEqual(len(fetch.TTS_ASSETS), 11)
+        self.assertEqual(len(EXPECTED_ASSETS), 11)
+        for retired in ("F3", "F4", "F5", "M3", "M4", "M5"):
+            self.assertNotIn(f"voice_styles/{retired}.json", assets)
         for name, (size, digest) in EXPECTED_ASSETS.items():
             self.assertEqual(assets[name]["size"], size, name)
             self.assertEqual(assets[name]["sha256"], digest, name)
@@ -190,6 +172,7 @@ class TtsAssetPinTests(unittest.TestCase):
         ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         for pattern in ("app/tts_voices/LICENSE", "app/tts_voices/onnx/",
                         "app/tts_voices/voice_styles/",
+                        "app/tts_voices/bank/",
                         "app/tts_voices/**/*.part"):
             self.assertIn(pattern, ignored)
         for old in ("app/tts_voices/*.onnx", "app/tts_voices/*.bin"):
@@ -242,9 +225,16 @@ class TtsPackagingContractTests(unittest.TestCase):
         for name in EXPECTED_ASSETS:
             self.assertIn(f'"{name}"', spec)
         self.assertIn("fetch_tts_assets.py", spec)
+        self.assertIn("tools/build_tts_bank.py", spec)
+        self.assertIn('BANK_DIR = PROJECT / "app" / "tts_voices" / "bank"',
+                      spec)
         self.assertIn('"app" / "tts_voices"', spec)
+        self.assertIn("BANK_DIR.rglob(\"*.wav\")", spec)
         self.assertIn("numpy", spec)  # documented as intentionally not excluded
         self.assertNotIn('"numpy"', spec)
+        for retired in ("F3", "F4", "F5", "M3", "M4", "M5"):
+            self.assertNotIn(f"voice_styles/{retired}.json", spec)
+            self.assertNotIn(f"/{retired}.json", spec)
         for old in ("kokoro_onnx", "espeakng_loader", "phonemizer",
                     "kokoro-v1.0.int8.onnx", "voices-v1.0.bin"):
             self.assertNotIn(old, spec)
@@ -253,23 +243,32 @@ class TtsPackagingContractTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
             encoding="utf-8")
         self.assertIn("DECODER_RELEASE_TAG: decoder-v0.2.1", workflow)
+        self.assertIn("Yang berubah di 2.0.1", workflow)
         fetch_at = workflow.index("python tools/fetch_tts_assets.py")
+        bank_at = workflow.index("python tools/build_tts_bank.py\n")
         pyinstaller_at = workflow.index(
             "pyinstaller --noconfirm --clean tools/engine.spec")
-        self.assertLess(fetch_at, pyinstaller_at)
+        self.assertLess(fetch_at, bank_at)
+        self.assertLess(bank_at, pyinstaller_at)
         self.assertLess(
             workflow.index("Uji sintesis Supertonic TTS di mesin"),
             workflow.index("Uji mesin mengirim port"))
         for marker in (
-            "onnx\\vector_estimator.onnx", "voice_styles\\F1.json",
-            "voice_styles\\M5.json", "onnxruntime", "supertonic-.*\\.dist-info",
+            "onnx\\vector_estimator.onnx",
+            "voice_styles\\F1.json", "voice_styles\\F2.json",
+            "voice_styles\\M1.json", "voice_styles\\M2.json",
+            "onnxruntime", "supertonic-.*\\.dist-info",
             "tools/smoke_supertonic.py --engine desktop/engine/YurLapsEngine.exe",
+            "tools/build_tts_bank.py --verify-only --dest "
+            "desktop/engine/_internal/app/tts_voices/bank",
             "app/static/auth.js", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
             "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_BASE_URL",
             "YURLAPS_RELEASE_DIR: dist-electron",
             "node tools/publish_release.mjs", "publish_release == true",
         ):
             self.assertIn(marker, workflow)
+        for retired in ("F3", "F4", "F5", "M3", "M4", "M5"):
+            self.assertNotIn(f"voice_styles\\{retired}.json", workflow)
         for old in ("smoke_kokoro.py", "kokoro-v1.0.int8.onnx",
                     "voices-v1.0.bin", "espeak-ng.dll", "en_dict"):
             self.assertNotIn(old, workflow)
@@ -288,17 +287,34 @@ class TtsPackagingContractTests(unittest.TestCase):
             "292046",
             "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
             "tools/fetch_tts_assets.py",
+            "tools/build_tts_bank.py",
             "--verify-only",
             "tools/smoke_supertonic.py",
             "supertonic==1.3.1",
             "onnxruntime==1.21.1",
             "YURLAPS_TTS_TRACE",
+            "YURLAPS_TTS_WARMUP_SYNC",
+            "tts-warmup",
             "BigScience Open RAIL-M",
             "YURLAPS_TTS_ASSETS",
+            "bank_version()",
+            "supertonic-3-",
+            "bank/<versi>/<bahasa>/<suara>/phrase/<kunci>.wav",
+            "`word/<token>.wav`",
+            "`countdown/<n>.wav`",
+            "app/tts_voices/bank/",
+            "kecepatan normal (`1.0`)",
+            "8 paket",
+            "/api/tts/assemble",
+            "F3`–`F5",
+            "M3`–`M5",
         ):
             self.assertIn(marker, readme)
         for name in EXPECTED_ASSETS:
             self.assertIn(f"`{name}`", readme)
+        for retired in ("F3", "F4", "F5", "M3", "M4", "M5"):
+            self.assertNotIn(f"| `{retired}` |", readme)
+        self.assertNotIn("10 suara", readme)
         for old in ("Kokoro", "GPLv3", "kokoro-onnx"):
             self.assertNotIn(old, readme)
 
@@ -313,12 +329,22 @@ class SmokeHelperTests(unittest.TestCase):
         self.assertIsNone(smoke.parse_ready("{broken"))
 
     def test_smoke_cases_cover_indonesian_and_english_voices(self):
-        self.assertEqual(smoke.VOICE_IDS,
-                         ("F1", "F2", "F3", "F4", "F5",
-                          "M1", "M2", "M3", "M4", "M5"))
+        self.assertEqual(smoke.VOICE_IDS, ("F1", "F2", "M1", "M2"))
         self.assertEqual([(voice, language)
                           for voice, language, _text in smoke.SYNTH_CASES],
                          [("M1", "id-ID"), ("F1", "en-US")])
+        self.assertEqual(smoke.ASSEMBLE_CASES, (
+            ("M1", "id-ID", [{"kind": "phrase", "key": "sound_test"}]),
+            ("F1", "en-US", [{"kind": "phrase", "key": "lap"},
+                             {"kind": "number", "value": 2}]),
+        ))
+        for voice, language, parts in smoke.ASSEMBLE_CASES:
+            self.assertIn(voice, smoke.VOICE_IDS)
+            self.assertIn(language, ("id-ID", "en-US"))
+            self.assertTrue(parts)
+            for part in parts:
+                self.assertIsInstance(part, dict)
+                self.assertIn("kind", part)
 
     def test_is_wav_and_wav_format_accept_real_riff(self):
         buffer = io.BytesIO()
@@ -412,6 +438,213 @@ class SmokeHelperTests(unittest.TestCase):
         self.assertIn("GET /api/tts/status", message)
         self.assertIn("gagal", message)
         self.assertIn("refused", message)
+
+
+def _bank_wav(frames=120, rate=44100, value=1000):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(rate)
+        stream.writeframes(b"".join(
+            int(value).to_bytes(2, "little", signed=True)
+            for _ in range(frames)))
+    return buffer.getvalue()
+
+
+class BuildTtsBankTests(unittest.TestCase):
+    def test_target_path_and_selection_normalize_legacy_inputs(self):
+        dest = Path("/tmp/bank")
+        self.assertEqual(
+            build.target_path(app_tts, dest, "phrase", "lap", "id-ID", "M1",
+                              version="rev1"),
+            dest / "rev1" / "id-ID" / "M1" / "phrase" / "lap.wav")
+        self.assertEqual(
+            build.target_path(app_tts, dest, "word", "dua", "id-ID", "M1"),
+            dest / app_tts.bank_version() / "id-ID" / "M1" / "word" / "dua.wav")
+        self.assertEqual(build._selected_languages(app_tts, None),
+                         ["id-ID", "en-US"])
+        self.assertEqual(
+            build._selected_languages(app_tts, ["en", "id", "en-US"]),
+            ["en-US", "id-ID"])
+        self.assertEqual(build._selected_voices(app_tts, None),
+                         ["F1", "F2", "M1", "M2"])
+        self.assertEqual(
+            build._selected_voices(app_tts, ["M5", "F4", "m1"]),
+            ["M1", "F1"])
+
+    def test_build_bank_writes_all_eight_packs_in_versioned_layout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bank"
+            calls = []
+
+            def render(kind, key, text):
+                calls.append((kind, key, text))
+                return _bank_wav()
+
+            summary = build.build_bank(app_tts, dest, render=render,
+                                       log=lambda _message: None)
+            version = app_tts.bank_version()
+            self.assertEqual(summary, {
+                "written": 480, "skipped": 0, "checked": 480,
+                "version": version, "errors": []})
+            self.assertEqual(len(calls), 480)
+            files = list((dest / version).rglob("*.wav"))
+            self.assertEqual(len(files), 480)
+            for language in ("id-ID", "en-US"):
+                clips = app_tts.static_bank_clips(language)
+                self.assertEqual(len(clips), 54 if language == "id-ID" else 66)
+                for voice in ("F1", "F2", "M1", "M2"):
+                    for kind, key, _text in clips:
+                        path = build.target_path(app_tts, dest, kind, key,
+                                                 language, voice)
+                        self.assertEqual(
+                            path, dest / version / language / voice / kind
+                            / f"{key}.wav")
+                        self.assertTrue(path.is_file(), path)
+                        self.assertEqual(path.read_bytes(), _bank_wav())
+            word_calls = [call for call in calls if call[0] == "word"]
+            self.assertEqual(len(word_calls),
+                             4 * (len(app_tts.NUMBER_WORDS["id-ID"])
+                                  + len(app_tts.NUMBER_WORDS["en-US"])))
+            self.assertEqual({call[2] for call in word_calls},
+                             set(app_tts.NUMBER_WORDS["id-ID"])
+                             | set(app_tts.NUMBER_WORDS["en-US"]))
+            self.assertTrue(all(call[1] == call[2] for call in word_calls))
+            report = build.verify_bank(app_tts, dest)
+            self.assertEqual(report["checked"], 480)
+            self.assertEqual(report["errors"], [])
+            self.assertEqual(report["version"], version)
+            verified = build.build_bank(app_tts, dest, verify_only=True,
+                                        log=lambda _message: None)
+            self.assertEqual(verified["written"], 0)
+            self.assertEqual(verified["skipped"], 480)
+            self.assertEqual(verified["checked"], 480)
+            self.assertEqual(verified["errors"], [])
+
+    def test_build_bank_incremental_force_and_corrupt_rebuild(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bank"
+            calls = []
+
+            def render(kind, key, text):
+                calls.append((kind, key, text))
+                return _bank_wav()
+
+            first = build.build_bank(app_tts, dest, languages=["id-ID"],
+                                     voices=["M5"], render=render,
+                                     log=lambda _message: None)
+            self.assertEqual((first["written"], first["skipped"],
+                              first["checked"]), (54, 0, 54))
+            self.assertEqual(len(calls), 54)
+            target = build.target_path(app_tts, dest, "phrase", "lap",
+                                       "id-ID", "M1")
+            self.assertTrue(target.is_file())
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+            again = build.build_bank(app_tts, dest, languages=["id-ID"],
+                                     voices=["M1"], render=render,
+                                     log=lambda _message: None)
+            self.assertEqual((again["written"], again["skipped"],
+                              again["checked"]), (0, 54, 54))
+            self.assertEqual(len(calls), 54)
+
+            # Corrupt or missing clip is re-rendered, valid ones are skipped.
+            target.write_bytes(b"corrupt")
+            (build.target_path(app_tts, dest, "word", "dua", "id-ID", "M1")
+             ).unlink()
+            partial = build.build_bank(app_tts, dest, languages=["id-ID"],
+                                       voices=["M1"], render=render,
+                                       log=lambda _message: None)
+            self.assertEqual((partial["written"], partial["skipped"],
+                              partial["checked"]), (2, 52, 54))
+            self.assertEqual(len(calls), 56)
+            self.assertEqual(target.read_bytes(), _bank_wav())
+
+            forced = build.build_bank(app_tts, dest, languages=["id-ID"],
+                                      voices=["M1"], render=render,
+                                      force=True,
+                                      log=lambda _message: None)
+            self.assertEqual((forced["written"], forced["skipped"],
+                              forced["checked"]), (54, 0, 54))
+            self.assertEqual(len(calls), 110)
+
+    def test_verify_only_cli_reports_missing_and_complete_banks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bank"
+            report = build.verify_bank(app_tts, dest, ["id-ID"], ["M1"])
+            self.assertEqual(report["checked"], 54)
+            self.assertEqual(len(report["errors"]), 54)
+            self.assertIn("tidak ada", report["errors"][0])
+            with self.assertRaisesRegex(RuntimeError,
+                                        "Bank TTS tidak lengkap"):
+                build.build_bank(app_tts, dest, languages=["id-ID"],
+                                 voices=["M1"], verify_only=True,
+                                 log=lambda _message: None)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = build.main(["--dest", str(dest), "--verify-only"])
+            self.assertEqual(code, 1)
+            self.assertIn("GAGAL", err.getvalue())
+            self.assertIn("Bank TTS tidak lengkap", err.getvalue())
+
+            build.build_bank(app_tts, dest, render=lambda kind, key, text:
+                             _bank_wav(), log=lambda _message: None)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = build.main(["--dest", str(dest), "--verify-only"])
+            self.assertEqual(code, 0)
+            self.assertIn("OK: 480 klip bank valid", out.getvalue())
+            self.assertIn(app_tts.bank_version(), out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = build.main(["--dest", str(dest), "--verify-only",
+                                   "--language", "id", "--voice", "M5"])
+            self.assertEqual(code, 0)
+            self.assertIn("OK: 54 klip bank valid", out.getvalue())
+
+    def test_build_bank_rejects_invalid_render_and_missing_runtime(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bank"
+            with self.assertRaisesRegex(RuntimeError,
+                                        "tidak menghasilkan WAV valid"):
+                build.build_bank(
+                    app_tts, dest, languages=["en-US"], voices=["F2"],
+                    render=lambda kind, key, text: b"broken",
+                    log=lambda _message: None)
+            self.assertFalse(list(dest.rglob("*.wav"))
+                             if dest.exists() else [])
+            with self.assertRaises(app_tts.TTSError):
+                build.build_bank(app_tts, dest, languages=["fr-FR"],
+                                 render=lambda kind, key, text: _bank_wav(),
+                                 log=lambda _message: None)
+            with self.assertRaises(app_tts.TTSError):
+                build.build_bank(app_tts, dest, voices=["M9"],
+                                 render=lambda kind, key, text: _bank_wav(),
+                                 log=lambda _message: None)
+            with patch.object(app_tts, "runtime_info",
+                              return_value={"available": False,
+                                            "detail":
+                                            "Mesin Supertonic belum terpasang"}):
+                with self.assertRaisesRegex(
+                        RuntimeError,
+                        "Supertonic belum tersedia: "
+                        "Mesin Supertonic belum terpasang"):
+                    build._default_render(app_tts, "id-ID", "M1")
+
+    def test_boundary_wav_with_two_different_voices_produce_distinct_dirs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bank"
+            build.build_bank(app_tts, dest, languages=["en"], voices=["F2"],
+                             render=lambda kind, key, text: _bank_wav(),
+                             log=lambda _message: None)
+            version = app_tts.bank_version()
+            self.assertTrue((dest / version / "en-US" / "F2").is_dir())
+            self.assertFalse((dest / version / "id-ID").exists())
+            self.assertFalse((dest / version / "en-US" / "M1").exists())
+            self.assertEqual(
+                len(list((dest / version / "en-US" / "F2").rglob("*.wav"))),
+                66)
 
 
 if __name__ == "__main__":

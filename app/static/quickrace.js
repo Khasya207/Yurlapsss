@@ -1893,6 +1893,8 @@ let driverBusy = false;
 let driverDevice = null;
 let driverNotice = '';
 let decoderListMarkup = null;
+let gainSibuk = false;
+let gainTersimpan = null;
 function renderDriver(device){
   const card = $('driverCard');
   if(!card) return;
@@ -1977,6 +1979,7 @@ async function segarkanDecoder(){
       const description = device.problem || (device.active ? 'Aktif otomatis saat tersambung' : 'Terdeteksi, belum aktif');
       return `<div style="display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #e8edf2;flex-wrap:wrap">
         <div style="flex:1;min-width:180px"><b class="mono">${esc(serial || 'ID belum terbaca')}</b><small style="display:block;color:#64748b">YurLaps Decoder · ${esc(description)}</small></div>
+        <span class="note">Gain ${Number(device.gain ?? 20).toFixed(1)} dB</span>
         <button type="button" class="btn sm ${device.active ? '' : 'primary'}" data-dec-serial="${esc(serial)}" data-dec-enabled="${device.active ? 'false' : 'true'}" ${(!device.selectable && !device.active) || sedangJalan() ? 'disabled' : ''}>${device.active ? 'Nonaktifkan' : 'Aktifkan decoder'}</button>
       </div>`;
     }).join('') : '<div class="note">Belum ada YurLaps Decoder terdeteksi.</div>';
@@ -2007,6 +2010,14 @@ async function segarkanDecoder(){
       decoderNoise = null;
     }
     renderDecoderNoise();
+    const g = Math.max(0, Math.min(49, Number(d.gain ?? 20)));
+    $('decGain').textContent = g.toFixed(1) + ' dB';
+    gainTersimpan = g;
+    if(document.activeElement !== $('gainRange') && !gainSibuk){
+      $('gainRange').value = g;
+      $('gainVal').textContent = g.toFixed(1) + ' dB';
+    }
+    $('gainRange').disabled = sedangJalan() || !d.selected_serial;
     $('btnDecStart').disabled = sedangJalan() || !d.selected_serial;
     const passes = allPasses.slice().reverse();
     $('decLogN').textContent = passes.length + ' terakhir';
@@ -2073,6 +2084,56 @@ $('btnDriverCheck').onclick = async () => {
     await segarkanDecoder();
   }
 };
+/* Gain: geser = angka di layar; lepas = konfirmasi lalu simpan (0–49 dB).
+   Tanpa debounce: satu gerakan = satu konfirmasi. */
+$('gainRange').oninput = e => {
+  $('gainVal').textContent = Number(e.target.value).toFixed(1) + ' dB';
+  if(gainTersimpan == null || Number(e.target.value) !== Number(gainTersimpan)){
+    $('gainStatus').textContent = 'belum disimpan';
+  }
+};
+$('gainRange').onchange = async e => {
+  const nilai = Math.max(0, Math.min(49, Number(e.target.value)));
+  if(gainSibuk) return;
+  if(gainTersimpan != null && nilai === Number(gainTersimpan)){
+    if(!$('gainStatus').textContent.startsWith('disimpan')){
+      $('gainStatus').textContent = 'tidak berubah';
+    }
+    return;
+  }
+  if(sedangJalan()){
+    toast('Sesi sedang berjalan — gain tidak diubah. Selesaikan sesi dulu.');
+    if(gainTersimpan != null){
+      $('gainRange').value = gainTersimpan;
+      $('gainVal').textContent = Number(gainTersimpan).toFixed(1) + ' dB';
+    }
+    $('gainStatus').textContent = 'tidak diubah saat sesi berjalan';
+    return;
+  }
+  const ya = await uiConfirm('Ubah gain ke ' + nilai.toFixed(1) + ' dB?\n\n'
+    + 'YurLaps Decoder akan dijalankan ulang dengan gain baru. '
+    + 'Sebaiknya lakukan saat tidak ada pembalap di lintasan.', {
+      title:'Ubah gain decoder?', okLabel:'Ubah gain'
+    });
+  if(!ya){ segarkanDecoder(); return; }
+  gainSibuk = true;
+  $('gainStatus').textContent = 'menyimpan…';
+  try{
+    const r = await api('/api/decoder/gain', { gain: nilai });
+    gainTersimpan = Number(r.gain == null ? nilai : r.gain);
+    $('gainStatus').textContent = r.restarted
+      ? 'disimpan · decoder dijalankan ulang'
+      : 'disimpan · decoder tidak sedang dikelola YurLaps';
+    toast(r.message || ('Gain ' + nilai.toFixed(1) + ' dB disimpan'));
+  }catch(err){
+    $('gainStatus').textContent = 'gagal disimpan';
+    gagal(err);
+  }finally{
+    gainSibuk = false;
+  }
+  setTimeout(segarkanDecoder, 1200);
+};
+
 $('btnDecStart').onclick = async () => {
   try{
     await api('/api/decoder/restart', {});

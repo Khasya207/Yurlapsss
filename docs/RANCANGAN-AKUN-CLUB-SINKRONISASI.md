@@ -891,25 +891,30 @@ angka antrean yang benar (`DATA.ringkasan`, bukan `DATA.club.ringkasan`).
 
 Tangkapan layar tambahan: `app-qr-11-log-luar.png` (transponder di luar peserta).
 
-### 14.9 Gain decoder dikunci 49 dB
+### 14.9 Gain decoder 0–49 dB (dapat diatur sejak 2.0.1)
 
-Gain = penguatan tuner (dB), bukan pengaturan balapan dan bukan kontrol
-operator. YurLaps selalu menjalankan decoder dengan gain tetap **49 dB**
-(`DECODER_GAIN_DB = 49.0` di `app/config.py`; argumen `-g` disusun oleh
-`Config.effective_decoder_args()`).
+Gain = penguatan tuner (dB), default **20 dB**, rentang **0–49 dB**
+(`DECODER_GAIN_MIN_DB`, `DECODER_GAIN_MAX_DB`, `DECODER_GAIN_DEFAULT_DB` dan
+`clamp_decoder_gain()` di `app/config.py`; argumen `-g` disusun oleh
+`Config.effective_decoder_args()`). Penguncian 49 dB dari v2.0.0 sudah
+digantikan.
 
 Aturan:
 
-- Tidak ada slider, field, tampilan, atau endpoint pengaturan gain di UI
-  maupun API. `POST /api/decoder/gain` ditolak `410`, dan payload
-  `decoder_gain`/`gain` ke `/api/settings` atau `/api/decoder/select` ditolak
-  `400` dengan pesan bahwa gain dikunci 49 dB.
-- `Config.load()` menormalkan config lama yang masih menyimpan gain ke nilai
-  kunci, sehingga berkas lama tidak memengaruhi decoder.
-- Menu **Decoder** hanya menampilkan status penerima, Kualitas sinyal, Noise
+- UI Decoder menampilkan kartu **Gain penerima** dengan slider **Gain tuner**
+  0–49 dB (langkah 0,1), nilai saat ini, dan status. Melepas slider meminta
+  konfirmasi sebelum menyimpan; setelah disetujui, frontend memanggil
+  `POST /api/decoder/gain`. Saat sesi berjalan slider dinonaktifkan dan
+  endpoint mengembalikan `409`.
+- `POST /api/decoder/gain` memvalidasi angka 0–49 dB (`400` di luar rentang),
+  menyimpan `decoder_gain` dan profil perangkat `{enabled, gain}`, lalu
+  menjalankan ulang decoder terkelola dengan `-g` baru. `/api/settings`
+  menerima `decoder_gain` (alias `gain`), dan `/api/decoder/select` menerima
+  `gain`/`decoder_gain` sambil mempertahankan profil bila tidak dikirim.
+- `Config.load()` memigrasikan profil lama yang menyimpan `-g` ke
+  `decoder_gain`/profil perangkat, menjepit nilai ke 0–49, membuang profil
+  tidak valid, dan menyimpan hasilnya.
+- Menu **Decoder** tetap menampilkan status penerima, Kualitas sinyal, Noise
   decoder realtime (dari `noise_power`), Passing diterima, dan tabel Lintasan
   terakhir dengan kolom **Kekuatan sinyal** (RSSI mentah, fallback `—`).
-  Bagian `Detail teknis decoder` sudah dihapus.
-
-Tangkapan layar `app-qr-14-gain.png` adalah arsip tampilan lama; slider gain
-sudah tidak ada di aplikasi.
+  Bagian `Detail teknis decoder` tetap dihapus.

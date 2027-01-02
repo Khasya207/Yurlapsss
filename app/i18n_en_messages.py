@@ -542,8 +542,28 @@ EXACT = {
     "Flyer hanya dapat diunggah di komputer YurLaps":
         "Flyers can only be uploaded on the YurLaps computer",
     "Flyer harus JPG, PNG, atau WebP": "The flyer must be JPG, PNG, or WebP",
-    "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.":
-        "Decoder gain is locked at 49 dB and cannot be changed.",
+    "Selesaikan sesi sebelum mengubah gain atau restart decoder.":
+        "Finish the session before changing gain or restarting the decoder.",
+    "Gain harus berupa angka (0–49 dB).":
+        "Gain must be a number (0–49 dB).",
+    "Gain harus 0–49 dB.": "Gain must be between 0 and 49 dB.",
+    "gain harus berupa angka (0–49 dB)":
+        "gain must be a number (0–49 dB)",
+    "Gain disimpan (supervisor decoder tidak aktif).":
+        "Gain saved (the decoder supervisor is not active).",
+    "Gain penerima": "Receiver gain",
+    "Gain tuner": "Tuner gain",
+    "dibaca dari pengaturan": "read from settings",
+    "gagal disimpan": "failed to save",
+    "Sesi sedang berjalan — gain tidak diubah. Selesaikan sesi dulu.":
+        "A session is running — gain was not changed. Finish the session first.",
+    "Ubah gain decoder?": "Change decoder gain?",
+    "Ubah gain": "Change gain",
+    "disimpan · decoder dijalankan ulang": "saved · decoder restarted",
+    "disimpan · decoder tidak sedang dikelola YurLaps":
+        "saved · decoder is not managed by YurLaps",
+    "Menjadwalkan pemanasan TTS di latar belakang":
+        "Scheduling TTS warmup in the background",
     "Gunakan menu Pembaruan aplikasi Electron":
         "Use the Electron application update menu",
     "Hanya tamu lokal yang dapat dihapus": "Only local guests can be deleted",
@@ -1321,6 +1341,10 @@ EXACT = {
     'Supertonic gagal membuat suara': 'Supertonic failed to generate speech',
     'Supertonic siap · 1 suara': 'Supertonic ready · 1 voice',
     'Supertonic siap · 2 suara': 'Supertonic ready · 2 voices',
+    'Supertonic siap · 4 suara · bank siap':
+        'Supertonic ready · 4 voices · bank ready',
+    'Supertonic siap · 4 suara · bank belum siap':
+        'Supertonic ready · 4 voices · bank not ready',
     'Belum ada suara Supertonic': 'No Supertonic voices yet',
     'Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan Inggris (en-US)': 'TTS language only supports Indonesian (id-ID) and English (en-US)',
     'Suara Supertonic tidak ditemukan': 'Supertonic voice not found',
@@ -1397,10 +1421,10 @@ EXACT = {
         'Sound uses the active device output, including Bluetooth speakers. '
         'If you open it in a browser, press one of the sound test buttons '
         'once to enable audio.',
-    'Katalog suara bawaan: 10 suara Supertonic 3 (F1–F5 wanita, M1–M5 pria). '
+    'Katalog suara bawaan: 4 suara Supertonic 3 (F1–F2 wanita, M1–M2 pria). '
     'Pengujian TTS ada di kartu Bahasa & Audio di atas.':
-        'Built-in voice catalog: 10 Supertonic 3 voices (F1–F5 female, '
-        'M1–M5 male). TTS tests are in the Language & Audio card above.',
+        'Built-in voice catalog: 4 Supertonic 3 voices (F1–F2 female, '
+        'M1–M2 male). TTS tests are in the Language & Audio card above.',
 
     # Event per-driver lap and statistics detail.
     'Lihat lap dan statistik': 'View laps and statistics',

@@ -10,10 +10,12 @@ Langkah:
 2. Baca baris JSON ``ready`` (host, port, token opsional).
 3. Jika token ada, tukar lewat ``POST /api/session`` memakai cookie jar.
 4. ``GET /api/tts/status`` harus melaporkan Supertonic siap dipakai dengan
-   10 suara bawaan (``F1``–``F5``, ``M1``–``M5``).
+   4 suara bawaan (``F1``, ``F2``, ``M1``, ``M2``) dan bank pengumuman siap.
 5. ``POST /api/tts/synthesize`` harus mengembalikan WAV RIFF valid untuk
    Indonesia (``M1``/``id-ID``) dan Inggris (``F1``/``en-US``).
-6. Tutup stdin agar mesin berhenti rapi.
+6. ``POST /api/tts/assemble`` harus mengembalikan WAV dari bank pra-render
+   untuk Indonesia dan Inggris.
+7. Tutup stdin agar mesin berhenti rapi.
 
 Uji ini menyalakan ``YURLAPS_TTS_TRACE=1`` pada mesin dan mencetak progres
 bertimestamp ke stdout/stderr (termasuk stderr mesin secara langsung) agar
@@ -48,10 +50,15 @@ except Exception:
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENGINE = ROOT / "desktop" / "engine" / "YurLapsEngine.exe"
 DEFAULT_PYTHON_ENGINE = ROOT / "desktop" / "engine" / "YurLapsEngine"
-VOICE_IDS = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
+VOICE_IDS = ("F1", "F2", "M1", "M2")
 SYNTH_CASES = (
     ("M1", "id-ID", "Halo, ini tes suara Supertonic YurLaps."),
     ("F1", "en-US", "Hello, this is the Supertonic sound test for YurLaps."),
+)
+ASSEMBLE_CASES = (
+    ("M1", "id-ID", [{"kind": "phrase", "key": "sound_test"}]),
+    ("F1", "en-US", [{"kind": "phrase", "key": "lap"},
+                     {"kind": "number", "value": 2}]),
 )
 SESSION_TIMEOUT = 30.0
 STATUS_TIMEOUT = 30.0
@@ -305,8 +312,16 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
                 raise RuntimeError(
                     "Urutan suara Supertonic tidak sesuai: "
                     + json.dumps(voice_ids))
+            bank = info.get("bank") if isinstance(info, dict) else None
+            if not isinstance(bank, dict) or not bank.get("ready"):
+                raise RuntimeError(
+                    "Bank pengumuman Supertonic belum siap: "
+                    + json.dumps(bank))
+            if not info.get("bank_version"):
+                raise RuntimeError(
+                    "Status TTS tidak memuat bank_version: " + json.dumps(info))
             _log("OK: /api/tts/status melaporkan Supertonic siap dipakai "
-                 f"dengan {len(voices)} suara")
+                 f"dengan {len(voices)} suara dan bank siap")
 
             for voice, language, text in SYNTH_CASES:
                 _log(f"POST /api/tts/synthesize {language}/{voice} "
@@ -330,6 +345,30 @@ def run_smoke(engine=None, python=None, timeout=90.0) -> None:
                         f"format WAV {language}/{voice} tidak sesuai "
                         f"(mono 16-bit 44100 Hz): {params}")
                 _log(f"OK: /api/tts/synthesize {language}/{voice} "
+                     f"mengembalikan WAV {len(wav)} bytes, {params[3]} frame "
+                     f"({headers.get('Content-Type', '')})")
+
+            for voice, language, parts in ASSEMBLE_CASES:
+                _log(f"POST /api/tts/assemble {language}/{voice}")
+                status, headers, wav = _http(
+                    opener, base + "/api/tts/assemble", method="POST",
+                    payload={"parts": parts, "language": language,
+                             "voice": voice}, timeout=SYNTH_TIMEOUT)
+                if status != 200:
+                    raise RuntimeError(
+                        f"/api/tts/assemble ({language}/{voice}) -> "
+                        f"HTTP {status}")
+                if not is_wav(wav):
+                    raise RuntimeError(
+                        f"asembling {language}/{voice} tidak mengembalikan WAV "
+                        f"valid ({len(wav)} bytes, awal {wav[:16]!r})")
+                params = wav_format(wav)
+                if (params is None or params[0] != 1 or params[1] != 2
+                        or params[2] != 44100 or params[3] <= 0):
+                    raise RuntimeError(
+                        f"format WAV hasil asembling {language}/{voice} tidak "
+                        f"sesuai (mono 16-bit 44100 Hz): {params}")
+                _log(f"OK: /api/tts/assemble {language}/{voice} "
                      f"mengembalikan WAV {len(wav)} bytes, {params[3]} frame "
                      f"({headers.get('Content-Type', '')})")
         except Exception:

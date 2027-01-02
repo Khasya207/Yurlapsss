@@ -212,8 +212,66 @@ def _eq(value: Any) -> Optional[float]:
     return out if math.isfinite(out) else None
 
 
+def _numeric_part_value(value: Any) -> Optional[float]:
+    number = _eq(value)
+    if number is None or isinstance(value, bool):
+        return None
+    if number == int(number):
+        return int(number)
+    return number
+
+
+# Structured parts mirror app/static/sounds.js and /api/tts/assemble:
+# fixed phrases/number words/countdown/remaining/time come from the bank;
+# only driver names (``name``) are synthesized at runtime.
+def _name_part(text: Any) -> dict:
+    return {"kind": "name", "text": str(text or "").strip()}
+
+
+def _phrase_part(key: str) -> dict:
+    return {"kind": "phrase", "key": key}
+
+
+def _number_part(value: Any, language: str) -> dict:
+    number = _numeric_part_value(value)
+    if number is None:
+        return {"kind": "text", "text": spell_number(value, language)}
+    return {"kind": "number", "value": number}
+
+
+def _time_part(lap_ms: Any) -> dict:
+    number = _eq(lap_ms)
+    if number is None:
+        return {"kind": "text", "text": time_words(lap_ms)}
+    return {"kind": "time", "value": number}
+
+
+def _remaining_part(threshold: Any, language: str) -> dict:
+    number = _eq(threshold)
+    if number is None:
+        return {"kind": "text", "text": remaining_words(threshold, language)}
+    return {"kind": "remaining", "value": number}
+
+
+def _countdown_part(value: Any, language: str) -> dict:
+    number = _numeric_part_value(value)
+    if number is None:
+        return {"kind": "text", "text": countdown_words(value, language)}
+    return {"kind": "countdown", "value": number}
+
+
+def _position_parts(name: str, position: Any, language: str) -> list[dict]:
+    return [_name_part(name), _phrase_part("position"),
+            _number_part(position, language)]
+
+
+def _best_lap_parts(name: str, lap_ms: Any) -> list[dict]:
+    return [_name_part(name), _phrase_part("best_lap"),
+            _time_part(lap_ms), _phrase_part("seconds")]
+
+
 def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
-    """Return ordered cues ``{t_ms, text, event}`` for one race timeline."""
+    """Return ordered cues ``{t_ms, text, kind, parts}`` for one timeline."""
     if not isinstance(timeline, dict):
         return []
     cfg = timeline.get("cfg") if isinstance(timeline.get("cfg"), dict) else {}
@@ -245,7 +303,8 @@ def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
     cues: list[dict] = []
     pending_best: Optional[dict] = None
 
-    def add(t_ms: Any, text: str, kind: str = "") -> None:
+    def add(t_ms: Any, text: str, kind: str = "",
+            parts: Optional[list[dict]] = None) -> None:
         text = str(text or "").strip()
         if not text:
             return
@@ -253,7 +312,9 @@ def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
             t = max(0, int(t_ms))
         except (TypeError, ValueError):
             t = 0
-        cues.append({"t_ms": t, "text": text, "kind": kind})
+        if not parts:
+            parts = [{"kind": "text", "text": text}]
+        cues.append({"t_ms": t, "text": text, "kind": kind, "parts": parts})
 
     for item in events:
         event = item["event"]
@@ -263,35 +324,42 @@ def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
             item_t = 0
         kind = str(event.get("kind") or "")
         name = _name(event)
-        pos_val = _eq(event.get("position"))
         if kind == "countdown":
             if _on(sound.get("sound_countdown")):
-                add(item_t, countdown_words(event.get("value"), language), kind)
+                add(item_t, countdown_words(event.get("value"), language), kind,
+                    [_countdown_part(event.get("value"), language)])
         elif kind == "stagger_call":
             if _on(sound.get("announce_driver")) and name:
-                add(item_t, name, kind)
+                add(item_t, name, kind, [_name_part(name)])
         elif kind == "driver_passing":
             if event.get("origin"):
                 if staggered and stagger_mode != "auto":
-                    add(item_t, name, kind)
+                    add(item_t, name, kind, [_name_part(name)])
                 continue
             if not name or event.get("finished") or event.get("last_lap"):
                 continue
-            parts: list[str] = []
+            texts: list[str] = []
+            parts: list[dict] = [_name_part(name)]
             if event.get("position") and position_mode == "passing" and live_position:
-                parts.append(("position " if english else "posisi ")
+                texts.append(("position " if english else "posisi ")
                              + spell_number(event.get("position"), language))
+                parts += [_phrase_part("position"),
+                          _number_part(event.get("position"), language)]
             if _on(sound.get("announce_lap")) and event.get("lap") is not None:
-                parts.append("lap " + spell_number(event.get("lap"), language))
-            if parts:
-                add(item_t, name + " " + " ".join(parts), kind)
+                texts.append("lap " + spell_number(event.get("lap"), language))
+                parts += [_phrase_part("lap"),
+                          _number_part(event.get("lap"), language)]
+            if texts:
+                add(item_t, name + " " + " ".join(texts), kind, parts)
         elif kind == "position_change":
             if live_position and position_mode == "changed" and name:
-                add(item_t, position_phrase(name, event.get("position"), language), kind)
+                add(item_t, position_phrase(name, event.get("position"), language), kind,
+                    _position_parts(name, event.get("position"), language))
         elif kind == "best_lap":
             if best_mode == "immediate":
                 if name:
-                    add(item_t, best_lap_text(name, event.get("lap_ms"), language), kind)
+                    add(item_t, best_lap_text(name, event.get("lap_ms"), language), kind,
+                        _best_lap_parts(name, event.get("lap_ms")))
             elif best_mode == "interval":
                 pending_best = event
         elif kind == "lap":
@@ -303,18 +371,26 @@ def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
                     and global_lap % best_every == 0:
                 pname = _name(pending_best)
                 if pname:
-                    add(item_t, best_lap_text(pname, pending_best.get("lap_ms"), language), kind)
+                    add(item_t, best_lap_text(pname, pending_best.get("lap_ms"), language), kind,
+                        _best_lap_parts(pname, pending_best.get("lap_ms")))
                 pending_best = None
         elif kind == "last_lap":
             if _on(sound.get("announce_last_lap")) and name:
                 where = event.get("position") if live_position else None
-                add(item_t, last_lap_phrase(name, where, language), kind)
+                parts = [_name_part(name)]
+                if where:
+                    parts += [_phrase_part("position"),
+                              _number_part(where, language)]
+                parts.append(_phrase_part("last_lap"))
+                add(item_t, last_lap_phrase(name, where, language), kind, parts)
         elif kind == "driver_finish":
             if _on(sound.get("announce_finish")) and name:
-                add(item_t, finish_phrase(name, language), kind)
+                add(item_t, finish_phrase(name, language), kind,
+                    [_name_part(name), _phrase_part("finished")])
         elif kind == "time_up":
             if _on(sound.get("announce_time_up")):
-                add(item_t, time_up_phrase(name, language), kind)
+                parts = ([_name_part(name)] if name else []) + [_phrase_part("time_up")]
+                add(item_t, time_up_phrase(name, language), kind, parts)
         elif kind == "time_remaining":
             if remaining_scope != "off":
                 if staggered and remaining_scope == "first" and not event.get("first_started"):
@@ -323,16 +399,20 @@ def build_tts_cues(timeline: dict, sound: dict) -> list[dict]:
                 if threshold is None:
                     threshold = event.get("remaining_ms")
                 words = remaining_words(threshold, language)
-                add(item_t, (name + " " if name else "") + words, kind)
+                parts = ([_name_part(name)] if name else []) + [
+                    _remaining_part(threshold, language)]
+                add(item_t, (name + " " if name else "") + words, kind, parts)
         elif kind == "finish":
             if _on(sound.get("announce_finish")):
-                add(item_t, race_finish_phrase(language), kind)
+                add(item_t, race_finish_phrase(language), kind,
+                    [_phrase_part("race_finished")])
                 for row in event.get("results") or []:
                     if not isinstance(row, dict):
                         continue
                     rname = _name(row)
                     if rname and row.get("position"):
-                        add(item_t, position_phrase(rname, row.get("position"), language), kind)
+                        add(item_t, position_phrase(rname, row.get("position"), language), kind,
+                            _position_parts(rname, row.get("position"), language))
     cues.sort(key=lambda cue: cue["t_ms"])
     return cues
 
@@ -386,18 +466,125 @@ def _resample(frames: bytes, src_rate: int, dst_rate: int) -> bytes:
         return bytes(out)
 
 
-def default_synth(text: str, language: str, voice: str, rate: float) -> bytes:
+def default_synth(text: str, language: str, voice: str, rate: float = 1.0) -> bytes:
+    """Synthesize free text at normal speed (1.0) for the overlay track.
+
+    ``rate`` is accepted for backwards compatibility but ignored: the WAV is
+    always rendered at 1.0 and the offline time-stretch applies ``tts_rate``.
+    """
     from . import tts
-    return tts.synthesize(text, voice_id=voice, rate=rate, language=language)
+    return tts.synthesize(text, voice_id=voice, rate=1.0, language=language)
+
+
+def default_assemble(parts, language: str, voice: str) -> bytes:
+    """Assemble structured cue parts from the bank at normal speed (1.0)."""
+    from . import tts
+    return tts.assemble(parts, voice_id=voice, language=language)
+
+
+def _stretch_pcm_mono16(frames: bytes, sample_rate: int, speed: float) -> bytes:
+    """Pitch-preserving WSOLA time-stretch for mono16 PCM.
+
+    ``speed`` is the playback rate (0.7–1.0): values below 1.0 lengthen the
+    audio without changing its pitch.  Uses ~40 ms Hann frames with 50%
+    overlap; the analysis hop is ``hs * speed`` and each frame is aligned to
+    the natural continuation of the previous frame via a decimated (±12 ms)
+    cross-correlation search.
+    """
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        return frames
+    if not math.isfinite(speed) or speed >= 0.9999 or speed <= 0.05:
+        return frames
+    if not frames or len(frames) < 4 or sample_rate <= 0:
+        return frames
+    import operator
+    import sys
+    from array import array
+    samples = array("h")
+    samples.frombytes(frames[:len(frames) - (len(frames) % 2)])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    n_in = len(samples)
+    if n_in < 2:
+        return frames
+    frame = int(round(sample_rate * 0.040))
+    if frame % 2:
+        frame += 1
+    if frame < 64:
+        frame = 64
+    hs = frame // 2
+    ha = max(1, int(round(hs * speed)))
+    tolerance = max(0, int(round(sample_rate * 0.012)))
+    decim = 16
+    out_len = max(hs, int(round(n_in / speed)))
+    window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / frame))
+              for i in range(frame)]
+    pad = tolerance + frame + hs + decim
+    padded = array("h", samples)
+    padded.extend([0] * pad)
+    n_pad = len(padded)
+    acc = [0.0] * (out_len + frame + hs + 8)
+    mul = operator.mul
+    prev_start = 0
+    k = 0
+    while True:
+        out_pos = k * hs
+        if out_pos >= out_len:
+            break
+        if k == 0:
+            start = 0
+        else:
+            nominal = int(round(k * ha))
+            target_start = prev_start + hs
+            target_dec = padded[target_start:target_start + hs:decim]
+            lo = max(0, nominal - tolerance)
+            hi = min(max(0, n_pad - frame), nominal + tolerance)
+            if hi < lo:
+                hi = lo
+            best_start = min(max(nominal, lo), hi)
+            best_score = None
+            if len(target_dec) > 0:
+                for cand in range(lo, hi + 1, decim):
+                    seg = padded[cand:cand + hs:decim]
+                    score = sum(map(mul, target_dec, seg))
+                    if best_score is None or score > best_score:
+                        best_score = score
+                        best_start = cand
+            start = best_start
+        prev_start = start
+        for i in range(frame):
+            acc[out_pos + i] += padded[start + i] * window[i]
+        k += 1
+    out = array("h")
+    limit = min(out_len, len(acc))
+    for i in range(limit):
+        value = int(round(acc[i]))
+        if value > 32767:
+            value = 32767
+        elif value < -32768:
+            value = -32768
+        out.append(value)
+    if sys.byteorder == "big":
+        out.byteswap()
+    return out.tobytes()
 
 
 def build_audio_track(timeline: dict, sound: dict, work_dir,
-                      *, synth: Optional[Callable[[str, str, str, float], bytes]] = None):
-    """Synthesize cues and write ``audio.wav`` into ``work_dir``.
+                      *, synth: Optional[Callable[[str, str, str, float], bytes]] = None,
+                      assemble: Optional[Callable[[list, str, str], bytes]] = None):
+    """Render cues at 1.0 and write ``audio.wav`` into ``work_dir``.
 
     Returns ``(info_or_none, cues, warnings)``.  Missing TTS runtime is not
     fatal: the overlay still renders as a silent MP4 and a warning is
     returned.  When no announcement produces a cue, no audio is written.
+
+    Fixed cue parts are rendered through ``assemble`` (default
+    :func:`default_assemble`, which uses the pre-rendered bank); tests may
+    inject a fake ``synth(text, language, voice, 1.0)`` hook instead.  The
+    configured ``tts_rate`` is applied afterwards with a pitch-preserving
+    WSOLA time-stretch, never during synthesis.
     """
     from pathlib import Path
     cues = build_tts_cues(timeline or {}, sound or {})
@@ -409,18 +596,26 @@ def build_audio_track(timeline: dict, sound: dict, work_dir,
         rate = max(0.7, min(1.0, float(sound.get("tts_rate") or 1.0)))
     except (TypeError, ValueError):
         rate = 1.0
-    synthesize = synth or default_synth
     clips: list[tuple[int, int, bytes]] = []
     target_rate = None
     warnings: list[str] = []
     for cue in cues:
         try:
-            wav = synthesize(cue["text"], language, voice, rate)
+            if assemble is not None:
+                parts = cue.get("parts") or [{"kind": "text", "text": cue["text"]}]
+                wav = assemble(parts, language, voice)
+            elif synth is not None:
+                wav = synth(cue["text"], language, voice, 1.0)
+            else:
+                parts = cue.get("parts") or [{"kind": "text", "text": cue["text"]}]
+                wav = default_assemble(parts, language, voice)
             clip_rate, channels, frames = _wav_info(wav)
             frames = _to_mono16(frames, channels)
             if target_rate is None:
                 target_rate = clip_rate
             frames = _resample(frames, clip_rate, target_rate)
+            if rate < 0.9999:
+                frames = _stretch_pcm_mono16(frames, target_rate, rate)
             duration_ms = int(round(len(frames) / 2 * 1000.0 / target_rate))
             if duration_ms <= 0:
                 continue

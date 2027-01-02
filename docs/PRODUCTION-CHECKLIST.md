@@ -1,4 +1,4 @@
-# Checklist produksi YurLaps 2.0.0
+# Checklist produksi YurLaps 2.0.1
 
 Dokumen ini adalah kontrak penerimaan paket terbaru. Status "kode tersedia"
 menunjukkan implementasi dapat diperiksa di source; bukan bukti bahwa hardware,
@@ -39,12 +39,12 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Publish Event | Tombol **Finalisasi Event** di UI muncul setelah semua sesi tersimpan dan memanggil `POST /api/event/publish`. Backend menolak finalisasi bila ada sesi belum `saved`/`locked`/`published`, sesi tanpa hasil, atau kelas aktif tanpa klasemen. Proyeksi publik live tetap diperbarui otomatis; finalisasi mengisi `published_at`, `results_state="final"`, status `completed`, menandai sesi `published`, dan mengunci semua koreksi | app/events.py, app/webapp.py, app/static/quickrace.js |
 | Member | Nama/nick/TTS wajib, foto, mobil/class/transponder; driver offline; konflik transponder ditolak | app/club.py, app/member_sync.py |
 | Track | Tambah/edit/hapus, satu track aktif, lebar loop dan min lap detik berlaku race/practice | app/club.py, app/webapp.py |
-| Decoder | Biner dibundel, mulai otomatis, backoff 5–60 detik saat decoder gagal/tidak tersedia (bukan restart tiap 5 detik), status aktif/hijau hanya setelah decoder benar-benar mengirim data, sinyal dalam satuan fisik: MER/SNR dB dan RSSI/noise dBFS (tanpa persen), noise decoder realtime dari `noise_power`, gain decoder terkunci 49 dB tanpa kontrol/tampilan/endpoint gain di UI (`/api/decoder/gain` → 410), log ID/nama/sinyal/hit/passing time, kolom Lintasan terakhir **Kekuatan sinyal** memakai RSSI mentah (`rssi_dbfs`, fallback `rssi`) | app/decoder_manager.py, app/signal_quality.py, app/config.py, app/main.py, app/static/quickrace.js |
+| Decoder | Biner dibundel, mulai otomatis, backoff 5–60 detik saat decoder gagal/tidak tersedia (bukan restart tiap 5 detik), status aktif/hijau hanya setelah decoder benar-benar mengirim data, sinyal dalam satuan fisik: MER/SNR dB dan RSSI/noise dBFS (tanpa persen), noise decoder realtime dari `noise_power`, gain decoder dapat diatur 0–49 dB (default 20 dB) lewat slider **Gain tuner** dengan konfirmasi, restart decoder terkelola, dan kunci saat sesi berjalan; `/api/decoder/gain` aktif, `/api/settings` menerima `decoder_gain`/`gain`, profil perangkat `{enabled, gain}` dengan migrasi `-g` lama, nilai di luar 0–49 ditolak `400`; log ID/nama/sinyal/hit/passing time, kolom Lintasan terakhir **Kekuatan sinyal** memakai RSSI mentah (`rssi_dbfs`, fallback `rssi`) | app/decoder_manager.py, app/signal_quality.py, app/config.py, app/main.py, app/webapp.py, app/static/quickrace.js |
 | Driver WinUSB | Kartu status di halaman Decoder mendeteksi otomatis dua ID decoder yang didukung (`0BDA:2838` dan `0BDA:2832`), memakai VID/PID dan interface yang benar-benar terdeteksi, lalu menunjukkan siap/belum terpasang/decoder belum terhubung. Tombol **Pasang driver** menjalankan seluruh proses `wdi-simple.exe` elevated lewat UAC (dari aplikasi per-user biasa) dengan `--dest` folder sementara unik yang absolut dan `--log 0`, menjeda decoder lalu memeriksa ulang; stdout/stderr dan hasilnya disimpan di `%APPDATA%\YurLaps\driver-install.log`. Pesan dibedakan per kode (UAC batal/timeout/perlu admin, akses folder, katalog hilang/tidak valid `-19` vs katalog valid ditolak, INF, perangkat sibuk, dll). Tanpa wdi-simple, tombol tidak aktif dan Zadig menjadi fallback manual. Driver hanya dapat dihapus lewat Device Manager/pnputil | app/devices.py, app/webapp.py, app/static/quickrace.js, app/static/quickrace.html |
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
-| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Angka dan waktu lap dieja menjadi kata dalam bahasa tersebut; desimal memakai "koma"/"point" dengan digit pecahan satu per satu dan nama driver tidak diubah. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang sama. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime dan 17 aset model/voice terpin ukuran + SHA-256; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/config.py, tools/fetch_tts_assets.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
-| Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 10 suara Supertonic (default `M1`), `tts_rate` 0.7–1.0 (di atas 1.0 membuat pelafalan Supertonic kurang jelas); `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, tests/test_tts.py |
+| Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan empat suara bawaan (`F1`–`F2` wanita, `M1`–`M2` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Kalimat pengumuman tetap, kata bilangan, dan angka countdown 0–15 dirender sekali ke bank suara per versi aset/bahasa/suara (8 paket, 480 klip), dipakai ulang, dan klip yang belum ada diisi malas; hanya nama pembalap yang disintesis saat pertama dipakai (cache). Bank bawaan `app/tts_voices/bank` dicari lebih dulu, lalu bank runtime; pemanasan berjalan di latar belakang saat aplikasi mulai. `tts_rate` 0.7–1.0 dirender pada kecepatan normal di bank lalu diterapkan saat pemutaran dengan nada terjaga (WSOLA untuk audio overlay, `playbackRate` + `preservesPitch` di browser), bukan bagian dari kunci bank/cache. Angka dan waktu lap dieja menjadi kata dalam bahasa tersebut; desimal memakai "koma"/"point" dengan digit pecahan satu per satu dan nama driver tidak diubah. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang persis sama; tanpa suara yang cocok pengumuman dilewati dan tidak memakai suara beraksen lain. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime, 11 aset model/voice terpin ukuran + SHA-256, dan bank suara hasil `tools/build_tts_bank.py`; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/overlay_tts.py, app/config.py, tools/fetch_tts_assets.py, tools/build_tts_bank.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
+| Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 4 suara Supertonic (default `M1`; `F3`–`F5` dimigrasi ke `F1`, `M3`–`M5` ke `M1`), `tts_rate` 0.7–1.0 hanya untuk pemutaran (di atas 1.0 membuat pelafalan Supertonic kurang jelas, tidak masuk kunci bank/cache); `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, app/tts.py, tests/test_tts.py |
 | Teks TTS | `sanitize_tts_text()` menormalisasi NFKD, mengganti simbol umum, membuang karakter kontrol, dan hanya meloloskan karakter yang didukung `unicode_indexer.json` model Supertonic (fallback kategori huruf/angka/tanda diakritik Unicode bila indexer tidak ada/tidak valid/kosong); teks bersih dipakai sebelum cek panjang dan kunci cache sintesis | app/tts.py, tests/test_tts.py |
 | Sinkron UI SSE | Server menyiarkan `race_event` (session_id, status, cfg, practice, event) lewat EventBus. Klien menerapkan event berurutan, buffer sebelum baseline polling pertama, memicu polling saat ada gap, mereset watermark/buffer/playback saat sesi baru, dan mengabaikan event basi. UI menerapkan countdown/status/cfg langsung dan merekonsiliasi snapshot HTTP basi (`snapshotMax < eventId`) tanpa memundurkan countdown; polling tetap cadangan; notifikasi selesai hanya sekali | app/race.py, app/webapp.py, app/static/sounds.js, app/static/quickrace.js, tests/test_ui.js |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
@@ -141,21 +141,22 @@ tidak mengklaim pengujian yang belum dijalankan.
   tidak saling menimpa. Pada installer Windows, uji lima tombol tes suara
   terpisah dan pastikan Supertonic 3 bawaan benar-benar menghasilkan suara
   untuk pengumuman Indonesia (`id-ID`) dan Inggris (`en-US`) tanpa fallback
-  browser; ganti suara `F1`–`F5`/`M1`–`M5` dan pastikan pilihan suara tetap
+  browser; ganti suara `F1`/`F2`/`M1`/`M2` dan pastikan pilihan suara tetap
   berlaku saat bahasa TTS diganti. Uji pengumuman yang mengikuti bahasa TTS
   (bukan hanya label UI). Matikan runtime/aset Supertonic untuk memastikan
   fallback hanya memakai suara browser berlocale sama (`id-ID`/`en-US`), tidak
-  pernah locale lain.
+  pernah locale lain; tanpa suara browser yang cocok, pengumuman dilewati.
 - Pasang installer pada Windows 10/11 x64 bersih (tanpa Python/Node/VC++
   runtime terpasang sebelumnya, dan dalam kondisi offline untuk TTS): mesin
-  YurLapsEngine.exe harus start, UI memuat `auth.js`/`i18n.js`, 17 aset
-  Supertonic terpin ada di bundel, dan Supertonic bersintesis lokal untuk
-  `M1`/`id-ID` serta `F1`/`en-US`. Ini belum diverifikasi hanya dari tes
-  macOS/Linux.
+  YurLapsEngine.exe harus start, UI memuat `auth.js`/`i18n.js`, 11 aset
+  Supertonic terpin dan bank 8 paket ada di bundel, dan Supertonic bersintesis
+  lokal untuk `M1`/`id-ID` serta `F1`/`en-US`. Ini belum diverifikasi hanya
+  dari tes macOS/Linux.
 - Uji migrasi konfigurasi v1.0.3/lebih lama: konfigurasi `en-US` tetap
   berbahasa Inggris; `tts_voice_map` hilang; ID suara Piper/Kokoro/asing
-  menjadi `M1`; bahasa tidak valid menjadi `id-ID`; `tts_rate` di luar
-  0.7–1.0 dijepit dan nilai tersimpan bertipe float.
+  menjadi `M1`; `F3`–`F5` menjadi `F1` dan `M3`–`M5` menjadi `M1`; bahasa
+  tidak valid menjadi `id-ID`; `tts_rate` di luar 0.7–1.0 dijepit dan nilai
+  tersimpan bertipe float.
 - Uji login lokal: buka UI dengan token di fragmen `#t=` (token hilang dari
   address bar setelah sesi dibuat), periksa cookie `yurlaps_token` HttpOnly +
   SameSite=Lax, tolak Host/Origin asing dan `Sec-Fetch-Site: cross-site`,
@@ -243,8 +244,25 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Uji pengaturan global di Windows: empat tab **Umum/Overlay/Suara/Aplikasi**
   tampil; bahasa ID/EN di tab Umum mengganti bahasa antarmuka; tab Suara berisi
   lima tombol tes terpisah dan pengaturan TTS; tab Aplikasi menampilkan versi
-  2.0.0 dan tombol **Pembaruan aplikasi**. Pastikan tidak ada tab Suara mandiri,
+  2.0.1 dan tombol **Pembaruan aplikasi**. Pastikan tidak ada tab Suara mandiri,
   pemilih bahasa di topbar, atau tombol pembaruan di footer sidebar.
+- Uji TTS v2.0.1 di Windows: tab Suara menampilkan empat suara (`F1`–`F2`
+  wanita, `M1`–`M2` pria) dan kecepatan bicara 0.7–1.0. Setelah aplikasi
+  dibuka, status Supertonic/bank untuk bahasa dan suara terpilih siap tanpa
+  memblokir UI; folder
+  `resources\engine\_internal\app\tts_voices\bank\supertonic-3-bc1ccad98fce\`
+  memuat paket `id-ID`/`en-US` untuk `F1`/`F2`/`M1`/`M2` (8 paket, 480 klip).
+  Putar pengumuman tetap, angka, dan countdown dari bank (tanpa sintesis ulang);
+  ubah kecepatan ke 0.8 dan pastikan suara melambat dengan nada terjaga tanpa
+  mengubah permintaan bank. Uji nama pembalap baru: disintesis sekali lalu
+  dipakai ulang dari cache.
+- Uji gain decoder v2.0.1 di Windows: halaman Decoder menampilkan kartu **Gain
+  penerima** dengan slider **Gain tuner** 0–49 dB (default 20.0 dB). Geser ke
+  nilai baru, pastikan konfirmasi muncul, setujui, lalu pastikan decoder
+  dijalankan ulang dengan `-g <nilai>` dan nilai tersimpan setelah aplikasi
+  dibuka ulang. Coba nilai di luar 0–49 lewat API (`/api/decoder/gain`,
+  `/api/settings`): harus ditolak `400`. Saat sesi berjalan, slider nonaktif dan
+  endpoint mengembalikan `409`.
 - Uji overlay MP4 di Windows: selesaikan satu sesi Quick Race dan simpan, lalu
   pastikan tombol **Simpan overlay** muncul di halaman sesi; ulangi dari footer
   modal detail **Hasil Quick Race** dan tab **Timing** Event untuk sesi
@@ -281,15 +299,19 @@ tidak mengklaim pengujian yang belum dijalankan.
 ## Data dan deployment
 
 Backup `%APPDATA%\YurLaps` sebelum uji update. Data SQLite lokal memakai migrasi
-`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v2.0.0 memakai
-skema 22 (menambah tabel timeline dan metadata video overlay) dan bermigrasi
-otomatis dari skema 21 yang dipakai v1.0.3–v1.0.7 tanpa menghapus data lama.
+`user_version` transaksional (BEGIN IMMEDIATE/ROLLBACK); versi v2.0.0 dan
+v2.0.1 memakai skema 22 (menambah tabel timeline dan metadata video overlay)
+dan bermigrasi otomatis dari skema 21 yang dipakai v1.0.3–v1.0.7 tanpa
+menghapus data lama.
 Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
-atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
-(tidak valid menjadi `id-ID`), dan `tts_rate` dijepit ke 0.7–1.0; konfigurasi
-v1.0.3 dengan `en-US` tetap berbahasa Inggris.
+atau asing menjadi `M1`, `F3`–`F5` menjadi `F1`, `M3`–`M5` menjadi `M1`,
+`tts_language` dinormalisasi ke `id-ID`/`en-US` (tidak valid menjadi `id-ID`),
+dan `tts_rate` dijepit ke 0.7–1.0; konfigurasi v1.0.3 dengan `en-US` tetap
+berbahasa Inggris. Profil decoder lama yang menyimpan `-g` dimigrasikan ke
+`decoder_gain`/profil perangkat `{enabled, gain}` dan nilai di luar 0–49
+dijepit ke rentang tersebut saat dimuat.
 
 v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;
 sinkronisasi preset tetap memakai kontrak website lama. v1.0.0 menambahkan
@@ -311,16 +333,25 @@ diklaim dari tes lokal.
 Desktop v2.0.0 menambah migrasi SQL lokal ke skema 22 (tabel timeline dan
 metadata video overlay) dan tidak mewajibkan migrasi website baru; data tetap
 lokal dan tidak ada video yang diunggah ke website/Supabase. Perubahan rilis
-ini: **Layar Live** (jendela eksternal realtime), **Pengaturan** global empat
+v2.0.0: **Layar Live** (jendela eksternal realtime), **Pengaturan** global empat
 tab (Umum/Overlay/Suara/Aplikasi), **Overlay MP4** pasca-race dari timeline
 tersimpan dengan aksi **Simpan overlay** di lokasi hasil yang ditentukan, serta
-bundling FFmpeg GPL untuk mux H.264 + AAC. Kontrak v1.0.7 (Event hanya
-`qualifying`/`final`, gain decoder terkunci 49 dB, target waktu tanpa DNF,
-impor eksternal dihapus, lisensi/sumber decoder lengkap) tetap dipertahankan.
+bundling FFmpeg GPL untuk mux H.264 + AAC.
+
+Desktop v2.0.1 tidak menambah migrasi SQL maupun migrasi website; skema SQLite
+tetap 22. Perubahan rilis v2.0.1: **bank suara TTS** pra-render untuk 4 suara ×
+`id-ID`/`en-US` dengan pemanasan di latar belakang, kecepatan bicara diterapkan
+saat pemutaran (bukan di kunci bank/cache), fallback browser hanya untuk locale
+yang persis sama, serta **gain decoder 0–49 dB (default 20 dB)** yang dapat
+diatur lagi lewat `/api/decoder/gain` dan `/api/settings` dengan profil
+perangkat. Penguncian gain 49 dB dari v2.0.0 digantikan; kontrak v2.0.0 lain
+(Event hanya `qualifying`/`final`, target waktu tanpa DNF, impor eksternal
+dihapus, lisensi/sumber decoder lengkap, Layar Live, overlay MP4) tetap
+dipertahankan.
 
 Release website memerlukan installer hasil build Windows, secrets CI yang benar
 (termasuk Cloudflare R2 dan Supabase service-role untuk manifest), bucket
-release, dan deploy website. Push tag `v2.0.0` hanya membangun artifact;
+release, dan deploy website. Push tag `v2.0.1` hanya membangun artifact;
 publikasi ke R2 dan penulisan manifest dilakukan manual lewat workflow_dispatch
 dengan `publish_release=true` pada tag `v*` setelah artifact diuji.
 `latest.yml` dan `manifest.json` tetap berada di

@@ -176,41 +176,206 @@ class EventApiTests(unittest.TestCase):
         self.assertNotIn("level_percent", signal)
         self.assertNotIn("rssi_percent", signal)
         self.assertEqual(state["decoder"]["status"]["noise_power"], -65.0)
-        self.assertNotIn("gain", state["decoder"])
+        self.assertEqual(state["decoder"]["gain"], 20.0)
         self.assertNotIn("gain", state["decoder"]["status"])
-        self.assertNotIn("decoder_gain", state["settings"])
+        self.assertEqual(state["settings"]["decoder_gain"], 20.0)
 
-    def test_decoder_gain_is_locked_and_rejected_by_api(self):
+    def test_decoder_gain_is_configurable_between_0_and_49_db(self):
         status, state = self.get("/api/state")
         self.assertEqual(status, 200)
-        self.assertNotIn("gain", state["decoder"])
-        self.assertNotIn("decoder_gain", state["settings"])
-        self.assertNotIn("gain", state["decoder"]["manager"])
+        self.assertEqual(state["decoder"]["gain"], 20.0)
+        self.assertEqual(state["settings"]["decoder_gain"], 20.0)
         for device in state["decoder"].get("devices", []):
-            self.assertNotIn("gain", device)
+            self.assertIn("gain", device)
         status, device = self.get("/api/device")
         self.assertEqual(status, 200)
-        self.assertNotIn("decoder_gain", device)
-        self.assertEqual(device["decoder_args"][:2], ["-g", "49"])
+        self.assertEqual(device["decoder_gain"], 20.0)
+        self.assertEqual(device["decoder_args"][:2], ["-g", "20"])
         self.assertEqual(device["decoder_args"].count("-g"), 1)
 
-        status, rejected = self.post("/api/decoder/gain", {"gain": 28})
-        self.assertEqual(status, 410)
-        self.assertIn("49 dB", rejected["error"])
-        for body in ({"decoder_gain": 28}, {"gain": 28}):
+        # /api/settings accepts decoder_gain and its "gain" alias.
+        for body, expected in (({"decoder_gain": 28}, 28.0),
+                               ({"gain": 33.5}, 33.5),
+                               ({"decoder_gain": 0}, 0.0),
+                               ({"decoder_gain": 49}, 49.0)):
+            status, saved = self.post("/api/settings", body)
+            self.assertEqual(status, 200, (body, saved))
+            self.assertTrue(saved["ok"])
+            self.assertFalse(saved["restarting_decoder"])
+            self.assertEqual(saved["state"]["decoder"]["gain"], expected)
+            self.assertEqual(saved["state"]["settings"]["decoder_gain"],
+                             expected)
+            self.assertEqual(Config.load().decoder_gain, expected)
+            status, device = self.get("/api/device")
+            self.assertEqual(device["decoder_gain"], expected)
+            self.assertEqual(device["decoder_args"][:2],
+                             ["-g", "%g" % expected])
+            self.assertEqual(device["decoder_args"].count("-g"), 1)
+
+        for body in ({"decoder_gain": 49.1}, {"gain": 50}, {"gain": -0.1},
+                     {"decoder_gain": "abc"}, {"decoder_gain": float("nan")}):
             status, rejected = self.post("/api/settings", body)
-            self.assertEqual(status, 400)
-            self.assertIn("49 dB", rejected["error"])
-        status, rejected = self.post("/api/decoder/select", {
-            "serial": "YD0001", "enabled": True, "gain": 28})
-        self.assertEqual(status, 400)
-        self.assertIn("49 dB", rejected["error"])
-        status, rejected = self.post("/api/decoder/select", {
-            "serial": "YD0001", "enabled": True, "decoder_gain": 28})
-        self.assertEqual(status, 400)
-        self.assertEqual(Config.load().effective_decoder_args()[:2],
-                         ["-g", "49"])
-        self.assertFalse(hasattr(Config.load(), "decoder_gain"))
+            self.assertEqual(status, 400, (body, rejected))
+            self.assertEqual(Config.load().decoder_gain, 49.0)
+
+        # /api/decoder/gain validates, clamps nothing above 49, and saves.
+        for body in ({}, {"gain": "abc"}, {"gain": None}):
+            status, rejected = self.post("/api/decoder/gain", body)
+            self.assertEqual(status, 400, body)
+            self.assertEqual(rejected["error"],
+                             "gain harus berupa angka (0–49 dB)")
+        for bad in (49.1, 50, 100, -0.1, -5, float("nan"),
+                    float("inf")):
+            status, rejected = self.post("/api/decoder/gain", {"gain": bad})
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(rejected["error"], "Gain harus 0–49 dB.")
+        self.assertEqual(Config.load().decoder_gain, 49.0)
+
+        status, applied = self.post("/api/decoder/gain", {"gain": 12.5})
+        self.assertEqual(status, 200, applied)
+        self.assertTrue(applied["ok"])
+        self.assertEqual(applied["gain"], 12.5)
+        self.assertFalse(applied["restarted"])
+        self.assertEqual(applied["state"]["decoder"]["gain"], 12.5)
+        self.assertIn("Gain disimpan", applied["message"])
+        self.assertEqual(Config.load().decoder_gain, 12.5)
+        status, applied = self.post("/api/decoder/gain", {"gain": 0})
+        self.assertEqual(status, 200, applied)
+        self.assertEqual(applied["gain"], 0.0)
+        status, device = self.get("/api/device")
+        self.assertEqual(device["decoder_args"][:2], ["-g", "0"])
+
+    def test_decoder_gain_restarts_manager_and_updates_device_profile(self):
+        class FakeStatus:
+            running = True
+
+        class FakeManager:
+            def __init__(self, cfg):
+                self.cfg = cfg
+                self.status = FakeStatus()
+                self.calls = []
+
+            def apply_gain(self, gain):
+                self.calls.append(gain)
+                self.cfg.decoder_gain = gain
+                self.cfg.save()
+                return gain
+
+        self.cfg = self.ctx.cfg
+        self.cfg.manage_decoder = True
+        self.cfg.decoder_device_serial = "YD0001"
+        self.cfg.decoder_devices = {"YD0001": {"enabled": False,
+                                               "gain": 20.0}}
+        self.cfg.save()
+        manager = FakeManager(self.ctx.cfg)
+        self.ctx.decoder_manager = manager
+        self.addCleanup(setattr, self.ctx, "decoder_manager", None)
+
+        status, applied = self.post("/api/decoder/gain", {"gain": 35.5})
+        self.assertEqual(status, 200, applied)
+        self.assertEqual(manager.calls, [35.5])
+        self.assertEqual(applied["gain"], 35.5)
+        self.assertTrue(applied["restarted"])
+        self.assertIn("dijalankan ulang", applied["message"])
+        self.assertEqual(applied["state"]["decoder"]["gain"], 35.5)
+        stored = Config.load()
+        self.assertEqual(stored.decoder_gain, 35.5)
+        # Disabling/enabled flag of the profile is preserved.
+        self.assertEqual(stored.decoder_devices["YD0001"],
+                         {"enabled": False, "gain": 35.5})
+
+        # /api/settings with a running manager requests a restart() and
+        # reports the gain in the reason.
+        restarts = []
+        manager.restart_later = lambda delay, reason="": restarts.append(
+            (delay, reason))
+        status, saved = self.post("/api/settings", {"decoder_gain": 41})
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["restarting_decoder"])
+        self.assertEqual(restarts, [(1.5, "gain 41 dB")])
+        stored = Config.load()
+        self.assertEqual(stored.decoder_gain, 41.0)
+        self.assertEqual(stored.decoder_devices["YD0001"]["gain"], 41.0)
+        self.assertEqual(saved["state"]["decoder"]["gain"], 41.0)
+
+    def test_decoder_select_validates_and_stores_gain(self):
+        self.ctx.cfg.manage_decoder = False
+        self.ctx.cfg.save()
+        devices = [{"serial": "YD0001", "name": "YurLaps Decoder",
+                    "selectable": True, "present": True, "source": "decoder"}]
+        with patch("app.devices.list_sdr_devices", return_value=devices):
+            for body, message in (
+                    ({"serial": "YD0001", "enabled": True, "gain": 50},
+                     "Gain harus 0–49 dB."),
+                    ({"serial": "YD0001", "enabled": True,
+                      "decoder_gain": -1}, "Gain harus 0–49 dB."),
+                    ({"serial": "YD0001", "enabled": True, "gain": "abc"},
+                     "Gain harus berupa angka (0–49 dB)."),
+                    ({"serial": "YD0001", "enabled": True, "gain": None},
+                     "Gain harus berupa angka (0–49 dB).")):
+                status, rejected = self.post("/api/decoder/select", body)
+                self.assertEqual(status, 400, (body, rejected))
+                self.assertEqual(rejected["error"], message)
+            self.assertFalse(Config.load().manage_decoder)
+
+            status, selected = self.post("/api/decoder/select", {
+                "serial": "YD0001", "enabled": True, "gain": 28})
+            self.assertEqual(status, 200, selected)
+            self.assertEqual(selected["gain"], 28.0)
+            stored = Config.load()
+            self.assertEqual(stored.decoder_gain, 28.0)
+            self.assertEqual(stored.decoder_device_serial, "YD0001")
+            self.assertEqual(stored.decoder_devices["YD0001"],
+                             {"enabled": True, "gain": 28.0})
+            self.assertTrue(stored.manage_decoder)
+            self.assertEqual(stored.effective_decoder_args()[:4],
+                             ["-g", "28", "-d", "YD0001"])
+
+            # decoder_gain alias is accepted; omitting gain preserves the
+            # stored per-device profile.
+            status, selected = self.post("/api/decoder/select", {
+                "serial": "YD0001", "enabled": False})
+            self.assertEqual(status, 200, selected)
+            stored = Config.load()
+            self.assertEqual(stored.decoder_devices["YD0001"],
+                             {"enabled": False, "gain": 28.0})
+            self.assertEqual(stored.decoder_gain, 28.0)
+            self.assertEqual(stored.decoder_device_serial, "")
+
+            status, selected = self.post("/api/decoder/select", {
+                "serial": "YD0001", "enabled": True,
+                "decoder_gain": 31.5})
+            self.assertEqual(status, 200, selected)
+            self.assertEqual(selected["gain"], 31.5)
+            stored = Config.load()
+            self.assertEqual(stored.decoder_devices["YD0001"],
+                             {"enabled": True, "gain": 31.5})
+            self.assertEqual(stored.decoder_gain, 31.5)
+            self.assertTrue(stored.manage_decoder)
+
+            # Enabling without an explicit gain keeps the device's gain.
+            status, selected = self.post("/api/decoder/select", {
+                "serial": "YD0001", "enabled": True})
+            self.assertEqual(status, 200, selected)
+            self.assertEqual(selected["gain"], 31.5)
+
+    def test_decoder_gain_and_select_are_locked_during_live_session(self):
+        self.ctx.race.status = "live"
+        try:
+            status, rejected = self.post("/api/decoder/gain", {"gain": 25})
+            self.assertEqual(status, 409)
+            self.assertIn("Selesaikan sesi", rejected["error"])
+            status, rejected = self.post("/api/decoder/select", {
+                "serial": "YD0001", "enabled": True, "gain": 25})
+            self.assertEqual(status, 409)
+            self.assertIn("Selesaikan sesi", rejected["error"])
+            for body in ({"decoder_gain": 25}, {"gain": 25}):
+                status, rejected = self.post("/api/settings", body)
+                self.assertEqual(status, 409)
+                self.assertIn("Pengaturan decoder terkunci", rejected["error"])
+        finally:
+            self.ctx.race.status = "idle"
+        self.assertEqual(Config.load().decoder_gain, 20.0)
 
     def test_decoder_status_publishes_realtime_noise_over_sse(self):
         queue = self.ctx.bus.subscribe()

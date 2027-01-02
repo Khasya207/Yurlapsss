@@ -1142,8 +1142,8 @@
           <div class="card"><h3>Bahasa &amp; Audio</h3>
             <div class="two">
               <div class="field"><label for="soundLanguage">Bahasa TTS</label><select id="soundLanguage"><option value="id-ID">Indonesia (id-ID)</option><option value="en-US">English (en-US)</option></select><p class="note">TTS mendukung bahasa Indonesia (id-ID) dan Inggris (en-US) untuk semua pengumuman. Bahasa antarmuka dan pengaturan suara tetap terpisah.</p></div>
-              <div class="field"><label for="soundVoice">Suara Supertonic</label><select id="soundVoice"></select><p class="note">Sepuluh suara bawaan Supertonic 3 (F1–F5 wanita, M1–M5 pria). Pilihan suara tidak bergantung pada bahasa dan disimpan otomatis.</p></div>
-              <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.7" max="1" step="0.1" value="1"><p class="note">Rentang 0.7–1.0. Kecepatan di atas 1.0 membuat pelafalan Supertonic kurang jelas.</p></div>
+              <div class="field"><label for="soundVoice">Suara Supertonic</label><select id="soundVoice"></select><p class="note">Empat suara bawaan Supertonic 3 (F1–F2 wanita, M1–M2 pria), masing-masing mendukung bahasa Indonesia dan Inggris. Pilihan suara tidak bergantung pada bahasa dan disimpan otomatis.</p></div>
+              <div class="field"><label for="soundRate">Kecepatan bicara</label><input id="soundRate" type="number" min="0.7" max="1" step="0.1" value="1"><p class="note">Rentang 0.7–1.0. Bank suara dirender pada kecepatan normal; kecepatan bicara diterapkan saat pemutaran dengan nada suara tetap terjaga. Kecepatan di atas 1.0 membuat pelafalan Supertonic kurang jelas.</p></div>
               <div class="field"><label for="soundVolume">Volume beep dan horn</label><input id="soundVolume" type="range" min="0.1" max="1" step="0.1" value="0.6"></div>
               <div class="field"><label for="soundBeepMs">Durasi beep passing (ms)</label><input id="soundBeepMs" type="number" min="20" max="300" step="10" value="80"><p class="note">Karakter suara square-wave seperti buzzer 5V. Setiap passing tetap menghasilkan satu beep.</p></div>
             </div>
@@ -1158,7 +1158,8 @@
           <div class="card"><h3>Supertonic 3 TTS lokal</h3>
             <p class="note">Supertonic 3 adalah mesin TTS lokal dan offline untuk bahasa Indonesia dan Inggris. Tidak ada teks atau suara yang dikirim ke internet. Pengumuman mengikuti bahasa TTS yang dipilih.</p>
             <p class="note">Status: <span class="chip" id="supertonicStatus">Memuat status Supertonic…</span></p>
-            <p class="note">Jika runtime Supertonic lokal belum terpasang atau gagal, aplikasi memakai suara browser dengan bahasa yang sama sebagai cadangan terakhir. Katalog suara bawaan: F1–F5 wanita dan M1–M5 pria.</p>
+            <p class="note">Kalimat pengumuman tetap, kata bilangan, dan angka countdown dirender sekali ke bank suara lalu dipakai ulang; hanya nama pembalap yang disintesis saat pertama dipakai dan disimpan di cache. Saat aplikasi dimulai, bank untuk bahasa dan suara terpilih disiapkan di latar belakang tanpa memblokir jalannya race.</p>
+            <p class="note">Jika runtime Supertonic lokal belum terpasang atau gagal, aplikasi memakai suara browser dengan bahasa yang persis sama sebagai cadangan terakhir. Jika tidak ada suara browser dengan bahasa tersebut, pengumuman dilewati tanpa memakai suara beraksen lain. Katalog suara bawaan: F1–F2 wanita dan M1–M2 pria.</p>
             <p class="note">Audio TTS video overlay memakai bahasa, suara, kecepatan, posisi, lap, best lap, last lap, finish, dan sisa waktu dari tab ini. Beep dan horn hanya untuk timing langsung dan tidak masuk ke video overlay.</p>
           </div>
         </div>
@@ -1168,7 +1169,7 @@
       <!-- ===== Aplikasi ===== -->
       <div class="settings-panel" data-settings-panel="aplikasi" hidden>
         <div class="card" style="max-width:640px"><h3>Pembaruan aplikasi</h3>
-          <p class="note" id="appVersion">YurLaps 2.0.0</p>
+          <p class="note" id="appVersion">YurLaps 2.0.1</p>
           <p class="note">Pembaruan diunduh dari website YurLaps. Data lokal tetap tersimpan di komputer ini. Pasang pembaruan setelah race selesai.</p>
           <button class="btn primary" type="button" id="btnUpdates">Pembaruan aplikasi</button>
         </div>
@@ -1189,6 +1190,7 @@
         <div class="cell"><span>Status</span><div style="margin-top:7px"><span class="led" id="decLed"><i></i>menunggu</span></div></div>
         <div class="cell"><span>Kualitas sinyal</span><b id="decSignal">—</b><small id="decSignalLabel" class="note">Menunggu passing</small></div>
         <div class="cell"><span>Noise decoder</span><b id="decNoise">—</b><small id="decNoiseMeta" class="note">Menunggu status decoder</small></div>
+        <div class="cell"><span>Gain</span><b id="decGain">—</b></div>
         <div class="cell"><span>Passing diterima</span><b id="decRate">0</b></div>
       </div>
       </div>
@@ -1207,6 +1209,17 @@
       <div class="big decoder-devices">
         <div class="big-bar"><span>Perangkat decoder</span><span class="note">Pilih satu decoder aktif</span></div>
         <div id="decSerialList"></div>
+      </div>
+      <div class="big decoder-gain">
+        <div class="big-bar"><span>Gain penerima</span><span id="gainDev">YurLaps Decoder</span></div>
+        <div class="decoder-gain-body">
+          <div class="decoder-gain-line">
+            <label for="gainRange">Gain tuner</label>
+            <b id="gainVal">20.0 dB</b>
+            <span class="note" id="gainStatus">dibaca dari pengaturan</span>
+          </div>
+          <input type="range" id="gainRange" min="0" max="49" step="0.1" value="20">
+        </div>
       </div>
       </div>
       <div class="grid decoder-bottom">
@@ -1303,7 +1316,7 @@
               <span class="colon">:</span>
               <label><input id="setSeconds" type="number" min="0" max="59" step="1" value="0" inputmode="numeric" aria-label="Detik"><span class="unit">Detik</span></label>
             </div>
-            <p class="note">Katalog suara bawaan: 10 suara Supertonic 3 (F1–F5 wanita, M1–M5 pria). Pengujian TTS ada di kartu Bahasa &amp; Audio di atas.</p>
+            <p class="note">Katalog suara bawaan: 4 suara Supertonic 3 (F1–F2 wanita, M1–M2 pria). Pengujian TTS ada di kartu Bahasa &amp; Audio di atas.</p>
           </div>
         </div>
         <div class="setting-grid">

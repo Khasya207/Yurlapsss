@@ -66,6 +66,11 @@ CHECKS = [
     # v1.0.4: Supertonic 3 bundel Windows, R2, login hardening, detail lap Event.
     (".github/workflows/build-windows.yml", "tools/fetch_tts_assets.py",
      "aset Supertonic diunduh sebelum PyInstaller"),
+    (".github/workflows/build-windows.yml", "python tools/build_tts_bank.py",
+     "bank TTS dirender sebelum PyInstaller"),
+    (".github/workflows/build-windows.yml",
+     "--verify-only --dest desktop/engine/_internal/app/tts_voices/bank",
+     "bank TTS diverifikasi di bundel mesin"),
     (".github/workflows/build-windows.yml", "tools/smoke_supertonic.py",
      "smoke test TTS Supertonic di mesin Windows"),
     (".github/workflows/build-windows.yml", "node --check app/static/auth.js",
@@ -75,7 +80,10 @@ CHECKS = [
     ("tools/fetch_tts_assets.py", "vector_estimator.onnx",
      "pin model Supertonic 3"),
     ("tools/fetch_tts_assets.py", "voice_styles/F1.json",
-     "pin 10 suara Supertonic 3"),
+     "pin 4 suara Supertonic 3"),
+    ("tools/fetch_tts_assets.py", "voice_styles/F2.json", "pin suara F2"),
+    ("tools/fetch_tts_assets.py", "voice_styles/M1.json", "pin suara M1"),
+    ("tools/fetch_tts_assets.py", "voice_styles/M2.json", "pin suara M2"),
     ("tools/fetch_tts_assets.py",
      "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
      "SHA-256 model Supertonic 3"),
@@ -124,9 +132,9 @@ CHECKS = [
     (".github/workflows/build-windows.yml", "tools/siapkan_lisensi_decoder.py",
      "lisensi decoder disalin sebelum PyInstaller"),
     ("tools/engine.spec", "THIRD-PARTY.md", "lisensi aplikasi ikut dibundel"),
-    # v1.0.7: Event hanya qualifying/final, gain decoder terkunci, target waktu tanpa DNF.
+    # v1.0.7: Event hanya qualifying/final, target waktu tanpa DNF (gain 49 dB
+    # dikunci di v2.0.0 lalu dibuka kembali menjadi 0-49 dB di v2.0.1).
     ("app/events.py", "LEGACY_HEAT_MESSAGE", "penolakan format heat/2h-final"),
-    ("app/config.py", "DECODER_GAIN_DB = 49.0", "gain decoder terkunci 49 dB"),
     ("app/race_results.py", "def canonical_status", "status hasil kanonik tanpa DNF target waktu"),
     # v2.0.0: Layar Live, Pengaturan global, overlay MP4, timeline, FFmpeg GPL.
     ("app/live.py", "def live_payload", "payload Layar Live realtime"),
@@ -161,6 +169,22 @@ CHECKS = [
      "cek sintaks live.js di CI"),
     ("tools/engine.spec", '"app.overlay"', "modul overlay ikut PyInstaller"),
     ("THIRD-PARTY.md", "GPL-3.0-or-later", "pemberitahuan lisensi FFmpeg GPL"),
+    # v2.0.1: bank suara TTS 4 suara, kecepatan saat pemutaran, gain 0-49 dB.
+    ("app/config.py", "DECODER_GAIN_MIN_DB = 0.0", "gain decoder minimum 0 dB"),
+    ("app/config.py", "DECODER_GAIN_MAX_DB = 49.0", "gain decoder maksimum 49 dB"),
+    ("app/config.py", "DECODER_GAIN_DEFAULT_DB = 20.0", "gain decoder default 20 dB"),
+    ("app/config.py", "def clamp_decoder_gain", "penjepit gain decoder 0-49 dB"),
+    ("app/tts.py", "BANK_FORMAT_VERSION = 1", "versi format bank TTS"),
+    ("app/tts.py", "def bank_version", "versi bank suara TTS"),
+    ("app/tts.py", "COUNTDOWN_MAX_CLIP = 15", "klip countdown bank 0-15"),
+    ("app/overlay_tts.py", "def _stretch_pcm_mono16", "peregangan tempo WSOLA offline"),
+    ("app/decoder_manager.py", "def apply_gain", "simpan gain + restart decoder"),
+    ("app/webapp.py", '"/api/decoder/gain"', "endpoint pengaturan gain decoder"),
+    ("app/static/quickrace.html", 'id="gainRange"', "slider gain tuner 0-49 dB"),
+    ("app/static/quickrace.html", 'id="soundRate"', "input kecepatan bicara"),
+    ("app/static/sounds.js", "/api/tts/assemble", "pemutaran klip bank TTS"),
+    ("app/static/sounds.js", "preservesPitch", "kecepatan pemutaran menjaga nada"),
+    ("tools/build_tts_bank.py", "def build_bank", "alat build/verifikasi bank TTS"),
 ]
 
 
@@ -175,6 +199,16 @@ STALE = [
      "tab Suara mandiri sudah digabung ke Pengaturan (v2.0.0)"),
     ("app/static/quickrace.html", 'data-view="sound"',
      "tampilan Suara mandiri sudah dihapus (v2.0.0)"),
+    ("app/config.py", "DECODER_GAIN_DB = 49.0",
+     "konstanta gain terkunci lama sudah diganti (v2.0.1)"),
+    ("app/static/quickrace.html", "Gain decoder dikunci",
+     "teks gain terkunci lama sudah diganti (v2.0.1)"),
+    ("app/static/quickrace.html", "Detail teknis decoder",
+     "panel detail teknis decoder harus tetap hilang (v2.0.1)"),
+    ("app/static/quickrace.html", "F1–F5",
+     "katalog 10 suara lama sudah diganti 4 suara (v2.0.1)"),
+    ("app/static/sounds.js", "SUPERTONIC_FETCH_TIMEOUT_MS",
+     "timeout fetch TTS lama sudah dihapus (v2.0.1)"),
 ]
 
 
@@ -225,8 +259,8 @@ REQUIRED = [
     "app/tts.py", "app/signal_quality.py", "app/events.py", "app/event_laps.py",
     "app/event_lap_backfill.py",
     "app/tts_voices/README.md",
-    "tools/fetch_tts_assets.py", "tools/smoke_supertonic.py",
-    "tools/fetch_ffmpeg.py",
+    "tools/fetch_tts_assets.py", "tools/build_tts_bank.py",
+    "tools/smoke_supertonic.py", "tools/fetch_ffmpeg.py",
     "tools/publish_release.mjs",
     "tools/export_event_lap_backfill.py",
     "tools/siapkan_lisensi_decoder.py",
@@ -481,20 +515,29 @@ def check_app_offline() -> bool:
         if "segarkanDecoder" not in t:
             print("  GAGAL   halaman Decoder tidak membaca keadaan mesin (/api/state)")
             ok = False
-        # gain dikunci 49 dB: kontrol/tampilan gain dan detail teknis decoder
-        # harus hilang dari UI; noise realtime tetap tampil di ringkasan.
-        for ident in ("gainRange", "gainVal", "gainStatus", "decGain",
-                      "decoderDetails", "decDiagnostic", "noiseChart"):
+        # v2.0.1: kontrol gain decoder kembali ada; panel detail teknis lama
+        # tetap dihapus. Noise realtime tetap tampil di ringkasan.
+        for ident in ("gainRange", "gainVal", "gainStatus", "gainDev", "decGain"):
+            if f'id="{ident}"' not in html:
+                print(f"  GAGAL   quickrace.html tidak memuat kontrol gain decoder ({ident})")
+                ok = False
+        for ident in ("decGainState", "gainHealth", "decoderDetails",
+                      "decDiagnostic", "noiseChart"):
             if f'id="{ident}"' in html:
-                print(f"  GAGAL   quickrace.html masih memuat kontrol/panel terhapus ({ident})")
+                print(f"  GAGAL   quickrace.html masih memuat panel lama ({ident})")
                 ok = False
         for pola, sebab in (
-            (r"/api/decoder/gain", "endpoint gain decoder"),
-            (r"gainRange", "slider gain decoder"),
             (r"Detail teknis decoder", "detail teknis decoder"),
         ):
             if _re.search(pola, t):
                 print(f"  GAGAL   quickrace.js masih memuat {sebab}")
+                ok = False
+        for pola, sebab in (
+            (r"/api/decoder/gain", "penyimpanan gain decoder"),
+            (r"gainRange", "slider gain decoder"),
+        ):
+            if not _re.search(pola, t):
+                print(f"  GAGAL   quickrace.js tidak memuat {sebab}")
                 ok = False
         for ident in ("decNoise", "decNoiseMeta"):
             if f'id="{ident}"' not in html:
@@ -875,8 +918,8 @@ def check_update_url() -> bool:
         print(f"  ok       URL pembaruan memakai domain publik {expected}")
     return ok
 
-def check_decoder_gain_lock() -> bool:
-    """Gain decoder dikunci 49 dB di backend; tidak ada jalur ubah dari UI/API."""
+def check_v201_features() -> bool:
+    """Guard rilis v2.0.1: bank TTS 4 suara, kecepatan saat pemutaran, gain 0-49 dB."""
     ok = True
 
     def fail(message: str):
@@ -887,24 +930,43 @@ def check_decoder_gain_lock() -> bool:
     def read(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
+    # ---- Gain decoder 0-49 dB (menggantikan kunci 49 dB v2.0.0) ----------
     config = read("app/config.py")
-    if "DECODER_GAIN_DB = 49.0" not in config:
-        fail("app/config.py: DECODER_GAIN_DB harus 49.0")
-    if "decoder_gain:" in config:
-        fail("app/config.py: field decoder_gain harus dihapus")
-    if "def effective_decoder_args" not in config:
-        fail("app/config.py: effective_decoder_args hilang")
+    for marker in ("DECODER_GAIN_MIN_DB = 0.0", "DECODER_GAIN_MAX_DB = 49.0",
+                   "DECODER_GAIN_DEFAULT_DB = 20.0", "def clamp_decoder_gain",
+                   "decoder_gain: float = DECODER_GAIN_DEFAULT_DB",
+                   "def effective_decoder_args", "legacy_gain", "raw_gain",
+                   "clean_devices"):
+        if marker not in config:
+            fail(f"app/config.py: belum memuat kontrak gain v2.0.1 ({marker!r})")
+    if "DECODER_GAIN_DB = 49.0" in config:
+        fail("app/config.py: konstanta gain terkunci 49 dB lama masih ada")
+    if '"%g" % gain' not in config:
+        fail('app/config.py: effective_decoder_args harus memakai "-g", "%g" % gain')
 
     manager = read("app/decoder_manager.py")
-    if "def apply_gain" not in manager or "dikunci" not in manager:
-        fail("app/decoder_manager.py: apply_gain harus menolak perubahan gain")
-    if "effective_decoder_args" not in manager:
-        fail("app/decoder_manager.py: perintah decoder harus memakai effective_decoder_args")
+    for marker in ("def apply_gain", "clamp_decoder_gain",
+                   "effective_decoder_args", "gain {gain:g} dB"):
+        if marker not in manager:
+            fail(f"app/decoder_manager.py: belum memuat kontrak gain ({marker!r})")
+
     webapp_py = read("app/webapp.py")
-    if '"/api/decoder/gain"' not in webapp_py or "410" not in webapp_py:
-        fail("app/webapp.py: /api/decoder/gain harus ditolak (410)")
-    if "decoder_gain" not in webapp_py or '"gain"' not in webapp_py:
-        fail("app/webapp.py: API harus menolak decoder_gain/gain di settings")
+    for marker in ('"/api/decoder/gain"',
+                   '"/api/decoder/gain", "/api/decoder/restart", "/api/decoder/select"',
+                   "Selesaikan sesi sebelum mengubah gain atau restart decoder.",
+                   "Pengaturan decoder terkunci selama sesi berjalan",
+                   '"decoder_gain": (0.0, 49.0)',
+                   '"decoder_gain": float',
+                   'if "gain" in data and "decoder_gain" not in data:',
+                   'if "gain" in data or "decoder_gain" in data:',
+                   "gain harus berupa angka (0–49 dB)",
+                   "Gain harus 0–49 dB.",
+                   "mgr.apply_gain(gain)",
+                   "ctx.cfg.decoder_gain = gain",
+                   'snap["decoder"]["gain"] = cfg.decoder_gain',
+                   '"decoder_gain": cfg.decoder_gain'):
+        if marker not in webapp_py:
+            fail(f"app/webapp.py: belum memuat kontrak gain v2.0.1 ({marker!r})")
 
     signal = read("app/signal_quality.py")
     for banned in ("gain_status", "def grade"):
@@ -918,12 +980,162 @@ def check_decoder_gain_lock() -> bool:
         fail("app/native.py: noise decoder realtime harus tampil")
     if "KEKUATAN SINYAL" not in native:
         fail("app/native.py: kolom Lintasan terakhir harus KEKUATAN SINYAL")
+
+    html = read("app/static/quickrace.html")
+    for ident in ("gainRange", "gainVal", "gainStatus", "gainDev", "decGain"):
+        if f'id="{ident}"' not in html:
+            fail(f"quickrace.html: kontrol gain {ident} harus ada kembali")
+    for ident in ("decGainState", "gainHealth", "decoderDetails",
+                  "decDiagnostic", "noiseChart"):
+        if f'id="{ident}"' in html:
+            fail(f"quickrace.html: panel lama {ident} harus tetap dihapus")
+    for marker in ("Gain penerima", "Gain tuner", "dibaca dari pengaturan",
+                   'min="0" max="49" step="0.1"'):
+        if marker not in html:
+            fail(f"quickrace.html: belum memuat kontrak gain v2.0.1 ({marker!r})")
+
+    qr_js = read("app/static/quickrace.js")
+    for marker in ("/api/decoder/gain", "gainRange", "gainSibuk",
+                   "uiConfirm('Ubah gain ke '", "sedangJalan()",
+                   "disimpan · decoder dijalankan ulang",
+                   "disimpan · decoder tidak sedang dikelola YurLaps",
+                   "gagal disimpan"):
+        if marker not in qr_js:
+            fail(f"quickrace.js: belum memuat kontrak gain v2.0.1 ({marker!r})")
+
+    messages = read("app/i18n_en_messages.py")
+    for marker in ('"Gain penerima": "Receiver gain"',
+                   '"disimpan · decoder dijalankan ulang":',
+                   '"Selesaikan sesi sebelum mengubah gain atau restart decoder.":'):
+        if marker not in messages:
+            fail(f"app/i18n_en_messages.py: terjemahan gain v2.0.1 hilang ({marker!r})")
+    i18n_patterns = read("app/i18n_en.py")
+    for marker in ("Ubah gain ke (.+) dB", "Pemanasan TTS gagal dimulai"):
+        if marker not in i18n_patterns:
+            fail(f"app/i18n_en.py: pola terjemahan v2.0.1 hilang ({marker!r})")
+
+    # ---- TTS v2.0.1: 4 suara, bank pra-render, kecepatan saat pemutaran ---
+    tts_py = read("app/tts.py")
+    for marker in ("BANK_FORMAT_VERSION = 1", 'BANK_DIR_NAME = "bank"',
+                   "COUNTDOWN_MAX_CLIP = 15", "ASSEMBLE_PART_GAP_MS = 80",
+                   "ASSEMBLE_WORD_GAP_MS = 30", "MAX_ASSEMBLE_PARTS = 64",
+                   "MAX_TTS_TEXT_LENGTH = 600", "def bank_version",
+                   "def bank_roots", "def runtime_bank_root",
+                   "def bundled_bank_dir", "def static_bank_clips",
+                   "def _bank_clip_or_synth", "def assemble(",
+                   "def warmup(", "def warmup_status(",
+                   "_synthesize_uncached(text, voice_id, 1.0, language)",
+                   'if kind in ("name", "text"):', 'if kind == "phrase":',
+                   'if kind == "countdown":', 'if kind == "number":',
+                   'if kind == "time":', 'if kind == "remaining":',
+                   "Bagian TTS tidak valid", "Teks TTS kosong",
+                   "Teks TTS terlalu panjang",
+                   "Jenis klip bank TTS tidak valid",
+                   "Kunci klip bank TTS tidak valid"):
+        if marker not in tts_py:
+            fail(f"app/tts.py: belum memuat kontrak bank/parts v2.0.1 ({marker!r})")
+    for voice in ("F1", "F2", "M1", "M2"):
+        if f'"id": "{voice}"' not in tts_py:
+            fail(f"app/tts.py: katalog 4 suara kehilangan {voice}")
+    for retired, replacement in (("F3", "F1"), ("F4", "F1"), ("F5", "F1"),
+                                 ("M3", "M1"), ("M4", "M1"), ("M5", "M1")):
+        if f'"{retired}": "{replacement}"' not in tts_py:
+            fail(f"app/tts.py: migrasi suara {retired}->{replacement} hilang")
+        if f'{{"id": "{retired}"' in tts_py:
+            fail(f"app/tts.py: suara lama {retired} masih ada di katalog")
+    start = tts_py.find("def bank_version()")
+    end = tts_py.find("def _bundled_bank_roots()", start)
+    if start < 0 or end <= start:
+        fail("app/tts.py: bank_version tidak dapat diperiksa")
+    elif "rate" in tts_py[start:end].split('"""')[-1]:
+        fail("app/tts.py: tts_rate tidak boleh masuk ke bank_version")
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from app import tts as tts_module
+        counts = {lang: len(tts_module.static_bank_clips(lang))
+                  for lang in ("id-ID", "en-US")}
+        if counts != {"id-ID": 54, "en-US": 66}:
+            fail(f"app/tts.py: jumlah klip statis salah ({counts})")
+        if tuple(tts_module.VOICE_IDS) != ("F1", "F2", "M1", "M2"):
+            fail(f"app/tts.py: VOICE_IDS salah ({tts_module.VOICE_IDS})")
+    except Exception as exc:
+        fail(f"app/tts.py: gagal memuat kontrak bank ({exc})")
+
+    overlay_tts = read("app/overlay_tts.py")
+    for marker in ("AUDIO_GAP_MS = 90", "def build_tts_cues",
+                   "def default_assemble", "def _stretch_pcm_mono16",
+                   '"parts": parts',
+                   "tts.synthesize(text, voice_id=voice, rate=1.0, language=language)",
+                   "tts.assemble(parts, voice_id=voice, language=language)",
+                   "frames = _stretch_pcm_mono16(frames, target_rate, rate)"):
+        if marker not in overlay_tts:
+            fail(f"app/overlay_tts.py: belum memuat kontrak v2.0.1 ({marker!r})")
+
     sounds = read("app/static/sounds.js")
-    if "decoder_noise" not in sounds or "onDecoderNoise" not in sounds:
-        fail("app/static/sounds.js: SSE decoder_noise harus diteruskan ke UI")
+    for marker in ("decoder_noise", "onDecoderNoise",
+                   "function pickBrowserVoice(language)",
+                   "langOf(voice)===target", "langOf(voice)===prefix",
+                   "Never fall back to a browser voice without the matching locale",
+                   "No client-side fetch timeout",
+                   "SUPERTONIC_AUDIO_TIMEOUT_MS", "preservesPitch",
+                   "playbackRate", "/api/tts/assemble",
+                   "function bankReady()", "ttsBankVersion",
+                   "const LEGACY_VOICE_MAP={F3:'F1',F4:'F1',F5:'F1',M3:'M1',M4:'M1',M5:'M1'}"):
+        if marker not in sounds:
+            fail(f"app/static/sounds.js: belum memuat kontrak TTS v2.0.1 ({marker!r})")
+    if "SUPERTONIC_FETCH_TIMEOUT_MS" in sounds:
+        fail("app/static/sounds.js: timeout fetch TTS lama masih ada")
+
+    for marker in ("Kecepatan bicara", 'id="soundRate"',
+                   'min="0.7" max="1" step="0.1"',
+                   "Empat suara bawaan Supertonic 3"):
+        if marker not in html:
+            fail(f"quickrace.html: belum memuat kontrol TTS v2.0.1 ({marker!r})")
+
+    build_tool = read("tools/build_tts_bank.py")
+    for marker in ("def build_bank", "def verify_bank", "--verify-only",
+                   "tts._synthesize_uncached(text, voice, 1.0, language)"):
+        if marker not in build_tool:
+            fail(f"tools/build_tts_bank.py: belum memuat {marker!r}")
+
+    fetch_tool = read("tools/fetch_tts_assets.py")
+    for voice in ("F1", "F2", "M1", "M2"):
+        if f'"voice_styles/{voice}.json"' not in fetch_tool:
+            fail(f"tools/fetch_tts_assets.py: pin voice_styles/{voice}.json hilang")
+    for retired in ("F3", "F4", "F5", "M3", "M4", "M5"):
+        if f'"voice_styles/{retired}.json"' in fetch_tool:
+            fail(f"tools/fetch_tts_assets.py: masih memin suara lama {retired}")
+
+    workflow = read(".github/workflows/build-windows.yml")
+    for marker in ("Yang berubah di 2.0.1", "python tools/build_tts_bank.py",
+                   "--verify-only --dest desktop/engine/_internal/app/tts_voices/bank"):
+        if marker not in workflow:
+            fail(f"workflow: belum memuat kontrak v2.0.1 ({marker!r})")
+    bank_build = workflow.find("python tools/build_tts_bank.py")
+    pyinstaller_pos = workflow.find("pyinstaller --noconfirm --clean tools/engine.spec")
+    bank_verify = workflow.find(
+        "--verify-only --dest desktop/engine/_internal/app/tts_voices/bank")
+    if not (0 <= bank_build < pyinstaller_pos < bank_verify):
+        fail("urutan workflow harus build bank -> PyInstaller -> verifikasi bank")
+
+    bat = read("build_exe.bat")
+    if not (0 <= bat.find("tools\\fetch_tts_assets.py")
+            < bat.find("tools\\build_tts_bank.py") < bat.find("tools\\engine.spec")):
+        fail("build_exe.bat harus fetch aset -> build bank -> PyInstaller")
+
+    orange = read("docs/ORANGE-PI-4-PRO.md")
+    for marker in ("4 suara", "11 berkas", "tools/build_tts_bank.py",
+                   "supertonic-3-bc1ccad98fce"):
+        if marker not in orange:
+            fail(f"docs/ORANGE-PI-4-PRO.md: belum memuat v2.0.1 ({marker!r})")
+    third = read("THIRD-PARTY.md")
+    for marker in ("11 berkas aset", "tools/build_tts_bank.py"):
+        if marker not in third:
+            fail(f"THIRD-PARTY.md: belum memuat v2.0.1 ({marker!r})")
 
     if ok:
-        print("  ok       gain decoder terkunci 49 dB; noise realtime + kekuatan sinyal RSSI")
+        print("  ok       fitur rilis 2.0.1: bank TTS 4 suara + kecepatan pemutaran, fallback locale ketat, gain decoder 0-49 dB")
     return ok
 
 
@@ -1041,10 +1253,11 @@ def check_v103_features() -> bool:
     if "DECODER_RELEASE_TAG: decoder-v0.2.1" not in workflow:
         fail("workflow tidak memin decoder-v0.2.1")
     positions = [workflow.find(marker) for marker in (
-        "tools/fetch_tts_assets.py", "pyinstaller --noconfirm --clean tools/engine.spec",
+        "tools/fetch_tts_assets.py", "python tools/build_tts_bank.py",
+        "pyinstaller --noconfirm --clean tools/engine.spec",
         "tools/smoke_supertonic.py --engine")]
     if not all(position >= 0 for position in positions) or positions != sorted(positions):
-        fail("urutan workflow harus unduh aset Supertonic -> PyInstaller -> smoke TTS")
+        fail("urutan workflow harus unduh aset Supertonic -> bangun bank -> PyInstaller -> smoke TTS")
     requirements = (ROOT / "requirements.txt").read_text(
         encoding="utf-8", errors="replace")
     for package in ("supertonic", "onnxruntime", "soundfile"):
@@ -1174,10 +1387,11 @@ def check_v105_features() -> bool:
 
 
 def check_v200_features() -> bool:
-    """Guard rilis v2.0.0: Layar Live, Pengaturan global, overlay MP4, FFmpeg GPL, skema 22.
+    """Guard rilis v2.0.1: fitur v2.0.0 + bank TTS/4 suara/gain 0-49 dB.
 
     Kontrak lama (impor eksternal dihapus, lisensi/sumber decoder lengkap,
-    Event qualifying/final, gain 49 dB, target waktu tanpa DNF) tetap dijaga.
+    Event qualifying/final, target waktu tanpa DNF) tetap dijaga. Penguncian
+    gain 49 dB dari v2.0.0 digantikan gain 0-49 dB yang dapat diatur di v2.0.1.
     """
     ok = True
 
@@ -1189,7 +1403,7 @@ def check_v200_features() -> bool:
     def read(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
-    expected = "2.0.0"
+    expected = "2.0.1"
     config_version = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
                                read("app/config.py"), re.M)
     if not config_version or config_version.group(1) != expected:
@@ -1211,8 +1425,11 @@ def check_v200_features() -> bool:
         "VERSI-PAKET.txt": [
             f"PAKET       : {expected} (Electron)",
             f"Yang berubah di {expected}",
+            "tools/build_tts_bank.py",
             "tools/fetch_ffmpeg.py",
             "Layar Live",
+            "Empat suara Supertonic 3",
+            "Gain decoder dapat diatur lagi",
         ],
         "README.md": [
             f"# YurLaps {expected}",
@@ -1220,11 +1437,15 @@ def check_v200_features() -> bool:
             f"YurLaps-Setup-{expected}.exe",
             "Layar Live",
             "Simpan overlay",
+            "Bank suara TTS",
+            "Empat suara Supertonic 3",
+            "Gain decoder dapat diatur lagi",
         ],
         "PANDUAN-BUILD-EXE.md": [
             f"# Build YurLaps Windows {expected}",
             f"YurLaps-Setup-{expected}.exe",
             f"v{expected}",
+            "tools\\build_tts_bank.py",
             "tools\\fetch_ffmpeg.py",
         ],
         "docs/PRODUCTION-CHECKLIST.md": [
@@ -1233,6 +1454,9 @@ def check_v200_features() -> bool:
             "skema 22",
             "Layar Live",
             "Simpan overlay",
+            "tools/build_tts_bank.py",
+            "Gain tuner",
+            "empat suara bawaan",
         ],
         "DEPLOY-UPDATE-WEBSITE.md": [
             f"YurLaps-Setup-{expected}.exe",
@@ -1550,7 +1774,7 @@ def check_v200_features() -> bool:
             fail(f"{rel} memanggil alamat internet (aplikasi harus tetap lokal)")
 
     if ok:
-        print("  ok       fitur rilis 2.0.0: Layar Live, Pengaturan 4 tab, overlay MP4 + FFmpeg GPL, skema 22; kontrak v1.0.7 dipertahankan")
+        print("  ok       fitur rilis 2.0.1: Layar Live, Pengaturan 4 tab, overlay MP4 + FFmpeg GPL, skema 22; kontrak v2.0.0 dipertahankan")
     return ok
 
 
@@ -1568,11 +1792,11 @@ def main() -> int:
     ok = check_single_workflow() and ok
     ok = check_data_update_rules() and ok
     ok = check_app_offline() and ok
-    ok = check_decoder_gain_lock() and ok
     ok = check_event_contract() and ok
     ok = check_v103_features() and ok
     ok = check_v105_features() and ok
     ok = check_v200_features() and ok
+    ok = check_v201_features() and ok
     ok = check_gitignore() and ok
     ok = check_installer() and ok
     ok = check_nsis_hooks() and ok

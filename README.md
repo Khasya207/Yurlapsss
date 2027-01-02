@@ -1,4 +1,4 @@
-# YurLaps 2.0.0
+# YurLaps 2.0.1
 
 YurLaps mencatat passing dari YurLapsDecoder YLP-1 (juga AMB/RC Hourglass),
 menjalankan Practice dan Quick Race, menyimpan hasil lokal, lalu
@@ -17,7 +17,7 @@ Jangan memakai folder aplikasi lama di luar paket ini, dan jangan menjalankan
 HTML dokumentasi sebagai aplikasi. Semua launcher memakai UI produksi yang sama.
 
 Installer dibangun oleh workflow **Build Windows**. Pilih
-`YurLaps-Setup-2.0.0.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
+`YurLaps-Setup-2.0.1.exe` dari artifact `YurLaps-Windows`. File `*-full.exe`
 adalah installer jalur pembaruan lama, bukan installer utama. Nama ZIP portable
 mengikuti `desktop/package.json` (pola `YurLaps-Setup-<versi>.zip`).
 
@@ -42,8 +42,9 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
 - **Decoder**: status driver WinUSB dengan tombol **Pasang driver** dan
   **Periksa ulang**, nilai sinyal dalam satuan fisik: MER/SNR dalam dB dan
   RSSI/noise dalam dBFS (tanpa persen), noise decoder realtime, gain decoder
-  terkunci 49 dB tanpa kontrol di UI, status koneksi yang jujur (aktif hanya
-  setelah decoder benar-benar mengirim data), dan passing log.
+  0–49 dB (default 20 dB) yang dapat diatur perangkat lewat slider **Gain
+  tuner** dengan konfirmasi dan restart decoder, status koneksi yang jujur
+  (aktif hanya setelah decoder benar-benar mengirim data), dan passing log.
 - **Pengaturan**: halaman pengaturan global dengan empat tab: **Umum**
   (bahasa antarmuka Indonesia/English dan kontrol **Layar Live**), **Overlay**
   (template, kolom, warna, header/branding, pratinjau 16:9, dan pengaturan
@@ -52,20 +53,28 @@ Lihat [panduan build](PANDUAN-BUILD-EXE.md) dan
   topbar, atau tombol pembaruan di footer sidebar.
 - **Suara** (di dalam Pengaturan): lima tombol tes terpisah (beep passing, beep
   diabaikan, countdown, horn, pengumuman TTS); Supertonic 3 TTS lokal offline
-  untuk bahasa Indonesia (`id-ID`) dan Inggris (`en-US`) dengan sepuluh suara
-  bawaan (`F1`–`F5` wanita dan `M1`–`M5` pria). Pilihan suara tidak bergantung
+  untuk bahasa Indonesia (`id-ID`) dan Inggris (`en-US`) dengan empat suara
+  bawaan (`F1`–`F2` wanita dan `M1`–`M2` pria). Pilihan suara tidak bergantung
   pada bahasa TTS dan seluruh pengumuman (termasuk countdown, lap, best lap,
   posisi, sisa waktu, finish, dan hasil) mengikuti bahasa TTS yang dipilih.
-  Angka dan waktu lap dieja menjadi kata; desimal dibaca "koma"/"point" digit
-  per digit. Countdown 5–15 berjalan tetap 1,5 detik per angka, memakai kanal
-  khusus (nada lalu angka dengan jeda 140 ms, angka sudah
-  di-prewarm/didekode, antrean ditahan sampai GO), dan status/countdown UI
-  disinkronkan lewat SSE `race_event` dengan polling sebagai cadangan. Build
-  Windows menyertakan runtime Supertonic 3 dan 17 aset model/suara terpin; bila
-  runtime atau aset tidak tersedia/gagal (mis. source non-Windows tanpa
-  Supertonic), aplikasi hanya memakai cadangan suara browser dengan locale yang
-  sama. Bahasa antarmuka dan pengaturan TTS tetap terpisah, dan tidak ada teks
-  atau suara yang dikirim ke internet.
+  Kalimat pengumuman tetap, kata bilangan, dan angka countdown 0–15 dirender
+  sekali ke bank suara per bahasa/suara (8 paket, 480 klip) lalu dipakai ulang;
+  hanya nama pembalap yang disintesis saat pertama dipakai dan disimpan di
+  cache. Bank disiapkan di latar belakang saat aplikasi mulai tanpa memblokir
+  race, dan klip yang belum ada diisi malas saat dibutuhkan. Kecepatan bicara
+  0.7–1.0 dirender pada kecepatan normal di bank lalu diterapkan saat
+  pemutaran dengan nada tetap terjaga. Angka dan waktu lap dieja menjadi kata;
+  desimal dibaca "koma"/"point" digit per digit. Countdown 5–15 berjalan tetap
+  1,5 detik per angka, memakai kanal khusus (nada lalu angka dengan jeda
+  140 ms, angka sudah di-prewarm/didekode, antrean ditahan sampai GO), dan
+  status/countdown UI disinkronkan lewat SSE `race_event` dengan polling
+  sebagai cadangan. Build Windows menyertakan runtime Supertonic 3, aset
+  model/suara terpin, dan bank suara siap pakai; bila runtime atau aset tidak
+  tersedia/gagal (mis. source non-Windows tanpa Supertonic), aplikasi hanya
+  memakai cadangan suara browser dengan locale yang persis sama, dan melewati
+  pengumuman bila tidak ada suara browser dengan locale tersebut. Bahasa
+  antarmuka dan pengaturan TTS tetap terpisah, dan tidak ada teks atau suara
+  yang dikirim ke internet.
 - **Layar Live**: jendela Electron kedua di monitor eksternal (proyektor/HDMI)
   yang menampilkan klasemen, clock, dan status sesi secara realtime lewat SSE
   `live_state`, memakai kanvas overlay yang sama dengan pratinjau/video.
@@ -150,6 +159,39 @@ final yang sedang ditunggu. Reset final bawah menghapus bumper yang sudah
 masuk dan mengembalikan final atas yang belum dimulai ke status menunggu.
 Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
 
+## Perubahan 2.0.1
+
+- **Bank suara TTS**: kalimat pengumuman tetap, kata bilangan, dan angka
+  countdown 0–15 dirender sekali ke bank WAV per versi aset, bahasa, dan suara
+  (8 paket: 4 suara × `id-ID`/`en-US`; 480 klip) lalu dipakai ulang. Aplikasi
+  mencari bank bawaan `app/tts_voices/bank` lebih dulu, lalu bank runtime
+  `~/.yurlaps/bank`; klip yang belum ada diisi malas saat dibutuhkan. Hanya nama
+  pembalap yang disintesis saat pertama dipakai (cache per bank/bahasa/suara).
+  Pemanasan bank berjalan di latar belakang saat aplikasi dimulai tanpa
+  memblokir race. Build Windows menjalankan `tools/build_tts_bank.py` untuk
+  membuat bank dan memverifikasinya di paket Electron.
+- **Empat suara Supertonic 3**: katalog suara menjadi `F1`–`F2` wanita dan
+  `M1`–`M2` pria, masing-masing mendukung `id-ID` dan `en-US`. Konfigurasi lama
+  `F3`–`F5` dimigrasikan ke `F1` dan `M3`–`M5` ke `M1`.
+- **Kecepatan bicara saat pemutaran**: `tts_rate` 0.7–1.0 tidak lagi masuk ke
+  kunci bank/cache; klip dirender pada 1.0 lalu diregangkan secara offline
+  (WSOLA, nada terjaga) atau diputar dengan `playbackRate` + `preservesPitch`
+  di browser. Kecepatan di atas 1.0 tetap tidak disarankan.
+- **Fallback TTS ketat**: bila runtime Supertonic gagal, cadangan browser hanya
+  dipakai untuk locale yang persis sama; tanpa suara yang cocok, pengumuman
+  dilewati (tidak memakai suara beraksen lain). Permintaan Supertonic yang
+  lambat tidak lagi memicu fallback browser lebih awal.
+- **Gain decoder dapat diatur lagi (0–49 dB, default 20 dB)**: menggantikan
+  kontrak 2.0.0 yang mengunci gain di 49 dB. `/api/decoder/gain` aktif kembali,
+  `/api/settings` menerima `decoder_gain` (alias `gain`), dan setiap perangkat
+  decoder menyimpan profil `{enabled, gain}`. Profil lama dengan `-g` dimigrasi
+  otomatis. UI Decoder kembali menampilkan slider **Gain tuner** 0–49 dB dengan
+  konfirmasi sebelum menyimpan dan restart decoder terkelola; perubahan tetap
+  dikunci saat sesi berjalan. Nilai di luar 0–49 ditolak `400`.
+- **Terjemahan & dokumen**: pesan baru diterjemahkan ke Inggris; versi naik ke
+  **2.0.1** di `app/config.py`, Electron, lockfile, installer, dan dokumen.
+  Skema SQLite tetap 22.
+
 ## Perubahan 2.0.0
 
 - **Layar Live** menjadi jendela Electron kedua di monitor eksternal untuk
@@ -198,8 +240,9 @@ Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
   `app.overlay`, `app.overlay_tts`, `app.timeline`, dan `app.live`.
 - Versi naik ke **2.0.0** (`app/config.py`, Electron, lockfile, installer, dan
   dokumen); skema SQLite naik dari 21 ke **22** dengan migrasi otomatis. Kontrak
-  v1.0.7 dipertahankan (Event qualifying/final, gain decoder terkunci 49 dB,
-  target waktu tanpa DNF, impor eksternal dihapus).
+  v1.0.7 dipertahankan (Event qualifying/final, target waktu tanpa DNF, impor
+  eksternal dihapus); penguncian gain decoder 49 dB saat itu kemudian diganti
+  dengan gain 0–49 dB yang dapat diatur di 2.0.1.
 
 ## Perubahan 1.0.7
 
@@ -215,6 +258,7 @@ Jumlah bump, batas grid, dan urutan lomba juga tertulis di lembar Regulasi.
   mengunci koreksi.
 - Gain decoder dikunci 49 dB di backend: kontrol, tampilan, dan endpoint gain
   dihapus (`/api/decoder/gain` → `410`; `decoder_gain`/`gain` di API → `400`).
+  Penguncian ini dibuka kembali di 2.0.1 (gain 0–49 dB dapat diatur).
   Noise decoder ditampilkan realtime dari `noise_power` (SSE `decoder_noise`
   dengan fallback `/api/state`), dan kolom **Kekuatan sinyal** pada Lintasan
   terakhir memakai RSSI mentah (`rssi_dbfs`, fallback `rssi`).
@@ -401,15 +445,17 @@ python3 -m venv .venv
 Build Windows menyertakan runtime Supertonic 3 (`supertonic==1.3.1` beserta
 `onnxruntime`, `numpy`, `soundfile`, `huggingface-hub`, dan dependensi
 transitifnya yang dipin di `requirements.txt` dengan marker
-`sys_platform == "win32"` untuk Python ≥3.12) serta 17 aset model/suara
-(`LICENSE`, enam berkas `onnx/`, dan sepuluh `voice_styles/*.json`) yang diunduh
+`sys_platform == "win32"` untuk Python ≥3.12) serta 11 aset model/suara
+(`LICENSE`, enam berkas `onnx/`, dan empat `voice_styles/*.json`) yang diunduh
 dan diverifikasi ukuran + SHA-256 dari revisi Hugging Face terpin oleh
-`tools/fetch_tts_assets.py` sebelum PyInstaller. Aset tersebut tidak disimpan
-di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
+`tools/fetch_tts_assets.py` sebelum PyInstaller, lalu bank pengumuman 8 paket
+dibangun dengan `tools/build_tts_bank.py` dan ikut dibundel. Aset tersebut
+tidak disimpan di repo ini (lihat [app/tts_voices/README.md](app/tts_voices/README.md)).
 Untuk source non-Windows (mis. appliance Orange Pi), pasang runtime dan aset
-Supertonic secara manual; tanpa runtime/aset tersebut pengumuman hanya memakai
-fallback suara browser dengan locale yang sama (`id-ID`/`en-US`) dan tidak ada
-teks atau suara yang dikirim ke internet.
+Supertonic secara manual lalu bangun bank dengan `tools/build_tts_bank.py`;
+tanpa runtime/aset/bank tersebut pengumuman hanya memakai fallback suara
+browser dengan locale yang persis sama (`id-ID`/`en-US`) dan tidak ada teks
+atau suara yang dikirim ke internet.
 
 Buka `http://IP-KOMPUTER:8080` dari LAN. Untuk desktop source di Windows,
 `python run_stintlab.py` membuka UI melalui Edge/Chrome mode aplikasi. Argumen

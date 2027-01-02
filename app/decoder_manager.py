@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .config import Config, app_root, default_data_dir
+from .config import Config, app_root, clamp_decoder_gain, default_data_dir
 
 IS_WINDOWS = os.name == "nt"
 
@@ -95,6 +95,7 @@ class DecoderStatus:
     state: str = "idle"            # idle | starting | running | error | downloading
     message: str = ""
     args: list = field(default_factory=list)   # argumen aktif
+    gain: Optional[float] = None               # gain tuner aktif (dB)
     freq_hz: Optional[float] = None            # frekuensi center dari stderr decoder
     device_present: Optional[bool] = None     # hasil deteksi USB terakhir
 
@@ -106,6 +107,7 @@ class DecoderStatus:
             "last_error": self.last_error, "state": self.state,
             "message": self.message,
             "args": list(self.args or []),
+            "gain": self.gain,
             "freq_hz": self.freq_hz,
             "device_present": self.device_present,
         }
@@ -341,7 +343,8 @@ class DecoderManager(threading.Thread):
             return False
         threading.Thread(target=self._record_decoder_log, args=(proc,), daemon=True).start()
         self._publish(running=True, pid=proc.pid, exe=str(exe), started_at=time.time(),
-                      state="starting", last_error="", args=args, freq_hz=None,
+                      state="starting", last_error="", args=args,
+                      gain=clamp_decoder_gain(self.cfg.decoder_gain), freq_hz=None,
                       message=f"Decoder dijalankan (PID {proc.pid})")
         self.engine.log("info", f"Decoder dijalankan di latar belakang: {exe.name}"
                                 + (f" ({' '.join(args)})" if args else ""))
@@ -633,7 +636,14 @@ class DecoderManager(threading.Thread):
             t.start()
 
     def apply_gain(self, gain: float, delay: float = 1.2) -> float:
-        """Gain decoder dikunci 49 dB sehingga perubahan selalu ditolak."""
-        from .config import DECODER_GAIN_DB
-        raise ValueError(
-            f"Gain decoder dikunci pada {DECODER_GAIN_DB:g} dB dan tidak dapat diubah.")
+        """Simpan gain baru (0..49 dB) lalu restart decoder bila dikelola."""
+        gain = clamp_decoder_gain(gain, default=self.cfg.decoder_gain)
+        self.cfg.decoder_gain = gain
+        try:
+            self.cfg.save()
+        except Exception:
+            pass
+        self._publish(gain=gain)
+        if self.cfg.manage_decoder and self.status.running:
+            self.restart_later(delay, reason=f"gain {gain:g} dB")
+        return gain

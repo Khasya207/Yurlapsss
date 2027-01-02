@@ -54,6 +54,7 @@ from app.overlay_tts import (
     build_audio_track,
     build_tts_cues,
     countdown_words,
+    default_assemble,
     default_synth,
     finish_phrase,
     last_lap_phrase,
@@ -467,7 +468,7 @@ class OverlaySettingsTests(unittest.TestCase):
         self.assertEqual(payload["settings"]["rows"], 4)
 
     def test_version_and_config_load_save_roundtrip(self):
-        self.assertEqual(APP_VERSION, "2.0.0")
+        self.assertEqual(APP_VERSION, "2.0.1")
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {"YURLAPS_DATA": tmp}):
                 cfg = Config()
@@ -818,6 +819,52 @@ class OverlayTtsCueTests(unittest.TestCase):
         self.assertEqual([c["text"] for c in only_last],
                          ["Alpha lap terakhir", "Balapan selesai", "Alpha posisi satu"])
 
+    def test_cues_include_structured_parts_for_bank_assembly(self):
+        events = [
+            ev(1000, 1, "countdown", value=3),
+            ev(1100, 2, "driver_passing", tts_name="Alpha", position=2,
+               lap=4, origin=False),
+            ev(1200, 3, "best_lap", tts_name="Alpha", lap_ms=10234),
+            ev(1300, 4, "time_remaining", tts_name="Beta",
+               threshold_ms=45000),
+            ev(1400, 5, "time_up", tts_name=""),
+            ev(1500, 6, "finish", results=[
+                {"tts_name": "Alpha", "position": 1}]),
+        ]
+        sound = tts_sound(announce_lap=True, announce_position_mode="passing",
+                          announce_best_lap_mode="immediate",
+                          announce_remaining_scope="all", announce_time_up=True,
+                          announce_finish=True)
+        cues = build_tts_cues(self.timeline(events), sound)
+        self.assertEqual([c["text"] for c in cues], [
+            "tiga",
+            "Alpha posisi dua lap empat",
+            "Alpha lap terbaik sepuluh koma dua tiga empat detik",
+            "Beta sisa waktu empat puluh lima detik",
+            "Waktu habis",
+            "Balapan selesai",
+            "Alpha posisi satu",
+        ])
+        self.assertEqual([c["parts"] for c in cues], [
+            [{"kind": "countdown", "value": 3}],
+            [{"kind": "name", "text": "Alpha"},
+             {"kind": "phrase", "key": "position"},
+             {"kind": "number", "value": 2},
+             {"kind": "phrase", "key": "lap"},
+             {"kind": "number", "value": 4}],
+            [{"kind": "name", "text": "Alpha"},
+             {"kind": "phrase", "key": "best_lap"},
+             {"kind": "time", "value": 10234.0},
+             {"kind": "phrase", "key": "seconds"}],
+            [{"kind": "name", "text": "Beta"},
+             {"kind": "remaining", "value": 45000.0}],
+            [{"kind": "phrase", "key": "time_up"}],
+            [{"kind": "phrase", "key": "race_finished"}],
+            [{"kind": "name", "text": "Alpha"},
+             {"kind": "phrase", "key": "position"},
+             {"kind": "number", "value": 1}],
+        ])
+
     def test_cues_sorted_by_time_and_clamped(self):
         events = [
             ev(3000, 3, "countdown", value=1),
@@ -1026,15 +1073,18 @@ class OverlayAudioTrackTests(unittest.TestCase):
             calls.append((text, language, voice, rate))
             return make_wav(100, rate=8000)
 
+        # The synth hook always receives 1.0; rate is clamped to 0.7–1.0 and
+        # applied afterwards as a pitch-preserving time-stretch.
         cases = [
             ({"tts_rate": 9, "tts_language": "en-US", "tts_voice": "F1"},
-             ("en-US", "F1", 1.0)),
+             ("en-US", "F1", 1.0), 100),
             ({"tts_rate": "abc", "tts_language": "", "tts_voice": ""},
-             ("id-ID", "M1", 1.0)),
-            ({"tts_rate": 0.1}, ("id-ID", "M1", 0.7)),
-            ({"tts_rate": 1.4}, ("id-ID", "M1", 1.0)),
+             ("id-ID", "M1", 1.0), 100),
+            ({"tts_rate": 0.1}, ("id-ID", "M1", 1.0), 143),
+            ({"tts_rate": 1.4}, ("id-ID", "M1", 1.0), 100),
+            ({"tts_rate": 0.85}, ("id-ID", "M1", 1.0), 118),
         ]
-        for sound_over, expected in cases:
+        for sound_over, expected, duration_ms in cases:
             with self.subTest(sound=sound_over):
                 info, cues, warnings = build_audio_track(
                     timeline, dict(tts_sound(), **sound_over), self.dir,
@@ -1042,13 +1092,121 @@ class OverlayAudioTrackTests(unittest.TestCase):
                 self.assertIsNotNone(info)
                 self.assertEqual(warnings, [])
                 self.assertEqual(calls[-1][1:], expected)
+                self.assertEqual(info["last_cue_end_ms"], duration_ms)
 
-    def test_default_synth_delegates_to_tts_engine(self):
+    def test_default_synth_delegates_to_tts_engine_at_normal_speed(self):
         with patch("app.tts.synthesize", return_value=b"RIFFDATA") as mocked:
             out = default_synth("Halo", "id-ID", "F2", 0.9)
         self.assertEqual(out, b"RIFFDATA")
-        mocked.assert_called_once_with("Halo", voice_id="F2", rate=0.9,
+        mocked.assert_called_once_with("Halo", voice_id="F2", rate=1.0,
                                        language="id-ID")
+
+    def test_default_assemble_delegates_to_tts_engine(self):
+        parts = [{"kind": "phrase", "key": "lap"}]
+        with patch("app.tts.assemble", return_value=b"RIFFDATA") as mocked:
+            out = default_assemble(parts, "en-US", "F2")
+        self.assertEqual(out, b"RIFFDATA")
+        mocked.assert_called_once_with(parts, voice_id="F2", language="en-US")
+
+    def test_assemble_hook_receives_parts_at_normal_speed_and_stretches(self):
+        timeline = audio_timeline(self._events([(0, 3), (500, 2)]),
+                                  duration_ms=0)
+        assemble_calls = []
+        synth_calls = []
+
+        def assemble(parts, language, voice):
+            assemble_calls.append((parts, language, voice))
+            amp = 1000 if parts[0]["value"] == 3 else 2000
+            return make_wav(100, rate=8000, sample=amp)
+
+        def synth(*args):
+            synth_calls.append(args)
+            raise AssertionError("synth hook must not be used with assemble")
+
+        sound = tts_sound(tts_language="id-ID", tts_voice="F2", tts_rate=0.8)
+        info, cues, warnings = build_audio_track(
+            timeline, sound, self.dir, synth=synth, assemble=assemble)
+        self.assertEqual(warnings, [])
+        self.assertEqual(synth_calls, [])
+        self.assertEqual(assemble_calls, [
+            ([{"kind": "countdown", "value": 3}], "id-ID", "F2"),
+            ([{"kind": "countdown", "value": 2}], "id-ID", "F2"),
+        ])
+        # 100 ms clip stretched to 125 ms at 0.8; second cue at 500 ms.
+        self.assertEqual(info["cues"], 2)
+        self.assertEqual(info["texts"], ["tiga", "dua"])
+        self.assertEqual(info["last_cue_end_ms"], 625)
+        self.assertEqual(info["duration_ms"], 926)
+        params, samples = read_wav(self.dir / "audio.wav")
+        self.assertEqual(params, (1, 2, 8000, 7408))
+        # WSOLA fades each clip at its edges; check energy inside the clips
+        # and silence in the gap and after the second cue.
+        self.assertGreater(max(samples[:1000]), 500)
+        self.assertLessEqual(max(samples[:1000]), 1000)
+        self.assertEqual(list(samples[1000:4000]), [0] * 3000)
+        self.assertGreater(max(samples[4000:5000]), 1000)
+        self.assertLessEqual(max(samples[4000:5000]), 2000)
+        self.assertEqual(list(samples[5000:]), [0] * (len(samples) - 5000))
+
+    def test_build_audio_track_default_path_uses_bank_assemble(self):
+        timeline = audio_timeline(self._events([(0, 1)]), duration_ms=0)
+        wav = make_wav(100, rate=8000, sample=1500)
+        with patch("app.tts.assemble", return_value=wav) as mocked:
+            info, cues, warnings = build_audio_track(
+                timeline, tts_sound(tts_language="en-US", tts_voice="M2"),
+                self.dir)
+        self.assertEqual(warnings, [])
+        mocked.assert_called_once_with(
+            [{"kind": "countdown", "value": 1}],
+            voice_id="M2", language="en-US")
+        self.assertEqual(info["last_cue_end_ms"], 100)
+        self.assertEqual(info["texts"], ["one"])
+        params, samples = read_wav(self.dir / "audio.wav")
+        self.assertEqual(params[1:3], (2, 8000))
+        self.assertEqual(samples[0], 1500)
+
+    def test_wsola_stretch_preserves_pitch_and_expected_length(self):
+        import math
+        rate = 8000
+        n_in = 4000  # 0.5 s
+        freq = 440.0
+        samples = array.array("h", (
+            int(round(12000 * math.sin(2 * math.pi * freq * i / rate)))
+            for i in range(n_in)))
+        frames = samples.tobytes()
+        self.assertEqual(
+            overlay_tts._stretch_pcm_mono16(frames, rate, 1.0), frames)
+        for invalid in (0.0, -0.5, 0.01, 1.2, 9.0, "abc", float("nan"),
+                        float("inf")):
+            self.assertEqual(
+                overlay_tts._stretch_pcm_mono16(frames, rate, invalid),
+                frames, invalid)
+        self.assertEqual(
+            overlay_tts._stretch_pcm_mono16(b"", rate, 0.7), b"")
+        self.assertEqual(
+            overlay_tts._stretch_pcm_mono16(frames[:2], rate, 0.7),
+            frames[:2])
+
+        for speed in (0.7, 0.85):
+            out = overlay_tts._stretch_pcm_mono16(frames, rate, speed)
+            self.assertEqual(len(out), int(round(n_in / speed)) * 2, speed)
+            stretched = array.array("h")
+            stretched.frombytes(out)
+            self.assertLessEqual(max(stretched), 32767)
+            self.assertGreaterEqual(min(stretched), -32768)
+            # Estimate pitch from positive zero crossings in the interior.
+            h = 40
+            edges = 0
+            for pos in range(h, len(stretched) - h):
+                if stretched[pos - 1] <= 0 < stretched[pos]:
+                    edges += 1
+            duration = (len(stretched) - 2 * h) / float(rate)
+            measured = edges / duration
+            self.assertAlmostEqual(measured, freq, delta=35.0, msg=speed)
+            # Amplitude stays near the input level (no window attenuation).
+            middle = stretched[len(stretched) // 4: 3 * len(stretched) // 4]
+            self.assertGreater(max(middle), 9000)
+            self.assertLess(max(middle), 13000)
 
 
 # ---------------------------------------------------------------------------

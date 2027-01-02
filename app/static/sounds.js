@@ -1,7 +1,9 @@
 /* Passing beeps are immediate. Supertonic TTS uses a separate FIFO queue.
    Announcements use the configured TTS language (Indonesian id-ID or
-   English en-US). Browser speech in the same locale is a last-resort
-   fallback when the local Supertonic runtime fails. */
+   English en-US) with four voices. Fixed phrases, number words, and countdown
+   numbers come from the pre-rendered bank at normal speed; the player applies
+   the configured playback rate. Browser speech in the exact same locale is a
+   last-resort fallback and is skipped when no matching voice exists. */
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
@@ -12,18 +14,11 @@ const DEFAULT_VOICE='M1';
 const FALLBACK_VOICES=[
   {id:'F1',name:'Wanita 1',gender:'female',default:false},
   {id:'F2',name:'Wanita 2',gender:'female',default:false},
-  {id:'F3',name:'Wanita 3',gender:'female',default:false},
-  {id:'F4',name:'Wanita 4',gender:'female',default:false},
-  {id:'F5',name:'Wanita 5',gender:'female',default:false},
   {id:'M1',name:'Pria 1',gender:'male',default:true},
-  {id:'M2',name:'Pria 2',gender:'male',default:false},
-  {id:'M3',name:'Pria 3',gender:'male',default:false},
-  {id:'M4',name:'Pria 4',gender:'male',default:false},
-  {id:'M5',name:'Pria 5',gender:'male',default:false}
+  {id:'M2',name:'Pria 2',gender:'male',default:false}
 ];
 const queue=[];
 const MAX_QUEUE=60;
-const SUPERTONIC_FETCH_TIMEOUT_MS=12000;
 const SUPERTONIC_AUDIO_TIMEOUT_MS=30000;
 const TTS_CACHE_LIMIT=120;
 const COUNTDOWN_TONE_GAP_MS=140;
@@ -42,6 +37,7 @@ let raceUiHandler=null;
 let decoderNoiseHandler=null;
 const bufferedRaceEvents=[];
 let supertonicStatus=null;
+let ttsBankVersion='';
 let settings={sound_passing:true,sound_ignore:true,sound_countdown:true,announce_driver:false,announce_practice_lap:true,
   announce_position_mode:'off',announce_lap:false,announce_best_lap_mode:'off',announce_best_lap_every:3,
   announce_last_lap:false,announce_finish:true,announce_time_up:true,announce_remaining_scope:'off',
@@ -259,9 +255,89 @@ function practiceEndPhrase(language=currentTtsLanguage()){
   return isEnglish(language)?'Practice time is up':'Waktu latihan habis';
 }
 
+/* ---------- structured announcement parts -----------------------------
+   Each part matches one /api/tts/assemble kind in app/tts.py.  Fixed
+   phrases, number words, lap-time words, remaining-time phrases, and
+   countdown 0-15 come from the pre-rendered bank; only driver names are
+   synthesized at runtime.  The same parts are used for every language. */
+function partName(text){return {kind:'name',text:String(text||'')};}
+function partPhrase(key){return {kind:'phrase',key:String(key||'')};}
+function partNumber(value){return {kind:'number',value:Number(value)};}
+function partTime(ms){return {kind:'time',value:Number(ms)};}
+function partRemaining(ms){return {kind:'remaining',value:Number(ms)};}
+function partCountdown(value){return {kind:'countdown',value:Number(value)};}
+function partText(text){return {kind:'text',text:String(text||'')};}
+function practiceLapCue(name,lapMs,language=currentTtsLanguage()){
+  return {text:practiceLapText(name,lapMs,language),
+    parts:[partName(name),partPhrase('lap'),partTime(lapMs),partPhrase('seconds')]};
+}
+function bestLapCue(name,lapMs,language=currentTtsLanguage()){
+  return {text:bestLapText(name,lapMs,language),
+    parts:[partName(name),partPhrase('best_lap'),partTime(lapMs),partPhrase('seconds')]};
+}
+function positionCue(name,position,language=currentTtsLanguage()){
+  return {text:positionPhrase(name,position,language),
+    parts:[partName(name),partPhrase('position'),partNumber(position)]};
+}
+function lastLapCue(name,position,language=currentTtsLanguage()){
+  const parts=[partName(name)];
+  if(position)parts.push(partPhrase('position'),partNumber(position));
+  parts.push(partPhrase('last_lap'));
+  return {text:lastLapPhrase(name,position,language),parts};
+}
+function finishCue(name,language=currentTtsLanguage()){
+  return {text:finishPhrase(name,language),parts:[partName(name),partPhrase('finished')]};
+}
+function timeUpCue(name,language=currentTtsLanguage()){
+  const parts=name?[partName(name),partPhrase('time_up')]:[partPhrase('time_up')];
+  return {text:timeUpPhrase(name,language),parts};
+}
+function raceFinishCue(language=currentTtsLanguage()){
+  return {text:raceFinishPhrase(language),parts:[partPhrase('race_finished')]};
+}
+function testCue(language=currentTtsLanguage()){
+  return {text:testPhrase(language),parts:[partPhrase('sound_test')]};
+}
+function practiceEndCue(language=currentTtsLanguage()){
+  return {text:practiceEndPhrase(language),parts:[partPhrase('practice_end')]};
+}
+function remainingCue(name,threshold,language=currentTtsLanguage()){
+  const ms=Number(threshold);
+  const value=Number.isFinite(ms)?ms:0;
+  const words=remainingWords(value,language);
+  return {text:`${name?name+' ':''}${words}`,
+    parts:name?[partName(name),partRemaining(value)]:[partRemaining(value)]};
+}
+function countdownCue(value,language=currentTtsLanguage()){
+  return {text:countdownWords(value,language),parts:[partCountdown(value)]};
+}
+function passingCue(name,position,lap,language=currentTtsLanguage()){
+  const parts=[partName(name)],texts=[];
+  if(position){parts.push(partPhrase('position'),partNumber(position));
+    texts.push((isEnglish(language)?'position ':'posisi ')+spellNumber(position,language));}
+  if(lap!=null){parts.push(partPhrase('lap'),partNumber(lap));
+    texts.push('lap '+spellNumber(lap,language));}
+  return {text:texts.length?`${name} ${texts.join(' ')}`:'',parts};
+}
+
 /* ---------- Supertonic audio cache and playback ----------------------- */
-function makeTtsJob(text,language,voice,rate){
+function canonicalParts(parts,text){
+  if(!Array.isArray(parts)||!parts.length)return [partText(text)];
+  return parts.map(part=>{
+    if(!part||typeof part!=='object')return partText(part);
+    const kind=String(part.kind||part.type||'').toLowerCase();
+    if(kind==='name')return partName(part.text??part.name??'');
+    if(kind==='phrase')return partPhrase(part.key??part.phrase??'');
+    if(kind==='number')return partNumber(part.value??part.number);
+    if(kind==='time')return partTime(part.value??part.time??part.ms);
+    if(kind==='remaining')return partRemaining(part.value??part.remaining??part.ms);
+    if(kind==='countdown')return partCountdown(part.value??part.countdown);
+    return partText(part.text||'');
+  });
+}
+function makeTtsJob(text,language,voice,rate,parts){
   return {text:String(text||''),
+    parts:canonicalParts(parts,text),
     language:canonicalTtsLanguage(language===undefined?settings.tts_language:language),
     voice:voice===undefined?selectedVoiceId():String(voice||''),
     rate:clampRate(rate===undefined?settings.tts_rate:rate)};
@@ -270,8 +346,18 @@ function invalidateTtsCache(){
   ttsGeneration++;prewarmToken++;
   ttsCache.clear();decodedTts.clear();decodePending.clear();inflightFetches.clear();
 }
+function setTtsBankVersion(value){
+  const next=String(value||'');
+  if(next===ttsBankVersion)return;
+  ttsBankVersion=next;
+  invalidateTtsCache();
+}
 function ttsCacheKey(job){
-  return ttsGeneration+'|'+canonicalTtsLanguage(job.language)+'|'+String(job.voice||'')+'|'+Number(job.rate).toFixed(2)+'|'+job.text;
+  const parts=job.parts||canonicalParts(null,job.text);
+  // Playback speed is intentionally absent: WAVs are always rendered at 1.0
+  // and playbackRate is applied by the player.
+  return ttsGeneration+'|'+ttsBankVersion+'|'+canonicalTtsLanguage(job.language)+'|'+
+    String(job.voice||'')+'|'+JSON.stringify(parts);
 }
 function cachePut(key,blob){
   if(ttsCache.has(key))ttsCache.delete(key);
@@ -316,9 +402,11 @@ function ensureDecoded(key,blob){
 }
 function fetchSupertonicBlob(job,voiceId){
   if(typeof window.fetch!=='function')return Promise.reject(new Error('fetch unavailable'));
-  const body={text:job.text,language:canonicalTtsLanguage(job.language)};
+  const body={parts:job.parts||canonicalParts(null,job.text),language:canonicalTtsLanguage(job.language)};
   if(voiceId)body.voice=voiceId;
-  const run=()=>window.fetch(ttsUrl('/api/tts/synthesize'),{
+  // No client-side fetch timeout: slow Supertonic synthesis on first use must
+  // finish instead of falling back to a browser voice after 12 seconds.
+  const run=()=>window.fetch(ttsUrl('/api/tts/assemble'),{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   }).then(res=>{
     if(!res||!res.ok)throw new Error('Supertonic HTTP '+(res?res.status:'error'));
@@ -352,7 +440,7 @@ function prefetchQueued(){
   if(typeof window.fetch!=='function'||!queue.length)return;
   const next=queue[0];
   if(!next)return;
-  const job=makeTtsJob(next.text,next.language,next.voice,next.rate);
+  const job=makeTtsJob(next.text,next.language,next.voice,next.rate,next.parts);
   const key=ttsCacheKey(job);
   if(ttsCache.has(key)||inflightFetches.has(key))return;
   fetchTtsBlob(job).catch(()=>{});
@@ -367,7 +455,8 @@ function prewarmCountdown(){
     if(speaking||raceActive||countdownActive){setTimeout(step,300);return;}
     if(index>=COUNTDOWN_PREWARM_VALUES.length)return;
     const value=COUNTDOWN_PREWARM_VALUES[index++];
-    const job=makeTtsJob(countdownWords(value,language),language,voice,rate);
+    const cue=countdownCue(value,language);
+    const job=makeTtsJob(cue.text,language,voice,rate,cue.parts);
     const key=ttsCacheKey(job);
     if(decodedTts.has(key)){step();return;}
     const cached=ttsCache.get(key);
@@ -395,7 +484,6 @@ function preemptNormalSpeech(){
   const session=currentJob;
   if(!session||session.countdown)return;
   session.done=true;
-  clearFetchTimer(session);
   clearAudioTimer(session);
   clearSpeechTimers();
   stopSessionAudio(session);
@@ -429,7 +517,7 @@ function cancelCountdownPlayback(){
   if(session){
     session.done=true;
     if(currentJob===session){
-      clearFetchTimer(session);clearAudioTimer(session);clearSpeechTimers();stopSessionAudio(session);
+      clearAudioTimer(session);clearSpeechTimers();stopSessionAudio(session);
       try{if(window.speechSynthesis&&window.speechSynthesis.cancel)window.speechSynthesis.cancel();}catch(_){}
       currentJob=null;speechFinish=null;speaking=false;
     }
@@ -461,7 +549,7 @@ function startCountdownSpeech(job,token){
   const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
   if(!synth||!Utterance){finishCountdownPlayback(token);return;}
   const session={token:++speechToken,countdown:true,countdownToken:token,job,done:false,mode:'speech',
-    fetchTimer:null,audioTimer:null,audio:null,audioUrl:null};
+    audioTimer:null,audio:null,audioUrl:null};
   currentJob=session;
   speaking=true;
   countdownSpeechSession=session;
@@ -480,7 +568,8 @@ function playCountdownNumber(value,language,options){
   countdownActive=true;
   countdownHold=hold;
   countdownUsingSpeech=false;
-  const job=makeTtsJob(countdownWords(value,lang),lang,selectedVoiceId(),clampRate(settings.tts_rate));
+  const cue=countdownCue(value,lang);
+  const job=makeTtsJob(cue.text,lang,selectedVoiceId(),clampRate(settings.tts_rate),cue.parts);
   const key=ttsCacheKey(job);
   let tone=null;
   try{tone=countdownTone(value);}catch(_){tone=null;}
@@ -494,6 +583,10 @@ function playCountdownNumber(value,language,options){
     try{
       source=ctx.createBufferSource();
       source.buffer=buffer;
+      const playbackRate=clampRate(job.rate);
+      if(source.playbackRate)source.playbackRate.value=playbackRate;
+      try{source.preservesPitch=true;}catch(_){}
+      try{source.webkitPreservesPitch=true;}catch(_){}
       if(typeof source.connect==='function')source.connect(ctx.destination);
       countdownSource=source;
       source.onended=()=>{
@@ -517,6 +610,9 @@ function playCountdownNumber(value,language,options){
       const player=new window.Audio(url);
       countdownAudio=player;countdownAudioUrl=url;
       player.volume=1;
+      try{player.playbackRate=clampRate(job.rate);}catch(_){}
+      try{player.preservesPitch=true;}catch(_){}
+      try{player.webkitPreservesPitch=true;}catch(_){}
       const releaseUrl=()=>{
         if(countdownAudioUrl===url){
           countdownAudioUrl=null;
@@ -607,14 +703,12 @@ function pickBrowserVoice(language){
   const target=canonicalTtsLanguage(language).toLowerCase();
   const prefix=target.startsWith('en')?'en':'id';
   const langOf=voice=>String(voice&&voice.lang||'').trim().toLowerCase().replace(/_/g,'-');
-  const matches=voices.filter(voice=>{
-    const lang=langOf(voice);
-    return lang===target||lang===prefix||lang.startsWith(prefix+'-');
-  });
-  return matches.find(voice=>langOf(voice)===target)||matches[0]||null;
-}
-function clearFetchTimer(session){
-  if(session&&session.fetchTimer){clearTimeout(session.fetchTimer);session.fetchTimer=null;}
+  // Only the exact locale or the bare language prefix may be used.  Other
+  // regional accents (for example en-GB for en-US, or any English voice
+  // reading Indonesian) are never accepted.
+  return voices.find(voice=>langOf(voice)===target)
+    ||voices.find(voice=>langOf(voice)===prefix)
+    ||null;
 }
 function clearAudioTimer(session){
   if(session&&session.audioTimer){clearTimeout(session.audioTimer);session.audioTimer=null;}
@@ -634,7 +728,6 @@ function stopSessionAudio(session){
 function endJob(session,reason){
   if(!session||currentJob!==session||session.done)return;
   session.done=true;
-  clearFetchTimer(session);
   clearAudioTimer(session);
   clearSpeechTimers();
   stopSessionAudio(session);
@@ -654,7 +747,6 @@ function endJob(session,reason){
 }
 function startBrowserSpeech(session){
   if(!session||session.done||currentJob!==session)return;
-  clearFetchTimer(session);
   clearAudioTimer(session);
   if(session.mode==='audio')stopSessionAudio(session);
   session.mode='speech';
@@ -662,15 +754,19 @@ function startBrowserSpeech(session){
   const job=session.job;
   const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
   if(!synth||!Utterance){endJob(session,'error');return;}
+  const voice=pickBrowserVoice(job.language);
+  if(!voice){
+    // Never fall back to a browser voice without the matching locale: end
+    // the job silently and let the next queued announcement proceed.
+    endJob(session,'end');
+    return;
+  }
   const limit=speechMs(job.text,job.rate);
   speechLimit=limit;speechStartedAt=Date.now();
   let finished=false,started=false,retried=false;
   const utterance=new Utterance(job.text);
   utterance.lang=canonicalTtsLanguage(job.language);utterance.rate=clampRate(job.rate);
-  try{
-    const voice=pickBrowserVoice(job.language);
-    if(voice)utterance.voice=voice;
-  }catch(_){}
+  utterance.voice=voice;
   const finish=reason=>{
     if(finished||session.done||currentJob!==session)return;
     finished=true;
@@ -712,7 +808,6 @@ function startBrowserSpeech(session){
 }
 function startSupertonicAudio(session,blob){
   if(!session||session.done||currentJob!==session)return;
-  clearFetchTimer(session);
   clearAudioTimer(session);
   session.mode='audio';
   let url='';
@@ -724,6 +819,11 @@ function startSupertonicAudio(session,blob){
     session.audio=player;session.audioUrl=url;
     activeAudio=player;activeAudioUrl=url;
     player.volume=1;
+    // WAVs are rendered at 1.0; apply the configured speed at playback while
+    // preserving pitch.
+    try{player.playbackRate=clampRate(session.job.rate);}catch(_){}
+    try{player.preservesPitch=true;}catch(_){}
+    try{player.webkitPreservesPitch=true;}catch(_){}
     player.onended=()=>{
       if(session.done||currentJob!==session||session.mode!=='audio')return;
       endJob(session,'end');
@@ -754,17 +854,13 @@ function startSupertonicFetch(session,job){
   if(!session||session.done||currentJob!==session)return;
   session.mode='fetch';
   speechFinish=null;
-  session.fetchTimer=setTimeout(()=>{
-    if(session.done||currentJob!==session||session.mode!=='fetch')return;
-    startBrowserSpeech(session);
-  },SUPERTONIC_FETCH_TIMEOUT_MS);
+  // Slow synthesis (for example a first-use name) is allowed to finish; a
+  // browser fallback only runs when the request itself fails.
   fetchTtsBlob(job).then(blob=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
-    clearFetchTimer(session);
     startSupertonicAudio(session,blob);
   }).catch(()=>{
     if(session.done||currentJob!==session||session.mode!=='fetch')return;
-    clearFetchTimer(session);
     startBrowserSpeech(session);
   });
 }
@@ -775,7 +871,7 @@ function drain(){
   job.rate=clampRate(job.rate);
   if(!job.voice)job.voice=selectedVoiceId();
   speaking=true;
-  const session={token:++speechToken,job,done:false,mode:'speech',fetchTimer:null,audioTimer:null,audio:null,audioUrl:null};
+  const session={token:++speechToken,job,done:false,mode:'speech',audioTimer:null,audio:null,audioUrl:null};
   currentJob=session;
   speechFinish=null;
   if(typeof window.fetch!=='function'){
@@ -801,14 +897,14 @@ function speechWatchdog(){
   }else if(!speaking&&queue.length)drain();
 }
 setInterval(speechWatchdog,1000);
-function say(text,language){
-  if(!text)return;
-  const message=String(text);
-  if(!message)return;
-  const job={text:message,
-    language:canonicalTtsLanguage(language===undefined?settings.tts_language:language),
-    voice:selectedVoiceId(),
-    rate:clampRate(settings.tts_rate)};
+function sayCue(cue,language){
+  if(!cue||!cue.text)return;
+  say(cue.text,language,cue.parts);
+}
+function say(text,language,parts){
+  if(!text&&!(Array.isArray(parts)&&parts.length))return;
+  const message=String(text||'');
+  const job=makeTtsJob(message,language,selectedVoiceId(),clampRate(settings.tts_rate),parts);
   while(queue.length>=MAX_QUEUE)queue.shift();
   queue.push(job);
   drain();
@@ -818,11 +914,11 @@ function testPassingBeep(){beep(false);}
 function testIgnoredBeep(){beep(true);}
 function testCountdown(){playCountdownNumber(3,currentTtsLanguage(),{hold:false});}
 function testHorn(){playHorn();}
-function testSpeech(){say(testPhrase(currentTtsLanguage()),currentTtsLanguage());}
+function testSpeech(){sayCue(testCue(currentTtsLanguage()),currentTtsLanguage());}
 function enqueue(job){
   if(job?.type==='beep')beep(!!job.ignore);
   else if(job?.type==='horn')playHorn();
-  else if(job?.type==='tts')say(job.text,job.language);
+  else if(job?.type==='tts')say(job.text,job.language,job.parts);
 }
 
 /* ---------- event announcements ------------------------------------- */
@@ -832,13 +928,13 @@ function practiceAnnouncement(e){
   const lap=Number(e.result.lap_ms);
   if(!Number.isFinite(lap)||lap<=0)return;
   const name=String(e.result.driver?.tts_name||'').trim()||'Transponder '+String(e.transponder_id);
-  say(practiceLapText(name,lap,language),language);
+  sayCue(practiceLapCue(name,lap,language),language);
 }
 function bestAnnouncement(e,language=currentTtsLanguage()){
   const name=ttsName(e);
   if(!name)return;
   const lang=canonicalTtsLanguage(language);
-  say(bestLapText(name,e.lap_ms,lang),lang);
+  sayCue(bestLapCue(name,e.lap_ms,lang),lang);
 }
 function resetRaceSession(sid){
   sessionId=sid;
@@ -872,19 +968,21 @@ function handleRaceEvent(e,language){
   }else if(e.kind==='go'){
     if(settings.sound_countdown&&e.horn!==false)playHorn();
   }else if(e.kind==='stagger_call'&&settings.announce_driver&&name){
-    say(name,language);
+    sayCue({text:name,parts:[partName(name)]},language);
   }else if(e.kind==='driver_passing'&&name){
     if(e.origin){
-      if(staggered&&raceCfg.stagger_mode!=='auto')say(name,language);
+      if(staggered&&raceCfg.stagger_mode!=='auto')sayCue({text:name,parts:[partName(name)]},language);
       return;
     }
     if(e.finished||e.last_lap)return;
-    const parts=[];
-    if(e.position&&pos==='passing'&&livePosition)parts.push((isEnglish(language)?'position ':'posisi ')+spellNumber(e.position,language));
-    if(settings.announce_lap&&!e.origin&&e.lap!=null)parts.push('lap '+spellNumber(e.lap,language));
-    if(parts.length)say(name+' '+parts.join(' '),language);
+    const position=(e.position&&pos==='passing'&&livePosition)?e.position:null;
+    const lap=(settings.announce_lap&&e.lap!=null)?e.lap:null;
+    if(position||lap!=null){
+      const cue=passingCue(name,position,lap,language);
+      if(cue.parts.length>1&&cue.text)sayCue(cue,language);
+    }
   }else if(e.kind==='position_change'&&livePosition&&pos==='changed'&&name){
-    say(positionPhrase(name,e.position,language),language);
+    sayCue(positionCue(name,e.position,language),language);
   }else if(e.kind==='best_lap'){
     if(best==='immediate')bestAnnouncement(e,language);
     else if(best==='interval')pendingBest=e;
@@ -893,20 +991,19 @@ function handleRaceEvent(e,language){
       bestAnnouncement(pendingBest,language);pendingBest=null;
     }
   }else if(e.kind==='last_lap'&&settings.announce_last_lap&&name){
-    say(lastLapPhrase(name,livePosition&&e.position?e.position:'',language),language);
+    sayCue(lastLapCue(name,livePosition&&e.position?e.position:'',language),language);
   }else if(e.kind==='driver_finish'&&settings.announce_finish&&name){
-    say(finishPhrase(name,language),language);
+    sayCue(finishCue(name,language),language);
   }else if(e.kind==='time_up'&&settings.announce_time_up){
-    say(timeUpPhrase(name,language),language);
+    sayCue(timeUpCue(name,language),language);
   }else if(e.kind==='time_remaining'&&settings.announce_remaining_scope!=='off'){
     if(staggered&&settings.announce_remaining_scope==='first'&&!e.first_started)return;
-    const words=remainingWords(e.threshold_ms??e.remaining_ms,language);
-    say(`${name?name+' ':''}${words}`,language);
+    sayCue(remainingCue(name,e.threshold_ms??e.remaining_ms,language),language);
   }else if(e.kind==='finish'&&settings.announce_finish){
-    say(raceFinishPhrase(language),language);
+    sayCue(raceFinishCue(language),language);
     for(const row of e.results||[]){
       if(ttsName(row)&&row.position){
-        say(positionPhrase(ttsName(row),row.position,language),language);
+        sayCue(positionCue(ttsName(row),row.position,language),language);
       }
     }
   }
@@ -961,31 +1058,43 @@ function handleRaceEnvelope(env){
 }
 
 /* ---------- settings UI and Supertonic voices ------------------------ */
+const LEGACY_VOICE_MAP={F3:'F1',F4:'F1',F5:'F1',M3:'M1',M4:'M1',M5:'M1'};
+function migrateVoiceId(value){
+  const raw=String(value||'').trim().toUpperCase();
+  return LEGACY_VOICE_MAP[raw]||raw;
+}
 function catalogVoices(){
+  const allowed=new Set(FALLBACK_VOICES.map(voice=>voice.id));
   if(supertonicStatus){
     const list=Array.isArray(supertonicStatus.voices)?supertonicStatus.voices:[];
-    return list.map(voice=>({
+    const mapped=list.map(voice=>({
       id:String(voice.id||''),
       name:String(voice.name||voice.id||''),
       gender:String(voice.gender||''),
       default:!!voice.default
-    })).filter(voice=>voice.id);
+    })).filter(voice=>allowed.has(voice.id));
+    if(mapped.length)return mapped;
   }
   return FALLBACK_VOICES.map(voice=>Object.assign({},voice));
 }
 function selectedVoiceId(){
   const voices=catalogVoices();
   if(!voices.length)return '';
-  const wanted=String(settings.tts_voice||'').trim();
+  const wanted=migrateVoiceId(settings.tts_voice);
   if(wanted&&voices.some(voice=>voice.id===wanted))return wanted;
-  const statusSelected=String(supertonicStatus&&supertonicStatus.selected||'').trim();
+  const statusSelected=migrateVoiceId(supertonicStatus&&supertonicStatus.selected);
   if(statusSelected&&voices.some(voice=>voice.id===statusSelected))return statusSelected;
-  const statusDefault=String(supertonicStatus&&supertonicStatus.default_voice||'').trim();
+  const statusDefault=migrateVoiceId(supertonicStatus&&supertonicStatus.default_voice);
   if(statusDefault&&voices.some(voice=>voice.id===statusDefault))return statusDefault;
   const fallback=voices.find(voice=>voice.default);
   if(fallback)return fallback.id;
   if(voices.some(voice=>voice.id===DEFAULT_VOICE))return DEFAULT_VOICE;
   return voices[0]?voices[0].id:'';
+}
+function bankReady(){
+  if(!supertonicStatus)return false;
+  if(typeof supertonicStatus.bank_ready==='boolean')return supertonicStatus.bank_ready;
+  return !!(supertonicStatus.bank&&supertonicStatus.bank.ready);
 }
 function renderSupertonicStatus(){
   const status=$('supertonicStatus');if(!status)return;
@@ -999,7 +1108,11 @@ function renderSupertonicStatus(){
     return;
   }
   const count=catalogVoices().length;
-  status.textContent='Supertonic siap · '+count+' suara';
+  const bank=supertonicStatus.bank||{};
+  let bankLabel='bank belum siap';
+  if(bankReady())bankLabel='bank siap';
+  else if(Number(bank.total)>0)bankLabel='bank '+Number(bank.present||0)+'/'+Number(bank.total);
+  status.textContent='Supertonic siap · '+count+' suara · '+bankLabel;
 }
 function renderSupertonicVoices(){
   const select=$('soundVoice');
@@ -1027,6 +1140,13 @@ async function refreshSupertonicStatus(){
   }catch(_){
     supertonicStatus=null;
   }
+  if(supertonicStatus){
+    const version=supertonicStatus.bank_version||
+      (supertonicStatus.bank&&supertonicStatus.bank.version)||'';
+    setTtsBankVersion(version);
+  }else{
+    setTtsBankVersion('');
+  }
   renderSupertonicVoices();
 }
 function renderSettings(){
@@ -1053,7 +1173,7 @@ async function load(){
     if(!saved.announce_best_lap_mode)settings.announce_best_lap_mode=saved.announce_best_lap?'interval':'off';
     delete settings.tts_voice_map;
     settings.tts_language=canonicalTtsLanguage(settings.tts_language);
-    if(!settings.tts_voice)settings.tts_voice=DEFAULT_VOICE;
+    settings.tts_voice=migrateVoiceId(settings.tts_voice)||DEFAULT_VOICE;
     settings.tts_rate=clampRate(settings.tts_rate);
     invalidateTtsCache();
   }catch(e){
@@ -1090,6 +1210,7 @@ function save(){
       settings={...settings,...body};
       invalidateTtsCache();
       setText('soundSaved','tersimpan');
+      await refreshSupertonicStatus();
       renderSupertonicVoices();
       prewarmCountdown();
     }catch(e){
@@ -1111,6 +1232,7 @@ async function saveSelectedVoice(){
     settings.tts_voice=voiceId;
     invalidateTtsCache();
     setText('soundSaved','tersimpan');
+    await refreshSupertonicStatus();
     renderSupertonicVoices();
     prewarmCountdown();
   }catch(e){
@@ -1178,7 +1300,7 @@ function connectEvents(){
   }else if(e.kind==='event_practice_end'){
     if(e.auto!==false&&settings.announce_time_up){
       const language=currentTtsLanguage();
-      say(practiceEndPhrase(language),language);
+      sayCue(practiceEndCue(language),language);
     }
   }else if(e.kind==='decoder_noise'){
     notifyDecoderNoise(e);

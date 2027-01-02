@@ -285,12 +285,32 @@ class DecoderSelectionTest(unittest.TestCase):
         self.assertEqual(devices.resolve_driver_ids("0x1234", "0x5678"),
                          [("0x1234", "0x5678")])
 
-    def test_saved_serial_and_locked_gain_are_passed_to_decoder(self):
+    def test_saved_serial_and_configurable_gain_are_passed_to_decoder(self):
         cfg = Config(decoder_device_serial="YD0001", decoder_args="-g 12 -m")
+        # Default gain is 20 dB; legacy -g tokens in decoder_args are ignored.
+        self.assertEqual(cfg.decoder_gain, 20.0)
         args = cfg.effective_decoder_args()
-        self.assertEqual(args[:4], ["-g", "49", "-d", "YD0001"])
+        self.assertEqual(args[:4], ["-g", "20", "-d", "YD0001"])
         self.assertEqual(args.count("-g"), 1)
         self.assertNotIn("12", args)
+        self.assertIn("-m", args)
+        cfg.decoder_gain = 37.5
+        self.assertEqual(cfg.effective_decoder_args()[:2], ["-g", "37.5"])
+        # Fractional and boundary values are formatted compactly.
+        for gain, token in ((0, "0"), (49, "49"), (49.0, "49"),
+                            (12.25, "12.25"), (-5, "0"), (80, "49"),
+                            (float("nan"), "20"), ("bad", "20"),
+                            (None, "20"), (float("inf"), "20")):
+            cfg.decoder_gain = gain
+            self.assertEqual(cfg.effective_decoder_args()[:2],
+                             ["-g", token], gain)
+        cfg.decoder_gain = 20.0
+        cfg.decoder_args = "-g 7 -m -g17 -g"
+        args = cfg.effective_decoder_args()
+        self.assertEqual(args.count("-g"), 1)
+        self.assertEqual(args[:2], ["-g", "20"])
+        self.assertNotIn("7", args)
+        self.assertNotIn("17", args)
         self.assertIn("-m", args)
         cfg.zmq_endpoint = "tcp://127.0.0.1:5560"
         args = cfg.effective_decoder_args()
@@ -307,21 +327,87 @@ class DecoderSelectionTest(unittest.TestCase):
             }))
             with patch.object(Config, "path", return_value=path):
                 cfg = Config.load()
-            self.assertEqual(cfg.decoder_devices["YD0001"], {"enabled": True})
+            self.assertEqual(cfg.decoder_gain, 30.0)
+            self.assertEqual(cfg.decoder_devices["YD0001"],
+                             {"enabled": True, "gain": 30.0})
             self.assertEqual(cfg.decoder_device_serial, "YD0001")
             self.assertEqual(cfg.zmq_endpoint, "tcp://127.0.0.1:5560")
             self.assertTrue(cfg.decoder_bias_tee and cfg.decoder_monitor)
             self.assertEqual(cfg.decoder_args, "")
-            self.assertEqual(cfg.effective_decoder_args()[:2], ["-g", "49"])
+            self.assertEqual(cfg.effective_decoder_args()[:2], ["-g", "30"])
             stored = json.loads(path.read_text())
-            self.assertNotIn("decoder_gain", stored)
+            self.assertEqual(stored["decoder_gain"], 30.0)
             self.assertEqual(stored["decoder_args"], "")
-            self.assertEqual(stored["decoder_devices"], {"YD0001": {"enabled": True}})
+            self.assertEqual(stored["decoder_devices"],
+                             {"YD0001": {"enabled": True, "gain": 30.0}})
 
-    def test_start_process_always_launches_with_49_db_and_rejects_gain_change(self):
-        cfg = Config(decoder_args="-g 8", decoder_device_serial="YD0001")
+            # Legacy -g inside decoder_args migrates when decoder_gain is
+            # absent; per-device profiles gain the migrated value.
+            path.write_text(json.dumps({
+                "decoder_args": "-g 42 -d YD0002 -m",
+                "decoder_devices": {"YD0002": {"enabled": True}},
+            }))
+            with patch.object(Config, "path", return_value=path):
+                migrated = Config.load()
+            self.assertEqual(migrated.decoder_gain, 42.0)
+            self.assertEqual(migrated.decoder_args, "")
+            self.assertEqual(migrated.decoder_devices["YD0002"],
+                             {"enabled": True, "gain": 42.0})
+            self.assertEqual(migrated.effective_decoder_args()[:2], ["-g", "42"])
+            stored = json.loads(path.read_text())
+            self.assertEqual(stored["decoder_gain"], 42.0)
+            self.assertEqual(stored["decoder_devices"],
+                             {"YD0002": {"enabled": True, "gain": 42.0}})
+
+            # Out-of-range stored gains are clamped; invalid profiles dropped;
+            # a missing decoder_gain defaults to 20 dB and is persisted.
+            path.write_text(json.dumps({
+                "decoder_args": "-m",
+                "decoder_gain": 80,
+                "decoder_devices": {
+                    "YD0001": {"enabled": True, "gain": 99},
+                    "YD0002": {"enabled": False, "gain": -3},
+                    "YD0003": "junk",
+                    "YD0004": {"enabled": True, "gain": "bad"},
+                },
+            }))
+            with patch.object(Config, "path", return_value=path):
+                clamped = Config.load()
+            self.assertEqual(clamped.decoder_gain, 49.0)
+            self.assertEqual(clamped.decoder_devices, {
+                "YD0001": {"enabled": True, "gain": 49.0},
+                "YD0002": {"enabled": False, "gain": 0.0},
+                "YD0004": {"enabled": True, "gain": 49.0},
+            })
+            self.assertEqual(clamped.effective_decoder_args()[:2], ["-g", "49"])
+            stored = json.loads(path.read_text())
+            self.assertEqual(stored["decoder_gain"], 49.0)
+            self.assertEqual(stored["decoder_devices"], {
+                "YD0001": {"enabled": True, "gain": 49.0},
+                "YD0002": {"enabled": False, "gain": 0.0},
+                "YD0004": {"enabled": True, "gain": 49.0},
+            })
+
+            path.write_text(json.dumps({"decoder_args": "-m"}))
+            with patch.object(Config, "path", return_value=path):
+                defaulted = Config.load()
+            self.assertEqual(defaulted.decoder_gain, 20.0)
+            self.assertTrue(defaulted.decoder_monitor)
+            self.assertEqual(defaulted.decoder_args, "")
+            stored = json.loads(path.read_text())
+            self.assertEqual(stored["decoder_gain"], 20.0)
+            self.assertEqual(stored["decoder_args"], "")
+            self.assertTrue(stored["decoder_monitor"])
+
+    def test_start_process_uses_saved_gain_and_apply_gain_clamps_and_restarts(
+            self):
+        cfg = Config(decoder_args="-g 8", decoder_device_serial="YD0001",
+                     decoder_gain=35.5)
         with tempfile.TemporaryDirectory() as folder, \
-             patch("app.decoder_manager.default_data_dir", return_value=Path(folder)):
+             patch("app.decoder_manager.default_data_dir",
+                   return_value=Path(folder)), \
+             patch.object(Config, "path",
+                          return_value=Path(folder) / "config.json"):
             exe = Path(folder) / "YurLapsDecoder.exe"
             exe.write_bytes(b"MZ")
             manager = DecoderManager(cfg, DummyEngine())
@@ -335,13 +421,51 @@ class DecoderSelectionTest(unittest.TestCase):
                 self.assertTrue(manager._start_process(exe))
             command = launch.call_args.args[0]
             self.assertEqual(command.count("-g"), 1)
-            self.assertEqual(command[command.index("-g") + 1], "49")
+            self.assertEqual(command[command.index("-g") + 1], "35.5")
             self.assertNotIn("8", command)
-            self.assertEqual(manager.status.args[:2], ["-g", "49"])
-            self.assertNotIn("gain", manager.status.to_dict())
-            with self.assertRaisesRegex(ValueError, "49 dB"):
-                manager.apply_gain(28)
-            self.assertEqual(manager.status.args[:2], ["-g", "49"])
+            self.assertEqual(manager.status.args[:2], ["-g", "35.5"])
+            self.assertEqual(manager.status.gain, 35.5)
+            self.assertEqual(manager.status.to_dict()["gain"], 35.5)
+
+            restarts = []
+
+            def restart_later(delay, reason=""):
+                restarts.append((delay, reason))
+
+            with patch.object(manager, "restart_later",
+                              side_effect=restart_later):
+                applied = manager.apply_gain(28, delay=0.5)
+                self.assertEqual(applied, 28.0)
+                self.assertEqual(manager.status.gain, 28.0)
+                # status.args keeps the old command until the restart runs.
+                self.assertEqual(manager.status.args[:2], ["-g", "35.5"])
+                self.assertEqual(manager.status.to_dict()["gain"], 28.0)
+                self.assertEqual(restarts, [(0.5, "gain 28 dB")])
+                self.assertEqual(Config.load().decoder_gain, 28.0)
+
+                # No restart when the decoder is unmanaged or not running.
+                cfg.manage_decoder = False
+                self.assertEqual(manager.apply_gain(31), 31.0)
+                self.assertEqual(restarts, [(0.5, "gain 28 dB")])
+                cfg.manage_decoder = True
+                manager.status.running = False
+                self.assertEqual(manager.apply_gain(32), 32.0)
+                self.assertEqual(restarts, [(0.5, "gain 28 dB")])
+                manager.status.running = True
+
+                # Out-of-range values clamp to 0..49; non-finite values keep
+                # the current gain.
+                self.assertEqual(manager.apply_gain(99), 49.0)
+                self.assertEqual(manager.status.gain, 49.0)
+                self.assertEqual(restarts[-1], (1.2, "gain 49 dB"))
+                self.assertEqual(manager.apply_gain(-5), 0.0)
+                self.assertEqual(manager.status.gain, 0.0)
+                self.assertEqual(restarts[-1], (1.2, "gain 0 dB"))
+                self.assertEqual(manager.apply_gain(float("nan")), 0.0)
+                self.assertEqual(manager.status.gain, 0.0)
+                self.assertEqual(manager.status.to_dict()["gain"], 0.0)
+                stored = Config.load()
+                self.assertEqual(stored.decoder_gain, 0.0)
 
     def test_unselected_device_never_starts_process(self):
         cfg = Config(decoder_auto_download=False)

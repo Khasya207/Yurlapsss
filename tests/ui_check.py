@@ -42,16 +42,34 @@ async def main():
                                               "els=>els.map(e=>e.textContent.trim())")
         check(pheads == ["ID", "TIMESTAMP DECODER (MS)", "RSSI", "PASSING"],
               f"kolom log Decoder: {pheads}")
-        # gain dikunci 49 dB: tidak ada kontrol atau tampilan gain di UI
+        # gain 0–49 dB: kontrol gain dipulihkan, field lama tetap tidak ada
         html = await p.content()
-        check(await p.query_selector("#gain") is None, "tidak ada slider gain")
+        check(await p.query_selector("#gain") is None, "tidak ada slider gain lama #gain")
         check(await p.query_selector("#presets") is None, "tidak ada preset gain")
-        check(await p.query_selector("#gVal") is None, "tidak ada angka gain di layar")
-        check("gain tuner" not in html.lower(), "tidak ada kartu gain tuner")
+        check(await p.query_selector("#gVal") is None, "tidak ada angka gain lama #gVal")
+        check(await p.query_selector("#decGain") is not None,
+              "sel gain decoder tampil (#decGain)")
+        check(await p.query_selector("#gainRange") is not None,
+              "slider gain tuner 0–49 dB tampil (#gainRange)")
+        check(await p.query_selector("#gainVal") is not None,
+              "nilai gain tampil (#gainVal)")
+        check(await p.query_selector("#gainStatus") is not None,
+              "status simpan gain tampil (#gainStatus)")
+        check(await p.query_selector("#gainDev") is not None,
+              "nama perangkat gain tampil (#gainDev)")
+        gain_attrs = await p.evaluate(
+            "()=>{const r=document.querySelector('#gainRange');"
+            "return r?[r.min,r.max,r.step]:null}")
+        check(gain_attrs == ["0", "49", "0.1"], f"rentang slider gain 0–49: {gain_attrs}")
+        for old_field in ("decGainState", "gainHealth"):
+            check(await p.query_selector("#" + old_field) is None,
+                  f"field lama #{old_field} tidak dipulihkan")
         check(await p.query_selector("#mNoise") is not None, "noise decoder realtime tampil")
         st = json.load(urllib.request.urlopen(BASE + "/api/state"))
-        check("decoder_gain" not in st.get("settings", {}), "state tanpa setelan gain")
-        check("gain" not in (st.get("decoder") or {}), "state decoder tanpa gain")
+        check(st.get("settings", {}).get("decoder_gain") == 20.0,
+              "state settings mengekspos decoder_gain default 20")
+        check((st.get("decoder") or {}).get("gain") == 20.0,
+              "state decoder mengekspos gain 20")
 
         # Driver: tambah, simpan, muncul di Practice
         await p.click('.tab[data-view="driver"]'); await p.wait_for_timeout(300)

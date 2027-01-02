@@ -23,7 +23,7 @@ disalin atau dibundel. Catatan provenance decoder ada di repo decoder
 | **Zadig** (opsional) | https://github.com/pbatard/libwdi | v1.5.1 | GPL-3.0 | Alat GUI manual untuk memasang driver WinUSB, hanya dibundel bila `tools/fetch_vendor.py` dijalankan. |
 | **wdi-simple / libwdi** | https://github.com/pbatard/libwdi (tag `v1.5.1`) | v1.5.1 | LGPL-3.0 | CLI pemasang driver WinUSB. Dibangun CI dari libwdi v1.5.1 dan dibundel sebagai `vendor/win/wdi-simple.exe`. |
 | **Supertonic 3 SDK Python (`supertonic`)** | https://github.com/supertone-inc/supertonic-py (paket `supertonic==1.3.1`) | 1.3.1 | MIT | Runtime TTS lokal dan offline untuk pengumuman Indonesia (`id-ID`) dan Inggris (`en-US`). Dipin di `requirements.txt` untuk Windows Python ≥3.12; menarik `onnxruntime`, `numpy`, `soundfile`, dan `huggingface-hub`. |
-| **Model dan voice Supertonic 3** | https://huggingface.co/Supertone/supertonic-3 (revisi `724fb5abbf5502583fb520898d45929e62f02c0b`) | revisi `724fb5abbf5502583fb520898d45929e62f02c0b` | BigScience Open RAIL-M | 17 berkas aset: `LICENSE`, enam berkas di `onnx/` (empat model ONNX, `tts.json`, `unicode_indexer.json`), dan sepuluh `voice_styles/*.json` untuk suara `F1`–`F5`/`M1`–`M5`. Tidak disimpan di repo; diunduh dan diverifikasi ukuran + SHA-256 oleh `tools/fetch_tts_assets.py` sebelum PyInstaller. |
+| **Model dan voice Supertonic 3** | https://huggingface.co/Supertone/supertonic-3 (revisi `724fb5abbf5502583fb520898d45929e62f02c0b`) | revisi `724fb5abbf5502583fb520898d45929e62f02c0b` | BigScience Open RAIL-M | 11 berkas aset: `LICENSE`, enam berkas di `onnx/` (empat model ONNX, `tts.json`, `unicode_indexer.json`), dan empat `voice_styles/*.json` untuk suara `F1`/`F2`/`M1`/`M2`. Tidak disimpan di repo; diunduh dan diverifikasi ukuran + SHA-256 oleh `tools/fetch_tts_assets.py` sebelum PyInstaller; bank pengumuman pra-render dibangun dari aset ini oleh `tools/build_tts_bank.py`. |
 | **ONNX Runtime** | https://onnxruntime.ai/ dan https://github.com/microsoft/onnxruntime (paket `onnxruntime==1.21.1`) | 1.21.1 | MIT | Eksekusi model ONNX Supertonic 3 di build Windows. |
 | **NumPy** | https://numpy.org (paket `numpy==2.5.5`) | 2.5.5 | BSD-3-Clause | Array sampel audio untuk runtime Supertonic. |
 | **python-soundfile (`soundfile`)** | https://github.com/bastibe/python-soundfile (paket `soundfile==0.14.0`) | 0.14.0 | BSD-3-Clause | Dependensi audio runtime Supertonic yang dipin di build Windows. |
@@ -33,16 +33,18 @@ disalin atau dibundel. Catatan provenance decoder ada di repo decoder
 ## Pemberitahuan distribusi
 
 Aset Supertonic 3 tidak dibundel di repositori ini. Build Windows mengunduh
-17 berkas yang dipin ke revisi Hugging Face di atas ke `app/tts_voices/` lalu
-membundelnya ke `YurLapsEngine.exe`. Paket rilis yang membawa aset tersebut
-wajib menyertakan berkas `LICENSE` (BigScience Open RAIL-M) yang ikut diunduh
-dan mematuhi batasan penggunaan lisensi model tersebut. Paket Python
-`supertonic` memakai lisensi MIT; lisensi `onnxruntime`, `numpy`, `soundfile`,
-`huggingface-hub`, dan dependensi transitif yang dipin di `requirements.txt`
-tercantum pada tabel di atas atau dokumentasi paketnya, dan harus ditinjau
-ulang terhadap versi yang dipin sebelum distribusi komersial/tertutup. Tanpa
-runtime atau aset tersebut, UI hanya memakai fallback suara browser dengan
-locale yang sama (`id-ID`/`en-US`).
+11 berkas yang dipin ke revisi Hugging Face di atas ke `app/tts_voices/`,
+membangun bank pengumuman pra-render dengan `tools/build_tts_bank.py`, lalu
+membundel aset dan bank tersebut ke `YurLapsEngine.exe`. Paket rilis yang
+membawa aset tersebut wajib menyertakan berkas `LICENSE` (BigScience Open
+RAIL-M) yang ikut diunduh dan mematuhi batasan penggunaan lisensi model
+tersebut. Paket Python `supertonic` memakai lisensi MIT; lisensi `onnxruntime`,
+`numpy`, `soundfile`, `huggingface-hub`, dan dependensi transitif yang dipin di
+`requirements.txt` tercantum pada tabel di atas atau dokumentasi paketnya, dan
+harus ditinjau ulang terhadap versi yang dipin sebelum distribusi
+komersial/tertutup. Tanpa runtime atau aset tersebut, UI hanya memakai fallback
+suara browser dengan locale yang persis sama (`id-ID`/`en-US`) dan melewati
+pengumuman bila tidak ada suara yang cocok.
 
 ### FFmpeg untuk overlay MP4 (v2)
 

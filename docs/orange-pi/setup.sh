@@ -84,7 +84,7 @@ mkdir -p "$APP_DIR/bin"
 echo "[4/8] Folder data, suara, dan konfigurasi offline awal"
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 \
   "$DATA_DIR" "$DATA_DIR/tts" "$DATA_DIR/tts/supertonic" "$DATA_DIR/tts/cache" \
-  "$DATA_DIR/bin" "$DATA_DIR/sounds"
+  "$DATA_DIR/tts/bank" "$DATA_DIR/bin" "$DATA_DIR/sounds"
 chown -R "$SERVICE_USER:$SERVICE_GROUP" "$APP_DIR" "$DATA_DIR"
 if [[ ! -f "$DATA_DIR/config.json" ]]; then
   printf '%s\n' '{"online_enabled": false, "auto_check_updates": false}' \

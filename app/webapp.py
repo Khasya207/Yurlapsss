@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
-from .config import APP_VERSION, Config
+from .config import APP_VERSION, Config, clamp_decoder_gain
 from .engine import Engine
 from .i18n import dictionary as i18n_dictionary, normalize_language, translate
 from .net import lan_urls
@@ -1274,6 +1274,7 @@ def make_handler(ctx: AppContext):
                          if m.get("status") == "active" for tp in m["transponder"]}
                 snap["decoder"]["passes"] = [dict(p, driver=names.get(p["transponder_id"], p.get("driver", "")))
                                               for p in snap["decoder"]["passes"]]
+                snap["decoder"]["gain"] = cfg.decoder_gain
                 snap["decoder"]["name"] = "YurLaps Decoder"
                 snap["decoder"]["selected_serial"] = cfg.decoder_device_serial
                 visible_devices = list(snap["decoder"].get("device", {}).get("devices", []))
@@ -1286,8 +1287,10 @@ def make_handler(ctx: AppContext):
                                             "problem": "Tersimpan · menunggu perangkat terdeteksi"})
                 snap["decoder"]["devices"] = [
                     dict(device,
+                         gain=(cfg.decoder_devices.get(device["serial"]) or {}).get(
+                             "gain", cfg.decoder_gain),
                          active=device["serial"] == cfg.decoder_device_serial and
-                                bool(cfg.decoder_devices.get(device["serial"], {}).get("enabled")))
+                                bool((cfg.decoder_devices.get(device["serial"]) or {}).get("enabled")))
                     for device in visible_devices]
                 snap["settings"].update({
                     "track_name": cfg.track_name,
@@ -1305,6 +1308,7 @@ def make_handler(ctx: AppContext):
                 return self._json({
                     "ok": True, "device": payload,
                     "decoder_args": cfg.effective_decoder_args(),
+                    "decoder_gain": cfg.decoder_gain,
                     "can_install": payload["can_install"],
                     "install_reason": payload["install_reason"],
                     "help": windows_driver_help(),
@@ -1803,19 +1807,23 @@ def make_handler(ctx: AppContext):
             # ---------------- Supertonic TTS (local, offline) ----------------
             if path.startswith("/api/tts/"):
                 from . import tts
-                if path == "/api/tts/synthesize":
-                    text_value = str(data.get("text") or "")
+                if path in ("/api/tts/synthesize", "/api/tts/assemble"):
                     language = data.get("language") or getattr(
                         cfg, "tts_language", "id-ID")
                     voice_id = str(data.get("voice") or "").strip() or None
                     try:
                         canonical = tts.parse_tts_language(language)
-                        if not text_value.strip():
-                            return self._err(400, "Teks TTS kosong")
-                        if len(text_value) > tts.MAX_TTS_TEXT_LENGTH:
-                            return self._err(400, "Teks TTS terlalu panjang")
-                        wav, _ = tts.synthesize_for_language(
-                            text_value, cfg, canonical, voice_id)
+                        if path == "/api/tts/assemble":
+                            wav, _ = tts.assemble_for_language(
+                                data.get("parts"), cfg, canonical, voice_id)
+                        else:
+                            text_value = str(data.get("text") or "")
+                            if not text_value.strip():
+                                return self._err(400, "Teks TTS kosong")
+                            if len(text_value) > tts.MAX_TTS_TEXT_LENGTH:
+                                return self._err(400, "Teks TTS terlalu panjang")
+                            wav, _ = tts.synthesize_for_language(
+                                text_value, cfg, canonical, voice_id)
                     except tts.TTSError as exc:
                         message = str(exc)
                         unavailable = ("belum terpasang" in message
@@ -3937,8 +3945,9 @@ def make_handler(ctx: AppContext):
                         new_overlay = overlay_settings(data.get("overlay"))
                     except ValueError as exc:
                         return self._err(400, str(exc))
-                if any(k in data for k in ("decoder_gain", "gain")):
-                    return self._err(400, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
+                if "gain" in data and "decoder_gain" not in data:
+                    data = dict(data)
+                    data["decoder_gain"] = data.get("gain")
                 if ctx.race.status in ("live", "countdown", "paused") and any(k.startswith("decoder_") or k in ("manage_decoder", "zmq_endpoint") for k in data):
                     return self._err(409, "Pengaturan decoder terkunci selama sesi berjalan")
                 from . import tts as tts_engine
@@ -3960,6 +3969,7 @@ def make_handler(ctx: AppContext):
                     "tts_language": str, "beep_duration_ms": int,
                     "manage_decoder": bool, "decoder_exe": str,
                     "decoder_args": str, "decoder_auto_download": bool,
+                    "decoder_gain": float,
                     "decoder_bias_tee": bool,
                     "decoder_direct_sampling": bool, "decoder_device_serial": str,
                     "decoder_use_system_clock": bool, "decoder_monitor": bool,
@@ -3974,7 +3984,8 @@ def make_handler(ctx: AppContext):
                 import math
                 updates = {}
                 ranges = {"idle_split_seconds": (1, 86400), "beep_volume": (0, 1), "beep_duration_ms": (20, 300),
-                          "tts_rate": (.7, 1), "announce_best_lap_every": (1, 10000)}
+                          "tts_rate": (.7, 1), "announce_best_lap_every": (1, 10000),
+                          "decoder_gain": (0.0, 49.0)}
                 modes = {"announce_position_mode": ("off", "passing", "changed"),
                          "announce_best_lap_mode": ("off", "interval", "immediate"),
                          "announce_remaining_scope": ("off", "first", "all"),
@@ -4014,6 +4025,13 @@ def make_handler(ctx: AppContext):
                     return self._err(400, str(exc))
                 for key, value in updates.items():
                     setattr(cfg, key, value)
+                if "decoder_gain" in updates:
+                    serial = cfg.decoder_device_serial
+                    if serial:
+                        profile = cfg.decoder_devices.setdefault(
+                            serial, {"enabled": True, "gain": cfg.decoder_gain})
+                        profile["gain"] = updates["decoder_gain"]
+                        profile.setdefault("enabled", True)
                 overlay_changed = new_overlay is not None
                 if overlay_changed:
                     cfg.overlay = new_overlay
@@ -4021,16 +4039,17 @@ def make_handler(ctx: AppContext):
                 if overlay_changed:
                     ctx.live_bus.publish({"kind": "overlay_config", "at": time.time(),
                                           "config": overlay_config_payload(cfg)})
-                # opsi radio berubah lewat form setelan -> restart decoder
+                # opsi radio/gain berubah lewat form setelan -> restart decoder
                 restart = False
-                radio_keys = ("decoder_bias_tee",
+                radio_keys = ("decoder_gain", "decoder_bias_tee",
                               "decoder_direct_sampling", "decoder_device_serial",
                               "decoder_use_system_clock", "decoder_monitor",
                               "decoder_args")
                 if any(k in data for k in radio_keys) and ctx.decoder_manager is not None:
                     if ctx.cfg.manage_decoder and ctx.decoder_manager.status.running:
-                        ctx.decoder_manager.restart_later(
-                            1.5, reason="opsi radio diubah")
+                        reason = (f"gain {ctx.cfg.decoder_gain:g} dB"
+                                  if "decoder_gain" in updates else "opsi radio diubah")
+                        ctx.decoder_manager.restart_later(1.5, reason=reason)
                         restart = True
                 engine.log("info", "Setelan disimpan")
                 return self._json({"ok": True, "restarting_decoder": restart,
@@ -4105,30 +4124,45 @@ def make_handler(ctx: AppContext):
                 engine.log("info", f"Perangkat: {payload['message']}")
                 return self._json({"ok": True, "device": payload})
 
-            if path == "/api/decoder/gain":
-                return self._err(410, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
-
-            if path in ("/api/decoder/restart", "/api/decoder/select") and ctx.race.status in ("live", "countdown", "paused"):
-                return self._err(409, "Selesaikan sesi sebelum restart atau menjalankan ulang decoder.")
+            if path in ("/api/decoder/gain", "/api/decoder/restart", "/api/decoder/select") and ctx.race.status in ("live", "countdown", "paused"):
+                return self._err(409, "Selesaikan sesi sebelum mengubah gain atau restart decoder.")
 
             if path == "/api/decoder/select":
-                if any(k in data for k in ("decoder_gain", "gain")):
-                    return self._err(400, "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
                 serial = str(data.get("serial") or "").strip()
                 enabled = data.get("enabled")
                 if not serial or not isinstance(enabled, bool):
                     return self._err(400, "Pilih serial dan status aktivasi yang valid.")
+                gain_value = None
+                if "gain" in data or "decoder_gain" in data:
+                    raw_gain = data.get("gain") if "gain" in data else data.get("decoder_gain")
+                    try:
+                        gain_value = float(raw_gain)
+                    except (TypeError, ValueError):
+                        return self._err(400, "Gain harus berupa angka (0–49 dB).")
+                    import math
+                    if not math.isfinite(gain_value) or not 0.0 <= gain_value <= 49.0:
+                        return self._err(400, "Gain harus 0–49 dB.")
                 from .devices import list_sdr_devices
                 devices = list_sdr_devices(cfg.driver_vid, cfg.driver_pid)
                 found = next((d for d in devices if d["serial"] == serial), None)
                 if enabled and (not found or not found["selectable"]):
                     return self._err(400, "Decoder ID belum terbaca. Periksa perangkat dan driver USB.")
                 if enabled:
-                    cfg.decoder_devices[serial] = {"enabled": True}
+                    existing = cfg.decoder_devices.get(serial) or {}
+                    if gain_value is None:
+                        gain_value = clamp_decoder_gain(
+                            existing.get("gain", cfg.decoder_gain),
+                            default=cfg.decoder_gain)
+                    cfg.decoder_devices[serial] = {"enabled": True, "gain": gain_value}
                     cfg.decoder_device_serial = serial
+                    cfg.decoder_gain = gain_value
                     cfg.manage_decoder = True
                 else:
-                    cfg.decoder_devices.setdefault(serial, {})["enabled"] = False
+                    existing = cfg.decoder_devices.get(serial) or {}
+                    keep_gain = clamp_decoder_gain(
+                        existing.get("gain", cfg.decoder_gain),
+                        default=cfg.decoder_gain)
+                    cfg.decoder_devices[serial] = {"enabled": False, "gain": keep_gain}
                     if cfg.decoder_device_serial == serial:
                         cfg.decoder_device_serial = ""
                 cfg.save()
@@ -4138,7 +4172,51 @@ def make_handler(ctx: AppContext):
                         ctx.decoder_manager.start()
                     elif ctx.decoder_manager.is_alive():
                         ctx.decoder_manager.restart_now(reason="pilihan serial diubah")
-                return self._json({"ok": True, "serial": serial, "enabled": enabled})
+                return self._json({"ok": True, "serial": serial, "enabled": enabled,
+                                   "gain": cfg.decoder_gain})
+
+            if path == "/api/decoder/gain":
+                # Ubah gain tuner -> simpan -> restart YurLapsDecoder (debounce).
+                try:
+                    gain = float(data.get("gain"))
+                except (TypeError, ValueError):
+                    return self._err(400, "gain harus berupa angka (0–49 dB)")
+                import math
+                if not math.isfinite(gain) or not 0.0 <= gain <= 49.0:
+                    return self._err(400, "Gain harus 0–49 dB.")
+                mgr = ctx.decoder_manager
+                if mgr is None:
+                    ctx.cfg.decoder_gain = gain
+                    serial = ctx.cfg.decoder_device_serial
+                    if serial:
+                        profile = ctx.cfg.decoder_devices.setdefault(
+                            serial, {"enabled": True, "gain": gain})
+                        profile["gain"] = gain
+                        profile.setdefault("enabled", True)
+                    ctx.cfg.save()
+                    return self._json({"ok": True, "gain": gain, "restarted": False,
+                                       "state": engine.snapshot(),
+                                       "message": "Gain disimpan (supervisor "
+                                                  "decoder tidak aktif)."})
+                applied = mgr.apply_gain(gain)
+                serial = cfg.decoder_device_serial
+                if serial:
+                    profile = cfg.decoder_devices.setdefault(
+                        serial, {"enabled": True, "gain": applied})
+                    profile["gain"] = applied
+                    profile.setdefault("enabled", True)
+                    cfg.save()
+                engine.log("info", f"Gain decoder diubah ke {applied:g} dB")
+                restarted = bool(mgr.status.running and ctx.cfg.manage_decoder)
+                return self._json({
+                    "ok": True, "gain": applied, "restarted": restarted,
+                    "state": engine.snapshot(),
+                    "message": (f"Gain {applied:g} dB disimpan. "
+                                "YurLaps Decoder dijalankan ulang otomatis."
+                                if restarted else
+                                f"Gain {applied:g} dB disimpan. Decoder tidak "
+                                "sedang dikelola YurLaps, jadi tidak di-restart."),
+                })
 
             if path == "/api/decoder/restart":
                 if ctx.decoder_manager is None:

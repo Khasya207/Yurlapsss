@@ -776,7 +776,8 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   background: transparent;
 }
 #view-decoder .stat .cell:nth-child(odd) { border-right: 1px solid #35546a; }
-#view-decoder .stat .cell:nth-child(-n+2) { border-bottom: 1px solid #35546a; }
+#view-decoder .stat .cell:nth-child(-n+4) { border-bottom: 1px solid #35546a; }
+#view-decoder .stat .cell:nth-child(5) { grid-column: 1 / -1; border-right: 0; border-bottom: 0; }
 #view-decoder .stat .cell span { color: #b9d1de; font-size: 11px; }
 #view-decoder .stat .cell b { color: #fff; font-size: 22px; }
 #view-decoder .stat .cell small { display: block; margin-top: 4px; color: #b9d1de !important; font-size: 11px; }
@@ -794,7 +795,7 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .signal-score.fair { color: #2478a5; }
 .signal-score.warn { color: #a66a13; }
 .signal-score.bad { color: #b33a3a; }
-.decoder-controls { margin-bottom: 14px; }
+.decoder-controls { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: 14px; margin-bottom: 14px; }
 .driver-card {
   display: flex;
   align-items: center;
@@ -826,10 +827,17 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
 .driver-card[data-state="idle"] .driver-dot { background: #8a98aa; }
 .driver-card[data-state="unknown"] { background: #fbfcfd; border-color: #dde6ee; }
 
-.decoder-devices { min-width: 0; }
+.decoder-devices, .decoder-gain { min-width: 0; }
 .decoder-devices .big-bar .note { margin-left: auto; }
 #decSerialList { padding: 10px 18px; min-height: 86px; }
 #decSerialList small { color: var(--muted) !important; font-size: 12px; }
+.decoder-gain .big-bar span:last-child { margin-left: auto; color: var(--muted); font-size: 11px; }
+.decoder-gain-body { padding: 18px; }
+.decoder-gain-line { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; margin-bottom: 16px; }
+.decoder-gain-line label { color: var(--muted); font-size: 12px; font-weight: 700; }
+.decoder-gain-line b { color: var(--ink); font: 700 22px 'Cascadia Mono', Consolas, monospace; }
+.decoder-gain-line .note { margin-left: auto; }
+#gainRange { display: block; width: 100%; min-height: 26px; accent-color: var(--blue); cursor: pointer; }
 #view-decoder .decoder-bottom { grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; margin-top: 0; }
 .decoder-passing .big-bar { font-size: 14px; }
 .decoder-scroll { max-height: 390px; }
@@ -903,6 +911,7 @@ input:focus-visible, select:focus-visible, summary:focus-visible {
   #view-decoder .decoder-bottom { grid-template-columns: 1fr; }
   #view-decoder .stat .cell { padding: 14px 11px; min-height: 85px; }
   #view-decoder .stat .cell b { font-size: 19px; }
+  .decoder-gain-line .note { width: 100%; margin-left: 0; }
   .cd { inset: 0 0 110px 0; }
 }
 @media (prefers-reduced-motion: reduce) {

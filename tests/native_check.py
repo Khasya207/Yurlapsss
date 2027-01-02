@@ -81,13 +81,22 @@ def main() -> int:
     check(not (eng.drivers[1615544].driver or "").strip(),
           "nama dilepas dari transponder (lap tetap ada)")
 
-    # ---- gain dikunci 49 dB: tidak ada kontrol/tampilan gain di UI native
+    # ---- gain 0–49 dB (default 20): UI native tetap tanpa kontrol gain,
+    #      tetapi konfigurasi dan state memakai setelan decoder_gain.
     check(not hasattr(win, "lbl_gain") and not hasattr(win, "_set_gain"),
           "UI native tanpa kontrol atau label gain")
-    check(not hasattr(app.cfg, "decoder_gain"),
-          "konfigurasi tanpa setelan decoder_gain")
-    check(app.cfg.effective_decoder_args()[:2] == ["-g", "49"],
-          "decoder selalu memakai gain 49 dB")
+    check(app.cfg.decoder_gain == 20.0,
+          "konfigurasi memakai decoder_gain default 20 dB")
+    check(app.cfg.effective_decoder_args()[:2] == ["-g", "20"],
+          "decoder memakai gain tersimpan (default 20 dB)")
+    snap = eng.snapshot()
+    check(snap["decoder"].get("gain") == 20.0
+          and snap["settings"].get("decoder_gain") == 20.0,
+          "snapshot engine mengekspos gain decoder")
+    app.cfg.decoder_gain = 37.5
+    check(app.cfg.effective_decoder_args()[:2] == ["-g", "37.5"],
+          "gain tersimpan 37.5 dB diteruskan ke argumen decoder")
+    app.cfg.decoder_gain = 20.0
 
     # ---- noise decoder realtime dari status terakhir
     eng.decoder_status_message(["S", "1234", "-65.5", "0.25", "10", "9", "1.5"])

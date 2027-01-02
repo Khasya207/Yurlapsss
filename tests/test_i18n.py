@@ -170,7 +170,7 @@ class TranslationTests(unittest.TestCase):
             "Supertonic siap": "Supertonic ready",
             "Supertonic siap · 1 suara": "Supertonic ready · 1 voice",
             "Supertonic siap · 2 suara": "Supertonic ready · 2 voices",
-            "Supertonic siap · 10 suara": "Supertonic ready · 10 voices",
+            "Supertonic siap · 4 suara": "Supertonic ready · 4 voices",
             "Belum ada suara Supertonic": "No Supertonic voices yet",
             "Suara Supertonic": "Supertonic voice",
             "Bahasa TTS hanya mendukung bahasa Indonesia (id-ID) dan "
@@ -216,22 +216,16 @@ class TranslationTests(unittest.TestCase):
             "English (en-US)": "English (en-US)",
             "Wanita 1": "Female 1",
             "Wanita 2": "Female 2",
-            "Wanita 3": "Female 3",
-            "Wanita 4": "Female 4",
-            "Wanita 5": "Female 5",
             "Pria 1": "Male 1",
             "Pria 2": "Male 2",
-            "Pria 3": "Male 3",
-            "Pria 4": "Male 4",
-            "Pria 5": "Male 5",
             "Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan "
             "browser.":
                 "Test sentence in the TTS language through Supertonic or "
                 "the browser fallback.",
-            "Katalog suara bawaan: 10 suara Supertonic 3 (F1–F5 wanita, "
-            "M1–M5 pria). Pengujian TTS ada di kartu Bahasa & Audio di atas.":
-                "Built-in voice catalog: 10 Supertonic 3 voices (F1–F5 "
-                "female, M1–M5 male). TTS tests are in the Language & Audio "
+            "Katalog suara bawaan: 4 suara Supertonic 3 (F1–F2 wanita, "
+            "M1–M2 pria). Pengujian TTS ada di kartu Bahasa & Audio di atas.":
+                "Built-in voice catalog: 4 Supertonic 3 voices (F1–F2 "
+                "female, M1–M2 male). TTS tests are in the Language & Audio "
                 "card above.",
             "Teks TTS kosong": "TTS text is empty",
             "Teks TTS terlalu panjang": "TTS text is too long",
@@ -248,6 +242,101 @@ class TranslationTests(unittest.TestCase):
         }
         for source, expected in cases.items():
             self.assertEqual(translate(source, "en"), expected, source)
+
+    def test_v201_tts_bank_and_decoder_gain_messages_translate(self):
+        cases = {
+            "Empat suara bawaan Supertonic 3 (F1–F2 wanita, M1–M2 pria), "
+            "masing-masing mendukung bahasa Indonesia dan Inggris. Pilihan "
+            "suara tidak bergantung pada bahasa dan disimpan otomatis.":
+                "Four built-in Supertonic 3 voices (F1–F2 female, M1–M2 "
+                "male), each supporting Indonesian and English. The voice "
+                "choice is independent of the language and is saved "
+                "automatically.",
+            "Rentang 0.7–1.0. Bank suara dirender pada kecepatan normal; "
+            "kecepatan bicara diterapkan saat pemutaran dengan nada suara "
+            "tetap terjaga. Kecepatan di atas 1.0 membuat pelafalan "
+            "Supertonic kurang jelas.":
+                "Range 0.7–1.0. The voice bank is rendered at normal speed; "
+                "speech rate is applied during playback while pitch is "
+                "preserved. Rates above 1.0 make Supertonic pronunciation "
+                "less clear.",
+            "Kalimat pengumuman tetap, kata bilangan, dan angka countdown "
+            "dirender sekali ke bank suara lalu dipakai ulang; hanya nama "
+            "pembalap yang disintesis saat pertama dipakai dan disimpan di "
+            "cache. Saat aplikasi dimulai, bank untuk bahasa dan suara "
+            "terpilih disiapkan di latar belakang tanpa memblokir jalannya "
+            "race.":
+                "Fixed announcement phrases, number words, and countdown "
+                "numbers are rendered once into the voice bank and reused; "
+                "only driver names are synthesized on first use and stored "
+                "in the cache. When the app starts, the bank for the "
+                "selected language and voice is prepared in the background "
+                "without blocking the race.",
+            "Jika runtime Supertonic lokal belum terpasang atau gagal, "
+            "aplikasi memakai suara browser dengan bahasa yang persis sama "
+            "sebagai cadangan terakhir. Jika tidak ada suara browser dengan "
+            "bahasa tersebut, pengumuman dilewati tanpa memakai suara "
+            "beraksen lain. Katalog suara bawaan: F1–F2 wanita dan M1–M2 "
+            "pria.":
+                "If the local Supertonic runtime is not installed or fails, "
+                "the app uses a browser voice in exactly the same language "
+                "as the last resort. If no browser voice in that language "
+                "exists, the announcement is skipped without using a voice "
+                "with another accent. Built-in voice catalog: F1–F2 female "
+                "and M1–M2 male.",
+            "Supertonic siap · 4 suara · bank siap":
+                "Supertonic ready · 4 voices · bank ready",
+            "Supertonic siap · 4 suara · bank 12/54":
+                "Supertonic ready · 4 voices · bank 12/54",
+            "Supertonic siap · 4 suara · bank belum siap":
+                "Supertonic ready · 4 voices · bank not ready",
+            "Bagian TTS tidak valid": "Bagian TTS is invalid",
+            "Jenis klip bank TTS tidak valid":
+                "Jenis klip bank TTS is invalid",
+            "Kunci klip bank TTS tidak valid":
+                "Kunci klip bank TTS is invalid",
+            "Gain penerima": "Receiver gain",
+            "Gain tuner": "Tuner gain",
+            "dibaca dari pengaturan": "read from settings",
+            "Sesi sedang berjalan — gain tidak diubah. Selesaikan sesi dulu.":
+                "A session is running — gain was not changed. Finish the "
+                "session first.",
+            "tidak diubah saat sesi berjalan":
+                "cannot be changed while the session is running",
+            "Ubah gain ke 37.5 dB? YurLaps Decoder akan dijalankan ulang "
+            "dengan gain baru. Sebaiknya lakukan saat tidak ada pembalap di "
+            "lintasan.":
+                "Change gain to 37.5 dB? YurLaps Decoder will restart with "
+                "the new gain. It is best to do this when there are no "
+                "drivers on the track.",
+            "Ubah gain decoder?": "Change decoder gain?",
+            "Ubah gain": "Change gain",
+            "disimpan · decoder dijalankan ulang":
+                "saved · decoder restarted",
+            "disimpan · decoder tidak sedang dikelola YurLaps":
+                "saved · decoder is not managed by YurLaps",
+            "gagal disimpan": "failed to save",
+            "Selesaikan sesi sebelum mengubah gain atau restart decoder.":
+                "Finish the session before changing gain or restarting the "
+                "decoder.",
+            "Gain harus berupa angka (0–49 dB).":
+                "Gain must be a number (0–49 dB).",
+            "Gain harus 0–49 dB.": "Gain must be between 0 and 49 dB.",
+            "gain harus berupa angka (0–49 dB)":
+                "gain must be a number (0–49 dB)",
+            "Gain disimpan (supervisor decoder tidak aktif).":
+                "Gain saved (the decoder supervisor is not active).",
+            "Menjadwalkan pemanasan TTS di latar belakang":
+                "Scheduling TTS warmup in the background",
+            "Pemanasan TTS gagal dimulai: boom":
+                "TTS warmup failed to start: boom",
+        }
+        for source, expected in cases.items():
+            self.assertEqual(translate(source, "en"), expected, source)
+        self.assertEqual(
+            translate("Gain decoder dikunci pada 49 dB dan tidak dapat "
+                      "diubah.", "en"),
+            "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.")
 
     def test_decoder_plain_language_messages_translate(self):
         cases = {
@@ -281,8 +370,6 @@ class TranslationTests(unittest.TestCase):
             "Menunggu status decoder": "Waiting for decoder status",
             "Decoder dikelola otomatis oleh YurLaps.":
                 "The decoder is managed automatically by YurLaps.",
-            "Gain decoder dikunci pada 49 dB dan tidak dapat diubah.":
-                "Decoder gain is locked at 49 dB and cannot be changed.",
             "Decoder berhasil terhubung ke YurLaps Decoder. Kalau lap masih "
             "belum terbaca, periksa loop dan antena.":
                 "Decoder connected to YurLaps Decoder successfully. If laps "
@@ -620,16 +707,28 @@ class TranslationTests(unittest.TestCase):
             "Kelas 2: Jumlah final maksimal 26",
             "Kelas 2: Nama Event maksimal 120 karakter",
             "Budi: stint #1 ditutup (sesi baru) · 10 lap",
-            "Supertonic siap · 10 suara",
+            "Supertonic siap · 4 suara",
             "Gagal: Supertonic gagal dimuat: boom",
             "Status Supertonic tidak tersedia",
             "Suara Supertonic",
             "Wanita 2",
-            "Pria 4",
+            "Pria 2",
             "Indonesia (id-ID)",
             "Supertonic 3 TTS lokal",
             "Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan "
             "browser.",
+            "Empat suara bawaan Supertonic 3 (F1–F2 wanita, M1–M2 pria), "
+            "masing-masing mendukung bahasa Indonesia dan Inggris. Pilihan "
+            "suara tidak bergantung pada bahasa dan disimpan otomatis.",
+            "Gain penerima",
+            "Gain tuner",
+            "dibaca dari pengaturan",
+            "Ubah gain ke 37.5 dB? YurLaps Decoder akan dijalankan ulang "
+            "dengan gain baru. Sebaiknya lakukan saat tidak ada pembalap di "
+            "lintasan.",
+            "disimpan · decoder dijalankan ulang",
+            "disimpan · decoder tidak sedang dikelola YurLaps",
+            "Pemanasan TTS gagal dimulai: boom",
             "Gagal: Layanan lokal tidak tersedia",
             "Menerima data passing (5 terbaca)",
             "Lap tersimpan · Budi",
