@@ -72,7 +72,7 @@ const RUTE_POST = ['/api/practice/close','/api/practice/delete','/api/race/track
   '/api/race/start','/api/race/go','/api/race/pass','/api/race/finish','/api/race/lap',
   '/api/race/reset','/api/race/resume','/api/race/save','/api/race/discard','/api/race/upload',
   '/api/track','/api/track/delete','/api/tracks/sync','/api/preset','/api/preset/delete',
-  '/api/event/pause','/api/event/resume','/api/event/archive',
+  '/api/event/pause','/api/event/resume','/api/event/archive','/api/event/metadata',
   '/api/championship/save','/api/championship/delete','/api/championship/publish',
   '/api/championship/flyer'];
 function whenAuth(){
@@ -790,7 +790,11 @@ function renderBoard(){
   const mode=(sesi&&sesi.cfg&&sesi.cfg.rank)||'result';
   if($('boardMode'))$('boardMode').textContent='Peringkat: '+(RANK_LABEL[mode]||rankMeta(mode).label);
   if(!baris.length){
-    if(body)body.innerHTML='';
+    const stale=body?[...body.querySelectorAll('.row')]:[];
+    if(body){
+      if(stale.length&&typeof body.replaceChildren==='function')body.replaceChildren();
+      else body.innerHTML='';
+    }
     kosong.style.display='';tower.style.display='none';
     state.selectedUid=null;
     $('detailCard').hidden=true;
@@ -799,17 +803,21 @@ function renderBoard(){
   }
   kosong.style.display='none';tower.style.display='';
   if(state.selectedUid&&!baris.some(p=>p.uid===state.selectedUid))state.selectedUid=null;
-  const oldRows=new Map([...body.querySelectorAll('.row')].map(row=>[row.dataset.uid,row]));
-  const oldTops=new Map([...oldRows.values()].map(row=>[row.dataset.uid,rectTop(row)]));
+  // Keyed, in-place patching: existing row nodes (and their handlers/focus)
+  // survive every 300 ms poll.  Only changed HTML/classes/attributes and
+  // actual order changes touch the DOM, so rows never blink.
+  const oldRowList=body?[...body.querySelectorAll('.row')]:[];
+  const oldRows=new Map(oldRowList.map(row=>[row.dataset.uid,row]));
+  const oldIndex=new Map(oldRowList.map((row,index)=>[row.dataset.uid,index]));
+  const oldTops=new Map(oldRowList.map(row=>[row.dataset.uid,rectTop(row)]));
   const moves=new Map(baris.map(p=>[p.uid,movementFor(p.uid,Number(p.pos)||0)]));
-  const keep=new Set(baris.map(p=>p.uid));
-  for(const [uid,row] of oldRows){
-    if(!keep.has(uid)){if(row.remove)row.remove();else if(body.removeChild)body.removeChild(row);oldRows.delete(uid);}
-  }
   const done=status==='done';
+  const animated=!reducedMotion();
+  const ordered=[];
   const rendered=new Map();
   baris.forEach((p,i)=>{
     let row=oldRows.get(p.uid);
+    const isNew=!row;
     if(!row){
       row=document.createElement('article');
       row.className='tower-row row';
@@ -822,23 +830,64 @@ function renderBoard(){
     previousLaps.set(p.uid,p.n_lap);
     const started=p.first_decoder_ts!=null||(p.real_laps||0)>0;
     const nc=p.classification==='NC'&&(done||started);
-    row.className='tower-row row'
+    const baseClass='tower-row row'
       +(state.selectedUid===p.uid?' sel open':'')
-      +(flash?' lap-flash':'')
       +(nc?' nc':'');
-    row.innerHTML=towerRowHtml(p,i,moves.get(p.uid)||0);
-    if(row.setAttribute)row.setAttribute('aria-expanded',state.selectedUid===p.uid?'true':'false');
-    body.appendChild(row);
-    rendered.set(p.uid,row);
-    if(flash&&row.classList){
+    if(flash&&!row.__flashing){
+      row.__flashing=true;
+      row.__baseClass=baseClass;
       if(row.__flashTimer)clearTimeout(row.__flashTimer);
-      row.__flashTimer=setTimeout(()=>row.classList.remove('lap-flash'),700);
+      row.className=baseClass+(row.__entering?' row-enter':'')+' lap-flash';
+      row.__flashTimer=setTimeout(()=>{
+        row.__flashing=false;
+        row.__flashTimer=0;
+        if(row.classList)row.classList.remove('lap-flash');
+        else row.className=row.__baseClass||baseClass;
+      },700);
+    }else if(row.__baseClass!==baseClass){
+      row.__baseClass=baseClass;
+      row.className=baseClass+(row.__flashing?' lap-flash':'')+(row.__entering?' row-enter':'');
     }
+    if(isNew&&animated){
+      row.__entering=true;
+      row.className=row.className+' row-enter';
+      row.__enterTimer=setTimeout(()=>{
+        row.__entering=false;
+        row.__enterTimer=0;
+        if(row.classList)row.classList.remove('row-enter');
+      },360);
+    }
+    const html=towerRowHtml(p,i,moves.get(p.uid)||0);
+    if(row.__towerHtml!==html){
+      row.__towerHtml=html;
+      row.innerHTML=html;
+    }
+    const expanded=state.selectedUid===p.uid?'true':'false';
+    if(row.getAttribute&&row.getAttribute('aria-expanded')!==expanded)
+      row.setAttribute('aria-expanded',expanded);
+    ordered.push(row);
+    rendered.set(p.uid,row);
   });
-  if(!reducedMotion()){
-    baris.forEach(p=>{
-      const row=rendered.get(p.uid),oldTop=oldTops.get(p.uid);
-      if(!row||oldTop==null||!row.animate)return;
+  if(body){
+    const current=[...body.querySelectorAll('.row')];
+    let same=current.length===ordered.length;
+    if(same){
+      for(let i=0;i<ordered.length;i++){
+        if(current[i]!==ordered[i]){same=false;break;}
+      }
+    }
+    if(!same){
+      if(typeof body.replaceChildren==='function')body.replaceChildren(...ordered);
+      else{
+        for(const row of current)if(row.remove)row.remove();
+        ordered.forEach(row=>body.appendChild(row));
+      }
+    }
+  }
+  if(animated){
+    baris.forEach((p,i)=>{
+      const row=rendered.get(p.uid),oldTop=oldTops.get(p.uid),wasIndex=oldIndex.get(p.uid);
+      if(!row||oldTop==null||wasIndex===i||!row.animate)return;
       const delta=oldTop-rectTop(row);
       if(Math.abs(delta)>1)row.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],
         {duration:340,easing:'cubic-bezier(.2,.7,.3,1)'});
@@ -3147,6 +3196,11 @@ function eventFinal(event){
 function eventLocked(event){
   return !!(event && (eventFinal(event) || event.archived_at));
 }
+/* Final Events keep their results frozen but still allow safe metadata
+   (name, date, flyer, Championship link).  Archived Events stay fully locked. */
+function eventMetadataOnly(event){
+  return !!(event && eventFinal(event) && !event.archived_at);
+}
 function eventLockedMessage(event){
   return event?.archived_at
     ? 'Event diarsipkan. Pulihkan dulu untuk mengubah.'
@@ -4055,6 +4109,9 @@ function renderEventSetup(){
   const event = DATA.eventCurrent;
   if(!event) return;
   const lock = eventLocked(event);
+  const archived = !!event.archived_at;
+  const metaLock = archived;
+  const metadataOnly = eventMetadataOnly(event);
   const track = event.track || {};
   const location = track.location || {};
   const locationText = [location.address, location.city, location.province,
@@ -4062,7 +4119,8 @@ function renderEventSetup(){
   const classes = event.classes || [];
   const phases = event.format?.phases || [];
   const warnings = [];
-  if(eventLocked(event)) warnings.push(eventLockedMessage(event) + ' Setup dan peserta dikunci.');
+  if(archived) warnings.push(eventLockedMessage(event) + ' Seluruh setup dan peserta dikunci.');
+  else if(metadataOnly) warnings.push('Event sudah final. Hasil dan pengaturan lomba terkunci; hanya nama, tanggal, Championship, dan flyer yang dapat diubah.');
   if(DATA.activeEvent?.event_id === event.id)
     warnings.push('Timing Event sedang berjalan. Setup tidak dapat disimpan sampai sesi selesai.');
   if(!track.local_id) warnings.push('Pilih track agar lokasi dan rekor Event benar.');
@@ -4109,12 +4167,12 @@ function renderEventSetup(){
       <div class="ev-main">
           <section class="ev-card">
             <div class="ev-card-head"><div><b>Informasi Event</b>
-              <span>Nama, tanggal, dan track yang dipakai.</span></div></div>
+              <span>${metadataOnly ? 'Nama, tanggal, Championship, dan flyer masih dapat diubah. Track dan format terkunci.' : 'Nama, tanggal, dan track yang dipakai.'}</span></div></div>
             <div class="ev-form two">
               <label class="ev-field"><span>Nama Event ${evHelp('Nama ini tampil di daftar Event, sertifikat, dan hasil publik.')}</span>
-                <input id="eventNameInput" data-evt="name" maxlength="120" value="${esc(event.name || '')}" ${lock ? 'disabled' : ''}></label>
+                <input id="eventNameInput" data-evt="name" maxlength="120" value="${esc(event.name || '')}" ${metaLock ? 'disabled' : ''}></label>
               <label class="ev-field"><span>Tanggal ${evHelp('Tanggal perlombaan. Tidak mengubah urutan sesi.')}</span>
-                <input type="date" data-evt="date" value="${esc(event.date || '')}" ${lock ? 'disabled' : ''}></label>
+                <input type="date" data-evt="date" value="${esc(event.date || '')}" ${metaLock ? 'disabled' : ''}></label>
               <label class="ev-field span2"><span>Track ${evHelp('Track menentukan lokasi, minimum lap, dan rekor per kelas. Lokasi tidak diedit manual.')}</span>
                 <select data-evt="track.local_id" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
                   <option value="">— Pilih track —</option>
@@ -4123,7 +4181,7 @@ function renderEventSetup(){
               <div class="ev-readonly span2"><span>Lokasi</span><b>${esc(locationText)}</b></div>
               <label class="ev-field span2"><span>Championship ${evHelp('Tautkan Event ke paling banyak satu Championship. Hanya Event final dan tidak diarsip yang dihitung ke klasemen Championship.')}</span>
                 <div class="ev-inline">
-                  <select data-evt="championship_id" data-evt-rerender="1" ${lock ? 'disabled' : ''}>
+                  <select data-evt="championship_id" data-evt-rerender="1" ${metaLock ? 'disabled' : ''}>
                     <option value="">— Tidak ditautkan —</option>
                     ${champId && !champKnown ? `<option value="${esc(champId)}" selected>${esc(champId)}</option>` : ''}
                     ${champOptions}
@@ -4138,9 +4196,9 @@ function renderEventSetup(){
                     ? `<img src="${esc(event.flyer_url)}" alt="Flyer Event">`
                     : 'Belum ada flyer'}</div>
                   <div class="ev-flyer-controls">
-                    <input type="file" id="eventFlyerInput" accept="image/jpeg,image/png,image/webp" ${lock ? 'disabled' : ''}>
+                    <input type="file" id="eventFlyerInput" accept="image/jpeg,image/png,image/webp" ${metaLock ? 'disabled' : ''}>
                     <small class="ev-hint">Portrait 3:4. JPG, PNG, atau WebP. Maksimal 5 MB.</small>
-                    ${event.flyer_url && !lock ? '<button class="btn sm" type="button" data-ev-flyer-remove>Hapus flyer</button>' : ''}
+                    ${event.flyer_url && !metaLock ? '<button class="btn sm" type="button" data-ev-flyer-remove>Hapus flyer</button>' : ''}
                   </div>
                 </div>
               </div>
@@ -4177,11 +4235,11 @@ function renderEventSetup(){
 
           <div class="ev-phase-list">${phaseHtml}</div>
       </div>
-      ${lock ? '' : `<div class="event-savebar">
+      ${archived ? '' : `<div class="event-savebar">
         <span class="event-save-state" id="eventSaveState">${DATA.eventDirty ? 'Perubahan belum disimpan' : 'Semua perubahan tersimpan'}${DATA.eventDirty ? ' ' : ''}</span>
         <div class="right">
           <button class="btn" type="button" data-ev-revert ${DATA.eventDirty ? '' : 'disabled'}>Batalkan perubahan</button>
-          <button class="btn primary" type="button" data-ev-save>Simpan setup</button>
+          <button class="btn primary" type="button" data-ev-save>${metadataOnly ? 'Simpan metadata' : 'Simpan setup'}</button>
         </div>
       </div>`}
     </div>`;
@@ -5406,10 +5464,21 @@ async function generateCheckinAll(){
 async function saveEventDraft(silent){
   const event = DATA.eventCurrent;
   if(!event || DATA.eventBusy) return false;
-  if(eventLocked(event)){ if(!silent) toast(eventLockedMessage(event)); return false; }
+  if(event.archived_at){ if(!silent) toast(eventLockedMessage(event)); return false; }
+  const metadataOnly = eventMetadataOnly(event);
   DATA.eventBusy = true;
   try {
-    const data = await api('/api/event/save', {event:cloneEvent(event)});
+    // Final Events use a dedicated whitelisted metadata endpoint so frozen
+    // results/format/schedule can never be changed by a stale Setup form.
+    const data = metadataOnly
+      ? await api('/api/event/metadata', {
+          event_id: event.id,
+          name: event.name || '',
+          date: event.date || '',
+          flyer_url: event.flyer_url || null,
+          championship_id: event.championship_id || null,
+        })
+      : await api('/api/event/save', {event:cloneEvent(event)});
     DATA.eventCurrent = data.event;
     DATA.eventDirty = false;
     const state = $('eventSaveState');
@@ -5421,7 +5490,7 @@ async function saveEventDraft(silent){
     updateEventHeader();
     renderEventTabContent();
     if(!silent){
-      toast('Setup Event disimpan');
+      toast(metadataOnly ? 'Metadata Event disimpan' : 'Setup Event disimpan');
     }
     return true;
   } catch(e) {
@@ -5679,13 +5748,11 @@ function eventTimingRows(stage){
     _prestart:true
   }));
 }
-function eventTimingTower(stage){
-  const rows = eventTimingRows(stage);
-  if(!rows.length)
-    return '<div class="event-empty-soft">Sesi ini belum memiliki peserta.</div>';
+function eventTimingTowerRowsHtml(stage, rows){
+  if(!rows.length) return '';
   const prestart = !!rows[0]?._prestart;
   const savedStage = ['saved','locked','published'].includes(String(stage?.status || ''));
-  return `<div id="evBoard" class="tower">${rows.map((p, i) => {
+  return rows.map((p, i) => {
     if(prestart){
       return `<article class="tower-row prestart row${p.race_checkin_at ? ' checked' : ''}">
         <div class="tower-main">
@@ -5701,7 +5768,13 @@ function eventTimingTower(stage){
       ? ` role="button" tabindex="0" data-ev-sesi-stage="${esc(stage.id)}" data-ev-sesi-entry="${esc(p.uid)}" aria-label="Lihat lap dan statistik ${esc(p.nick || p.name || '')}" title="Lihat lap dan statistik"`
       : '';
     return `<article class="tower-row row"${lapAttrs}>${towerRowHtml(p, i, 0)}</article>`;
-  }).join('')}</div>`;
+  }).join('');
+}
+function eventTimingTower(stage){
+  const rows = eventTimingRows(stage);
+  if(!rows.length)
+    return '<div class="event-empty-soft">Sesi ini belum memiliki peserta.</div>';
+  return `<div id="evBoard" class="tower">${eventTimingTowerRowsHtml(stage, rows)}</div>`;
 }
 function eventTimingLog(stage){
   const event = DATA.eventCurrent;
@@ -5734,6 +5807,109 @@ function eventTimingLog(stage){
       + `<td class="num">${numeric(e.dur_us)}</td><td class="num">${numeric(e.decoder_timecode)}</td></tr>`).join('')
     + '</tbody></table></div>';
 }
+function eventTimingLogCount(stage, active){
+  return active && sesi?.log ? (sesi.log || []).length
+    : (DATA.eventStageLaps[stage.id] || []).length;
+}
+function patchEventTimingLog(stage, active, knownHtml){
+  const log = $('evLog');
+  if(!log) return;
+  const html = knownHtml !== undefined ? knownHtml : eventTimingLog(stage);
+  if(log.__evLogHtml !== html){
+    log.__evLogHtml = html;
+    log.innerHTML = html;
+  }
+  const length = eventTimingLogCount(stage, active);
+  if(log.dataset && log.dataset.sig !== String(length)) log.dataset.sig = String(length);
+  const logCount = $('evLogN');
+  const text = length + ' lintasan';
+  if(logCount && logCount.textContent !== text) logCount.textContent = text;
+}
+function setEvRowAttr(row, name, value){
+  if(!row) return;
+  if(value === null || value === undefined){
+    if(row.hasAttribute && row.hasAttribute(name) && row.removeAttribute) row.removeAttribute(name);
+    return;
+  }
+  if(row.getAttribute && row.getAttribute(name) === String(value)) return;
+  if(row.setAttribute) row.setAttribute(name, String(value));
+}
+function patchEventTimingBoard(board, stage, rows, savedStage){
+  // Keyed in-place patch: live timing polls update changed cells only and
+  // FLIP-move rows whose order changed, so the board never blinks.
+  const oldRows = [...board.querySelectorAll('.tower-row')];
+  const oldByKey = new Map();
+  oldRows.forEach(row => {
+    const key = row.__evKey || (row.dataset && row.dataset.evSesiEntry) || '';
+    if(key && !oldByKey.has(key)) oldByKey.set(key, row);
+  });
+  const oldIndex = new Map(oldRows.map((row, index) => [row, index]));
+  const oldTops = new Map(oldRows.map(row => [row, rectTop(row)]));
+  const animated = !reducedMotion();
+  const ordered = [];
+  rows.forEach((p, i) => {
+    const key = String(p.uid);
+    let row = oldByKey.get(key);
+    const isNew = !row;
+    if(!row){
+      row = document.createElement('article');
+      row.__evKey = key;
+      row.__evHtml = '';
+      row.__evClass = '';
+      row.className = 'tower-row row';
+    }
+    const lapInfo = savedStage && p._stored;
+    setEvRowAttr(row, 'role', lapInfo ? 'button' : null);
+    setEvRowAttr(row, 'tabindex', lapInfo ? '0' : null);
+    setEvRowAttr(row, 'data-ev-sesi-stage', lapInfo ? stage.id : null);
+    setEvRowAttr(row, 'data-ev-sesi-entry', lapInfo ? key : null);
+    setEvRowAttr(row, 'aria-label', lapInfo
+      ? 'Lihat lap dan statistik ' + (p.nick || p.name || '') : null);
+    setEvRowAttr(row, 'title', lapInfo ? 'Lihat lap dan statistik' : null);
+    const html = towerRowHtml(p, i, 0);
+    if(row.__evHtml !== html){
+      row.__evHtml = html;
+      row.innerHTML = html;
+    }
+    const cls = 'tower-row row';
+    if(row.__evClass !== cls){
+      row.__evClass = cls;
+      row.className = cls + (isNew && animated ? ' row-enter' : '');
+      if(isNew && animated){
+        setTimeout(() => {
+          if(row.classList) row.classList.remove('row-enter');
+          else row.className = 'tower-row row';
+        }, 360);
+      }
+    }
+    ordered.push(row);
+  });
+  const current = [...board.querySelectorAll('.tower-row')];
+  let same = current.length === ordered.length;
+  if(same){
+    for(let i = 0; i < ordered.length; i++){
+      if(current[i] !== ordered[i]){ same = false; break; }
+    }
+  }
+  if(!same){
+    if(typeof board.replaceChildren === 'function') board.replaceChildren(...ordered);
+    else{
+      for(const row of current){ if(row.remove) row.remove(); }
+      ordered.forEach(row => board.appendChild(row));
+    }
+  }
+  if(animated){
+    rows.forEach((p, i) => {
+      const row = ordered[i];
+      const wasIndex = oldIndex.get(row);
+      const oldTop = oldTops.get(row);
+      if(wasIndex === undefined || wasIndex === i || oldTop == null || !row.animate) return;
+      const delta = oldTop - rectTop(row);
+      if(Math.abs(delta) > 1) row.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],
+        {duration:340,easing:'cubic-bezier(.2,.7,.3,1)'});
+    });
+  }
+}
 function renderEventTiming(force){
   if(DATA.eventTab !== 'timing') return;
   const event = DATA.eventCurrent;
@@ -5743,6 +5919,7 @@ function renderEventTiming(force){
     const key = 'none:' + (event.stages || []).length;
     if(key === DATA.eventTimingRenderKey && !force) return;
     DATA.eventTimingRenderKey = key;
+    DATA.eventTimingShellKey = '';
     $('eventTab-timing').innerHTML = `<div class="ev-timing-empty">
       <b>Belum ada sesi aktif</b>
       <p>Buka tab Sesi, lalu tekan Aktifkan pada sesi yang siap.</p>
@@ -5785,19 +5962,44 @@ function renderEventTiming(force){
   const target = phase?.target === 'time' ? Number(phase.value || 0) * 1000 : 0;
   const clock = active ? eventTimingClock()
     : target ? fmtClock(target) : '00:00.0';
-  const signature = [event.id, stage.id, stage.status, runStatus,
-    sesi?.session_id || '',
-    (sesi?.klasemen || []).map(row => [row.uid, row.pos, row.n_lap, row.best_ms,
-      row.total_ms, row.result_status || ''].join(':')).join('|'),
-    stored ? 'stored' : '', (DATA.eventStageLaps[stage.id] || []).length,
-    (DATA.eventLapWarnings[stage.id] || []).length,
+  const boardRows = eventTimingRows(stage);
+  const boardPrestart = !!(boardRows[0] && boardRows[0]._prestart);
+  const savedStage = saved;
+  const boardRowsHtml = boardRows.length
+    ? eventTimingTowerRowsHtml(stage, boardRows) : '';
+  // Shell signature covers only structural/control-bar changes.  Live
+  // leaderboard values and the passing log are excluded so frequent updates
+  // patch the existing board/log nodes instead of rebuilding the whole tab.
+  const shellSignature = [event.id, event.name || '', stage.id, stage.name || '',
+    stage.status, stage.phase_id || '', phase?.name || '', phase?.target || '',
+    phase?.value ?? '', runStatus, active ? 'active' : 'idle',
+    sesi?.session_id || '', stored ? 'stored' : '', savedStage ? 'saved' : '',
+    boardPrestart ? 'pre' : 'tower', boardRows.length,
+    warnings.map(w => [w.uid || '', w.lap_id ?? w.lap ?? '', w.index ?? ''].join(':')).join(','),
     canCorrect ? 'can' : 'no', finalizeReady ? 'fin' : '',
-    canEditEntries ? 'edit' : '',
+    canEditEntries ? 'edit' : '', eventLockedNow ? 'locked' : 'open',
+    DATA.eventLapCanCorrect?.[stage.id] ? 'cc' : '',
+    DATA.eventLapReason?.[stage.id] || '',
+    sesi?.can_correct ? 'livecan' : '',
+    eventClassLabel(event, stage.class_id) || '',
     eventTimingEntries(stage).map(entry => String(entry.id) + ':' + (entry.race_checkin_at || '')).join(',')
   ].join('/');
+  const signature = shellSignature + '#' + boardRowsHtml;
   if(signature === DATA.eventTimingRenderKey && !force) return;
+  const timingHost = $('eventTab-timing');
+  const boardNode = $('evBoard');
+  // Real DOM + same shell: patch keyed rows/log in place (no innerHTML reset).
+  if(boardNode && !boardPrestart && DATA.eventTimingShellKey === shellSignature){
+    patchEventTimingBoard(boardNode, stage, boardRows, savedStage);
+    patchEventTimingLog(stage, active);
+    DATA.eventTimingRenderKey = signature;
+    return;
+  }
   DATA.eventTimingRenderKey = signature;
-  $('eventTab-timing').innerHTML = `
+  DATA.eventTimingShellKey = shellSignature;
+  const logHtml = eventTimingLog(stage);
+  const logLength = eventTimingLogCount(stage, active);
+  timingHost.innerHTML = `
     <section class="session-console" aria-label="Status sesi Event">
       <div class="session-main">
         <span class="live ${running ? '' : 'idle'}" id="evLiveTag"><i></i>${esc(statusText)}</span>
@@ -5833,14 +6035,31 @@ function renderEventTiming(force){
     ${saved ? `<div class="overlay-result-bar"><div class="overlay-action" data-overlay-action data-scope="event_stage" data-ref-id="${esc(event.id)}" data-stage-id="${esc(stage.id)}"></div></div>` : ''}
     <section class="board-card" aria-label="Klasemen sesi">
       <div class="board-head"><div class="board-title"><h2>Klasemen</h2></div></div>
-      ${eventTimingTower(stage)}
+      ${boardRows.length ? `<div id="evBoard" class="tower">${boardRowsHtml}</div>` : '<div class="event-empty-soft">Sesi ini belum memiliki peserta.</div>'}
     </section>
     <section class="log-card" aria-label="Passing log">
-      <div class="log-head"><h2>Passing log</h2><span id="evLogN">${active && sesi?.log ? sesi.log.length : (DATA.eventStageLaps[stage.id] || []).length} lintasan</span></div>
-      <div class="plog table-scroll" id="evLog">${eventTimingLog(stage)}</div>
+      <div class="log-head"><h2>Passing log</h2><span id="evLogN">${logLength} lintasan</span></div>
+      <div class="plog table-scroll" id="evLog">${logHtml}</div>
     </section>`;
+  // Annotate freshly parsed nodes so later polls patch them in place.
+  const freshBoard = $('evBoard');
+  if(freshBoard && !boardPrestart && boardRows.length){
+    const freshRows = [...freshBoard.querySelectorAll('.tower-row')];
+    freshRows.forEach((row, i) => {
+      const p = boardRows[i];
+      if(!p) return;
+      row.__evKey = String(p.uid);
+      row.__evHtml = towerRowHtml(p, i, 0);
+      row.__evClass = row.className;
+    });
+  }
+  const freshLog = $('evLog');
+  if(freshLog){
+    freshLog.__evLogHtml = logHtml;
+    if(freshLog.dataset) freshLog.dataset.sig = String(logLength);
+  }
   if(saved && window.YurLapsOverlayClient && typeof window.YurLapsOverlayClient.mount === 'function'){
-    window.YurLapsOverlayClient.mount($('eventTab-timing'));
+    window.YurLapsOverlayClient.mount(timingHost);
   }
 }
 
@@ -5852,13 +6071,7 @@ function tickEventTimingClock(){
     && String(DATA.activeEvent.stage_id) === String(stage.id);
   const clock = $('evClock');
   if(clock && active) clock.textContent = eventTimingClock();
-  const log = $('evLog');
-  if(log && active && log.dataset.sig !== String((sesi?.log || []).length)){
-    log.dataset.sig = String((sesi?.log || []).length);
-    log.innerHTML = eventTimingLog(stage);
-    const logCount = $('evLogN');
-    if(logCount) logCount.textContent = (sesi?.log || []).length + ' lintasan';
-  }
+  if(active) patchEventTimingLog(stage, true);
 }
 async function prepareEventTimingTab(){
   const event = DATA.eventCurrent;

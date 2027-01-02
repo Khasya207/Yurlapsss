@@ -44,7 +44,7 @@ Tes otomatis dijalankan oleh workflow Build Windows dan harus hijau sebelum rili
 | Installer driver | Installer utama memeriksa driver setelah file disalin: bila decoder belum terhubung pengguna dapat menghubungkan decoder lalu memilih Coba Lagi; bila decoder terdeteksi installer menawarkan pemasangan driver (UAC), membedakan kode 5 (UAC diperlukan/batal/timeout) dari gagal biasa, menyebut lokasi log, dan memeriksa ulang. Langkah ini dilewati pada pembaruan senyap. Installer Inno `-full` memakai mesin YurLaps, membedakan kode keluar yang sama, dan menyebut log yang sama | desktop/build/driver.nsh, installer/stintlab.iss, app/devices.py, app/main.py |
 | Gangguan | Setelah 5 detik putus: timing pause/terganggu; clock restart tidak membuat lap palsu | app/race.py |
 | Audio | Satu passing satu beep langsung, ignore punya tone berbeda, TTS antre; nama TTS; countdown angka dan horn hanya untuk Grid. Sakelar suara per preset mematikan beep, horn, dan TTS untuk race itu tanpa mengubah setelan jenis pengumuman global. Pengaturan suara memiliki lima tombol tes terpisah: beep passing, beep diabaikan, countdown, horn, dan pengumuman TTS (tanpa tombol Tes suara gabungan). Supertonic 3 lokal offline mendukung Indonesia (`id-ID`) dan Inggris (`en-US`) saja, dengan 10 suara bawaan (`F1`–`F5` wanita, `M1`–`M5` pria) yang tidak bergantung pada bahasa TTS; seluruh pengumuman mengikuti bahasa TTS. Angka dan waktu lap dieja menjadi kata dalam bahasa tersebut; desimal memakai "koma"/"point" dengan digit pecahan satu per satu dan nama driver tidak diubah. Bila runtime/aset gagal atau tidak tersedia, fallback hanya ke suara browser dengan locale yang sama. Build Windows menyertakan runtime `supertonic==1.3.1` + ONNX Runtime dan 17 aset model/voice terpin ukuran + SHA-256; non-Windows tanpa runtime/aset memakai fallback tersebut | app/static/sounds.js, app/static/quickrace.html, app/tts.py, app/config.py, tools/fetch_tts_assets.py, tools/smoke_supertonic.py, tools/engine.spec, .github/workflows/build-windows.yml |
-| Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 10 suara Supertonic (default `M1`), `tts_rate` 0.7–2.0; `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, tests/test_tts.py |
+| Konfigurasi TTS | `tts_language` hanya `id-ID`/`en-US` (nilai lain jatuh ke `id-ID`), `tts_voice` dari 10 suara Supertonic (default `M1`), `tts_rate` 0.7–1.0 (di atas 1.0 membuat pelafalan Supertonic kurang jelas); `tts_voice_map` lama dihapus dan ID suara Piper/Kokoro/asing dimigrasi ke `M1` lalu disimpan sekali | app/config.py, tests/test_tts.py |
 | Teks TTS | `sanitize_tts_text()` menormalisasi NFKD, mengganti simbol umum, membuang karakter kontrol, dan hanya meloloskan karakter yang didukung `unicode_indexer.json` model Supertonic (fallback kategori huruf/angka/tanda diakritik Unicode bila indexer tidak ada/tidak valid/kosong); teks bersih dipakai sebelum cek panjang dan kunci cache sintesis | app/tts.py, tests/test_tts.py |
 | Sinkron UI SSE | Server menyiarkan `race_event` (session_id, status, cfg, practice, event) lewat EventBus. Klien menerapkan event berurutan, buffer sebelum baseline polling pertama, memicu polling saat ada gap, mereset watermark/buffer/playback saat sesi baru, dan mengabaikan event basi. UI menerapkan countdown/status/cfg langsung dan merekonsiliasi snapshot HTTP basi (`snapshotMax < eventId`) tanpa memundurkan countdown; polling tetap cadangan; notifikasi selesai hanya sekali | app/race.py, app/webapp.py, app/static/sounds.js, app/static/quickrace.js, tests/test_ui.js |
 | Passing pertama | Grid hanya beep. Bergiliran manual menyebut nama. Bergiliran otomatis hanya beep karena nama sudah dipanggil sistem | app/static/sounds.js |
@@ -155,7 +155,7 @@ tidak mengklaim pengujian yang belum dijalankan.
 - Uji migrasi konfigurasi v1.0.3/lebih lama: konfigurasi `en-US` tetap
   berbahasa Inggris; `tts_voice_map` hilang; ID suara Piper/Kokoro/asing
   menjadi `M1`; bahasa tidak valid menjadi `id-ID`; `tts_rate` di luar
-  0.7–2.0 dijepit dan nilai tersimpan bertipe float.
+  0.7–1.0 dijepit dan nilai tersimpan bertipe float.
 - Uji login lokal: buka UI dengan token di fragmen `#t=` (token hilang dari
   address bar setelah sesi dibuat), periksa cookie `yurlaps_token` HttpOnly +
   SameSite=Lax, tolak Host/Origin asing dan `Sec-Fetch-Site: cross-site`,
@@ -288,7 +288,7 @@ Token Windows memakai DPAPI. Installer tidak
 boleh menghapus folder data untuk melakukan update. Konfigurasi TTS lama
 dimigrasi sekali saat dimuat: `tts_voice_map` dihapus, ID suara Piper/Kokoro
 atau asing menjadi `M1`, `tts_language` dinormalisasi ke `id-ID`/`en-US`
-(tidak valid menjadi `id-ID`), dan `tts_rate` dijepit ke 0.7–2.0; konfigurasi
+(tidak valid menjadi `id-ID`), dan `tts_rate` dijepit ke 0.7–1.0; konfigurasi
 v1.0.3 dengan `en-US` tetap berbahasa Inggris.
 
 v0.6.x tidak menambah kolom cloud untuk `random_go` atau `lap_finish_mode`;

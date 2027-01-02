@@ -61,7 +61,8 @@ CACHE_MAX_FILES = 400
 CACHE_MAX_BYTES = 200 * 1024 * 1024
 
 _RATE_MIN = 0.7
-_RATE_MAX = 2.0
+# Supertonic pronunciation becomes unclear above normal speed; cap at 1.0.
+_RATE_MAX = 1.0
 
 # Built-in Supertonic 3 voices.  The browser renders the catalog directly
 # and saves the chosen id in ``cfg.tts_voice``.

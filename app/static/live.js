@@ -26,6 +26,9 @@ let lastSseAt = 0;
 let sseOpen = false;
 let pollInFlight = false;
 let raf = 0;
+let rowMotion = null;
+let motionMode = '';
+let motionSession = '';
 
 function normalizeMode(value){
   return ['quick', 'event', 'practice'].indexOf(String(value || '')) >= 0
@@ -103,12 +106,34 @@ function drawPlaceholder(){
   ctx.textBaseline = 'alphabetic';
 }
 
+function monotonicNow(){
+  return (window.performance && typeof window.performance.now === 'function')
+    ? window.performance.now() : Date.now();
+}
+
 function draw(){
   if(ctx && OV){
     if(settings && payload){
       const nowSec = Date.now() / 1000;
+      const nowMs = monotonicNow();
       const state = OV.resolveLiveState(payload, nowSec, mode);
-      OV.render(ctx, settings, state, {language: language, background: 'transparent'});
+      if(!rowMotion){
+        // Getter so an OS reduced-motion change is honoured on the next frame.
+        rowMotion = OV.createRowMotion({
+          get reducedMotion(){ return OV.prefersReducedMotion(); }
+        });
+      }
+      const session = String(state.session_id || state.name || '');
+      if(mode !== motionMode || session !== motionSession){
+        motionMode = mode;
+        motionSession = session;
+        rowMotion.reset(state.rows, nowMs);
+      }
+      const motion = rowMotion.update(state.rows, nowMs);
+      OV.render(ctx, settings, state, {
+        language: language, background: 'transparent',
+        fullWidth: true, motion: motion
+      });
     } else {
       drawPlaceholder();
     }

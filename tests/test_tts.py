@@ -469,14 +469,14 @@ class TTSCoreTests(unittest.TestCase):
                           return_value=object()), \
                 patch.object(tts.importlib, "import_module",
                              return_value=module):
-            data = tts._synthesize_uncached("Hello world", "F2", 1.25, "en-US")
+            data = tts._synthesize_uncached("Hello world", "F2", 1.0, "en-US")
         self.assertEqual(data[:4], b"RIFF")
         self.assertEqual(wav_params(data), (1, 2, 44100, 4))
         engine = FakeSupertonic.instances[0]
         self.assertEqual(engine.calls, [
             {"style": "F2"},
             {"text": "Hello world", "voice_style": "style:F2",
-             "total_steps": tts.SUPERTONIC_TOTAL_STEPS, "speed": 1.25,
+             "total_steps": tts.SUPERTONIC_TOTAL_STEPS, "speed": 1.0,
              "lang": "en"},
         ])
         self.assertEqual(tts.SUPERTONIC_TOTAL_STEPS, 8)
@@ -489,7 +489,8 @@ class TTSCoreTests(unittest.TestCase):
         self.assertEqual(engine.calls[-2],
                          {"style": "M1"})
         self.assertEqual(engine.calls[-1]["lang"], "id")
-        self.assertEqual(engine.calls[-1]["speed"], 2.0)
+        # Speeds above normal are capped so Supertonic stays intelligible.
+        self.assertEqual(engine.calls[-1]["speed"], 1.0)
 
         FakeSupertonic.synth_error = RuntimeError("synthesis exploded")
         with patch.object(tts, "_load_engine", return_value=engine):
@@ -528,7 +529,7 @@ class TTSCoreTests(unittest.TestCase):
         self.assertNotEqual(
             base, tts._cache_filename("F1", 1.0, "Halo", "id-ID"))
         self.assertNotEqual(
-            base, tts._cache_filename("M1", 1.25, "Halo", "id-ID"))
+            base, tts._cache_filename("M1", 0.9, "Halo", "id-ID"))
         self.assertNotEqual(
             base, tts._cache_filename("M1", 1.0, "Halo 2", "id-ID"))
 
@@ -549,10 +550,10 @@ class TTSCoreTests(unittest.TestCase):
         self.assertEqual(other_rate, first)
         self.assertEqual(synth.call_count, 4)
         self.assertEqual([call.args for call in synth.call_args_list], [
-            ("Halo dunia", "M1", 2.0, "id-ID"),
-            ("Halo dunia", "F1", 2.0, "id-ID"),
+            ("Halo dunia", "M1", 1.0, "id-ID"),
+            ("Halo dunia", "F1", 1.0, "id-ID"),
             ("Halo dunia", "M1", 0.7, "id-ID"),
-            ("Halo dunia", "M1", 2.0, "en-US"),
+            ("Halo dunia", "M1", 1.0, "en-US"),
         ])
         files = list(tts.cache_dir().glob("*.wav"))
         self.assertEqual(len(files), 4)
@@ -669,7 +670,7 @@ class TTSCoreTests(unittest.TestCase):
 
     def test_synthesize_for_language_uses_configured_voice_rate_and_locale(self):
         write_assets(tts.assets_dir())
-        cfg = DummyCfg(tts_voice="F4", tts_rate=1.5)
+        cfg = DummyCfg(tts_voice="F4", tts_rate=0.8)
         with patch.object(tts, "_synthesize_uncached",
                           return_value=WAV_OK) as synth:
             data, voice = tts.synthesize_for_language("hello", cfg, "en-US")
@@ -686,10 +687,10 @@ class TTSCoreTests(unittest.TestCase):
         self.assertEqual(alias_voice["id"], "F4")
         self.assertEqual(explicit, WAV_OK)
         self.assertEqual([call.args for call in synth.call_args_list], [
-            ("hello", "F4", 1.5, "en-US"),
-            ("halo", "F4", 1.5, "id-ID"),
-            ("halo", "F4", 1.5, "en-US"),
-            ("hola", "M3", 1.5, "en-US"),
+            ("hello", "F4", 0.8, "en-US"),
+            ("halo", "F4", 0.8, "id-ID"),
+            ("halo", "F4", 0.8, "en-US"),
+            ("hola", "M3", 0.8, "en-US"),
         ])
         legacy = DummyCfg(tts_voice="af_heart")
         with patch.object(tts, "_synthesize_uncached",
@@ -697,6 +698,11 @@ class TTSCoreTests(unittest.TestCase):
             _, fallback = tts.synthesize_for_language("halo", legacy, "id-ID")
         self.assertEqual(fallback["id"], "M1")
         self.assertEqual(synth.call_args.args, ("halo", "M1", 1.0, "id-ID"))
+        capped = DummyCfg(tts_voice="F4", tts_rate=1.8)
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=WAV_OK) as synth:
+            tts.synthesize_for_language("halo", capped, "id-ID")
+        self.assertEqual(synth.call_args.args, ("halo", "F4", 1.0, "id-ID"))
         with self.assertRaisesRegex(tts.TTSError,
                                     "hanya mendukung bahasa Indonesia"):
             tts.synthesize_for_language("hello", cfg, "fr-FR")
@@ -775,16 +781,18 @@ class ConfigMigrationTests(unittest.TestCase):
             "tts_language": "id-ID",
             "tts_voice_map": {"id-ID": "id_ID-news_tts-medium.onnx",
                               "en-US": "en_US-lessac-medium.onnx"},
-            "tts_rate": 1.2,
+            "tts_rate": 1.3,
         })
         cfg = Config.load()
         self.assertEqual(cfg.tts_voice, "M1")
         self.assertEqual(cfg.tts_language, "id-ID")
-        self.assertEqual(cfg.tts_rate, 1.2)
+        # Legacy saved speeds above normal are clamped and persisted.
+        self.assertEqual(cfg.tts_rate, 1.0)
         self.assertFalse(hasattr(cfg, "tts_voice_map"))
         saved = self._saved()
         self.assertEqual(saved["tts_voice"], "M1")
         self.assertEqual(saved["tts_language"], "id-ID")
+        self.assertEqual(saved["tts_rate"], 1.0)
         self.assertNotIn("tts_voice_map", saved)
 
         for legacy_voice in ("af_heart", "am_michael", "bm_george"):
@@ -821,15 +829,16 @@ class ConfigMigrationTests(unittest.TestCase):
         cfg = Config.load()
         self.assertEqual(cfg.tts_voice, "M1")
         self.assertEqual(cfg.tts_language, "id-ID")
-        self.assertEqual(cfg.tts_rate, 2.0)
+        self.assertEqual(cfg.tts_rate, 1.0)
         self.assertIsInstance(cfg.tts_rate, float)
         saved = self._saved()
         self.assertEqual(saved["tts_voice"], "M1")
         self.assertEqual(saved["tts_language"], "id-ID")
-        self.assertEqual(saved["tts_rate"], 2.0)
+        self.assertEqual(saved["tts_rate"], 1.0)
 
         for raw_rate, expected in ((0.1, 0.7), ("bad", 1.0), (None, 1.0),
-                                   (1, 1.0)):
+                                   (1, 1.0), (1.01, 1.0), (1.5, 1.0),
+                                   (2, 1.0), (0.85, 0.85)):
             self._write_raw({"tts_rate": raw_rate})
             cfg = Config.load()
             self.assertEqual(cfg.tts_rate, expected, raw_rate)
@@ -961,7 +970,7 @@ class TTSApiTests(unittest.TestCase):
 
     def test_synth_endpoint_returns_wav_and_maps_errors(self):
         self.cfg.tts_voice = "F2"
-        self.cfg.tts_rate = 1.25
+        self.cfg.tts_rate = 0.85
         with patch.object(tts, "_synthesize_uncached",
                           return_value=WAV_OK) as synth:
             status, ctype, body = self.post_raw(
@@ -973,7 +982,7 @@ class TTSApiTests(unittest.TestCase):
         self.assertEqual(body, WAV_OK)
         self.assertEqual(synth.call_count, 1)
         self.assertEqual(synth.call_args.args,
-                         ("Hello world", "M2", 1.25, "en-US"))
+                         ("Hello world", "M2", 0.85, "en-US"))
 
         self.cfg.tts_language = "en-US"
         with patch.object(tts, "_synthesize_uncached",
@@ -983,7 +992,7 @@ class TTSApiTests(unittest.TestCase):
                 json.dumps({"text": "Default locale"}).encode())
         self.assertEqual(status, 200, body)
         self.assertEqual(synth.call_args.args,
-                         ("Default locale", "F2", 1.25, "en-US"))
+                         ("Default locale", "F2", 0.85, "en-US"))
 
         self.cfg.tts_language = "id-ID"
         with patch.object(tts, "_synthesize_uncached",
@@ -993,7 +1002,19 @@ class TTSApiTests(unittest.TestCase):
                 json.dumps({"text": "Alias", "language": "id"}).encode())
         self.assertEqual(status, 200, body)
         self.assertEqual(synth.call_args.args,
-                         ("Alias", "F2", 1.25, "id-ID"))
+                         ("Alias", "F2", 0.85, "id-ID"))
+
+        # A saved legacy speed above normal is capped at 1.0.
+        self.cfg.tts_rate = 1.5
+        with patch.object(tts, "_synthesize_uncached",
+                          return_value=WAV_OK) as synth:
+            status, _, body = self.post_raw(
+                "/api/tts/synthesize",
+                json.dumps({"text": "Capped"}).encode())
+        self.assertEqual(status, 200, body)
+        self.assertEqual(synth.call_args.args,
+                         ("Capped", "F2", 1.0, "id-ID"))
+        self.cfg.tts_rate = 0.85
 
         cases = [
             ({"text": "   ", "language": "en-US"}, 400, "Teks TTS kosong"),
@@ -1070,13 +1091,13 @@ class TTSApiTests(unittest.TestCase):
         self.assertEqual(rejected["error"], "Suara Supertonic tidak ditemukan")
         self.assertEqual(Config.load().tts_voice, "F3")
 
-        for bad_rate in (0.69, 2.01):
+        for bad_rate in (0.69, 1.01, 1.5, 2.01):
             status, rejected = self.post("/api/settings", {"tts_rate": bad_rate})
             self.assertEqual(status, 400, bad_rate)
             self.assertEqual(rejected["error"],
                              "tts_rate di luar batas yang diizinkan")
             self.assertEqual(Config.load().tts_rate, 1.0)
-        for good_rate in (0.7, 2):
+        for good_rate in (0.7, 1.0):
             status, saved = self.post("/api/settings", {"tts_rate": good_rate})
             self.assertEqual(status, 200, (good_rate, saved))
             self.assertEqual(Config.load().tts_rate, float(good_rate))

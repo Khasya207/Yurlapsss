@@ -53,6 +53,7 @@ const state = {
   saving: false, pendingSave: false, saveTimer: null,
   // preview
   previewRaf: 0, previewActive: false, previewSample: null, previewCtx: null,
+  previewTracker: null,
   // layar live
   live: {
     inited: false, isElectron: false, displays: [], displayId: '',
@@ -270,6 +271,27 @@ function resetOverlayDefaults(){
 }
 
 /* ---------- live 16:9 preview -------------------------------------------- */
+const PREVIEW_SWAP_MS = 4200;
+const PREVIEW_ROTATIONS = [0, 2, 4, 1, 3, 5];
+
+function ensurePreviewSample(OV){
+  if(!state.previewSample){
+    state.previewSample = OV.samplePayload(state.language || 'id');
+    state.previewTracker = null;
+  }
+  return state.previewSample;
+}
+
+function previewRows(sample, elapsedMs, reduced){
+  const base = Array.isArray(sample.rows) ? sample.rows : [];
+  if(reduced || !base.length) return base;
+  const step = Math.floor(Math.max(0, Number(elapsedMs) || 0) / PREVIEW_SWAP_MS);
+  const offset = PREVIEW_ROTATIONS[step % PREVIEW_ROTATIONS.length] % base.length;
+  if(!offset) return base;
+  return base.slice(offset).concat(base.slice(0, offset))
+    .map((row, index) => Object.assign({}, row, {pos: index + 1}));
+}
+
 function drawPreview(elapsedMs){
   const OV = overlayModule();
   const canvas = $('ovPreviewCanvas');
@@ -281,15 +303,27 @@ function drawPreview(elapsedMs){
     if(!ctx) return;
     state.previewCtx = ctx;
   }
-  if(!state.previewSample) state.previewSample = OV.samplePayload(state.language || 'id');
-  const sample = state.previewSample;
-  const loopSec = (Math.max(0, Number(elapsedMs) || 0) / 1000) % 30;
+  const sample = ensurePreviewSample(OV);
+  const elapsed = Math.max(0, Number(elapsedMs) || 0);
+  const loopSec = (elapsed / 1000) % 30;
   const serverNow = Number(sample.server_time || (Date.now() / 1000));
   const liveState = OV.resolveLiveState(sample, serverNow + loopSec, 'quick');
+  const reduced = OV.prefersReducedMotion();
+  let motion = false;
+  if(reduced){
+    state.previewTracker = null;
+    liveState.rows = previewRows(sample, elapsed, true);
+  } else {
+    const rows = previewRows(sample, elapsed, false);
+    if(!state.previewTracker) state.previewTracker = OV.createRowMotion();
+    motion = state.previewTracker.update(rows, elapsed);
+    liveState.rows = rows;
+  }
   const settings = state.settings || (state.config && state.config.settings) || {};
   OV.render(ctx, settings, liveState, {
     language: state.language || 'id',
     background: OV.GREEN,
+    motion: motion,
   });
 }
 
@@ -303,7 +337,7 @@ function ensurePreviewLoop(){
     drawPreview(0);
     return;
   }
-  if(!state.previewSample) state.previewSample = OV.samplePayload(state.language || 'id');
+  ensurePreviewSample(OV);
   state.previewActive = true;
   const start = Date.now();
   const tick = () => {

@@ -22,17 +22,21 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 const FPS = 30;
 const GREEN = '#00b140';
+const COUNTDOWN_STEP_MS = 1500;   // mirrors app/race.py COUNTDOWN_STEP_S
+const MOTION_MOVE_MS = 360;
+const MOTION_FADE_MS = 220;
 
 const COLUMN_DEFS = [
-  {key:'pos', width:92, align:'center'},
+  {key:'pos', width:92, max:148, align:'center'},
   {key:'name', flex:true, min:200, align:'left'},
-  {key:'laps', width:92, align:'center'},
-  {key:'last', width:148, align:'right'},
-  {key:'best', width:148, align:'right'},
-  {key:'gap', width:152, align:'right'},
-  {key:'total', width:160, align:'right'},
-  {key:'status', width:128, align:'right'},
+  {key:'laps', width:92, max:150, align:'center'},
+  {key:'last', width:148, max:260, align:'right'},
+  {key:'best', width:148, max:260, align:'right'},
+  {key:'gap', width:152, max:270, align:'right'},
+  {key:'total', width:160, max:280, align:'right'},
+  {key:'status', width:128, max:220, align:'right'},
 ];
+const COLUMN_GROW_SHARE = 0.6;
 const COLUMN_KEYS = COLUMN_DEFS.map(c => c.key);
 
 const DEFAULT_COLUMNS = {
@@ -233,11 +237,14 @@ function _clockFrom(base, deltaMs){
         && isFinite(Number(base.countdown_ends_at)) && isFinite(Number(base.server_time))) {
       cdRemaining = Math.max(0, (Number(base.countdown_ends_at) - Number(base.server_time)) * 1000);
     }
-    if (cdRemaining != null) {
-      cdRemaining = Math.max(0, cdRemaining - deltaMs);
-      cdValue = Math.max(0, Math.ceil(cdRemaining / 1000));
-    } else if (cdValue != null) {
-      cdValue = Math.max(0, cdValue - Math.floor(deltaMs / 1000));
+    if (cdRemaining != null) cdRemaining = Math.max(0, cdRemaining - deltaMs);
+    // The race engine is the single source of truth for the countdown
+    // number: it ticks at COUNTDOWN_STEP_S (1.5 s) and holds "1" through the
+    // extra GO delay, so an engine value must never be re-derived from the
+    // remaining GO timer (which would show 7 instead of 5).
+    if (cdValue == null && cdRemaining != null) {
+      // Legacy payloads without countdown_value: derive with the engine step.
+      cdValue = Math.max(0, Math.ceil(cdRemaining / COUNTDOWN_STEP_MS));
     }
   } else if (status === 'live') {
     if (elapsed != null) {
@@ -255,6 +262,147 @@ function _clockFrom(base, deltaMs){
     remaining_ms: remaining,
     countdown_remaining_ms: cdRemaining,
     countdown_value: cdValue
+  };
+}
+
+/* ---------- row motion ----------------------------------------------------- */
+function clampUnit(value){
+  const num = Number(value);
+  if (!isFinite(num)) return 0;
+  return Math.max(0, Math.min(1, num));
+}
+
+function easeOutCubic(t){
+  const p = clampUnit(t);
+  return 1 - Math.pow(1 - p, 3);
+}
+
+// Stable identity for a scoreboard row.  Live payloads ship an opaque `key`
+// (hashed server-side); older payloads/timelines fall back to the driver name.
+function rowKey(row, index){
+  if (row && row.key != null && String(row.key) !== '') return String(row.key);
+  const name = row && row.name != null ? String(row.name) : '';
+  if (name) return name;
+  const pos = row && row.pos != null ? row.pos : index;
+  return 'row:' + (pos != null ? pos : 0);
+}
+
+function prefersReducedMotion(win){
+  const w = win || (typeof window !== 'undefined' ? window : null);
+  try {
+    return !!(w && typeof w.matchMedia === 'function'
+      && w.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch (_) { return false; }
+}
+
+// Real-time row motion tracker for the live window and settings preview.
+// update(rows, nowMs) returns the renderer motion contract:
+//   {rows: {key: {slot, alpha}}, ghosts: [{row, slot, alpha}]}
+function createRowMotion(options){
+  const opts = options && typeof options === 'object' ? options : {};
+  let entries = {};
+  let ghosts = [];
+  let initialized = false;
+  let lastT = null;
+
+  function displayedSlot(entry, t){
+    return entry.fromSlot + (entry.toSlot - entry.fromSlot)
+      * easeOutCubic((t - entry.slotStartT) / MOTION_MOVE_MS);
+  }
+  function displayedAlpha(entry, t){
+    if (entry.birthT == null) return 1;
+    return clampUnit((t - entry.birthT) / MOTION_FADE_MS);
+  }
+  function ghostAlpha(ghost, t){
+    return clampUnit(ghost.alphaFrom)
+      * (1 - clampUnit((t - ghost.startT) / MOTION_FADE_MS));
+  }
+  function snapshot(t){
+    const rows = {};
+    for (const key of Object.keys(entries)) {
+      const entry = entries[key];
+      rows[key] = {slot: displayedSlot(entry, t), alpha: displayedAlpha(entry, t)};
+    }
+    const outGhosts = [];
+    for (const ghost of ghosts) {
+      const alpha = ghostAlpha(ghost, t);
+      if (alpha > 0.001) outGhosts.push({row: ghost.row, slot: ghost.slot, alpha: alpha});
+    }
+    return {rows: rows, ghosts: outGhosts};
+  }
+  function reset(rows, nowMs){
+    entries = {};
+    ghosts = [];
+    initialized = true;
+    lastT = Number(nowMs) || 0;
+    const list = Array.isArray(rows) ? rows : [];
+    list.forEach((row, i) => {
+      const key = rowKey(row, i);
+      if (Object.prototype.hasOwnProperty.call(entries, key)) return;
+      entries[key] = {row: row, fromSlot: i, toSlot: i, slotStartT: lastT, birthT: null};
+    });
+    return snapshot(lastT);
+  }
+  function update(rows, nowMs){
+    const list = Array.isArray(rows) ? rows : [];
+    const t = Number(nowMs) || 0;
+    // First call or time going backwards (preview loop wrap) -> snap to static.
+    if (!initialized || lastT == null || t < lastT) return reset(list, t);
+    lastT = t;
+    if (opts.reducedMotion) {
+      // No movement, no ghosts, no fades; instant keyed layout only.
+      const fresh = {};
+      list.forEach((row, i) => {
+        const key = rowKey(row, i);
+        if (Object.prototype.hasOwnProperty.call(fresh, key)) return;
+        fresh[key] = {row: row, fromSlot: i, toSlot: i, slotStartT: t, birthT: null};
+      });
+      entries = fresh;
+      ghosts = [];
+      return snapshot(t);
+    }
+    const currentKeys = {};
+    list.forEach((row, i) => { currentKeys[rowKey(row, i)] = true; });
+    const nextGhosts = [];
+    for (const ghost of ghosts) {
+      if (currentKeys[ghost.key]) continue;      // row re-entered
+      if (ghostAlpha(ghost, t) > 0.001) nextGhosts.push(ghost);
+    }
+    const next = {};
+    list.forEach((row, i) => {
+      const key = rowKey(row, i);
+      if (Object.prototype.hasOwnProperty.call(next, key)) return;
+      const prev = entries[key];
+      if (!prev) {
+        // New row: fade in at its target slot.
+        next[key] = {row: row, fromSlot: i, toSlot: i, slotStartT: t, birthT: t};
+      } else if (prev.toSlot !== i) {
+        // Retarget from the currently displayed position (no jump mid-move).
+        next[key] = {row: row, fromSlot: displayedSlot(prev, t), toSlot: i,
+                     slotStartT: t, birthT: prev.birthT};
+      } else {
+        prev.row = row;
+        next[key] = prev;
+      }
+    });
+    for (const key of Object.keys(entries)) {
+      if (currentKeys[key]) continue;
+      const prev = entries[key];
+      const alphaFrom = displayedAlpha(prev, t);
+      if (alphaFrom <= 0.001) continue;
+      for (let g = nextGhosts.length - 1; g >= 0; g--) {
+        if (nextGhosts[g].key === key) nextGhosts.splice(g, 1);
+      }
+      nextGhosts.push({key: key, row: prev.row, slot: displayedSlot(prev, t),
+                       startT: t, alphaFrom: alphaFrom});
+    }
+    entries = next;
+    ghosts = nextGhosts;
+    return snapshot(t);
+  }
+  return {
+    reset, update, snapshot,
+    get size(){ return Object.keys(entries).length; }
   };
 }
 
@@ -278,6 +426,102 @@ function resolveLiveState(payload, nowSec, mode){
   });
 }
 
+/* Deterministic replay motion: per-frame metadata is computed once per
+   frames array (WeakMap cache), then sampled purely from tMs so every 30 fps
+   MP4 frame is reproducible. */
+const _timelineMotionCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+function _metaSlot(meta, key, t){
+  const m = meta && meta.rows ? meta.rows[key] : null;
+  if (!m) return null;
+  return m.fromSlot + (m.toSlot - m.fromSlot)
+    * easeOutCubic((t - m.startT) / MOTION_MOVE_MS);
+}
+
+function _metaAlpha(meta, key, t){
+  const m = meta && meta.rows ? meta.rows[key] : null;
+  if (!m || m.birthT == null) return 1;
+  return clampUnit((t - m.birthT) / MOTION_FADE_MS);
+}
+
+function _buildTimelineMotion(frames){
+  const metas = [];
+  let prev = null;
+  for (let k = 0; k < frames.length; k++) {
+    const frame = frames[k] || {};
+    const t = Number(frame.t) || 0;
+    const rows = Array.isArray(frame.rows) ? frame.rows : [];
+    const items = [];
+    const itemByKey = {};
+    rows.forEach((row, i) => {
+      const key = rowKey(row, i);
+      if (Object.prototype.hasOwnProperty.call(itemByKey, key)) return;
+      const item = {key: key, row: row, slot: i};
+      itemByKey[key] = item;
+      items.push(item);
+    });
+    const meta = {rows: {}, ghosts: [], rowByKey: {}};
+    if (!prev) {
+      for (const item of items) {
+        meta.rows[item.key] = {fromSlot: item.slot, toSlot: item.slot,
+                               startT: t, birthT: null};
+      }
+    } else {
+      // Ghosts that are still fading and have not re-entered.
+      for (const ghost of prev.ghosts) {
+        if (itemByKey[ghost.key]) continue;
+        if (t - ghost.startT >= MOTION_FADE_MS) continue;
+        meta.ghosts.push(ghost);
+      }
+      for (const item of items) {
+        const pm = prev.rows[item.key];
+        if (!pm) {
+          // New row: fade in at its target slot.
+          meta.rows[item.key] = {fromSlot: item.slot, toSlot: item.slot,
+                                 startT: t, birthT: t};
+        } else if (pm.toSlot !== item.slot) {
+          // Retarget from the position displayed at this frame time.
+          meta.rows[item.key] = {
+            fromSlot: _metaSlot(prev, item.key, t), toSlot: item.slot,
+            startT: t, birthT: pm.birthT
+          };
+        } else {
+          meta.rows[item.key] = pm;
+        }
+      }
+      // Rows that disappeared exit as ghosts at their displayed slot.
+      for (const key of Object.keys(prev.rows)) {
+        if (itemByKey[key]) continue;
+        const alphaFrom = _metaAlpha(prev, key, t);
+        if (alphaFrom <= 0.001) continue;
+        meta.ghosts.push({
+          key: key, row: prev.rowByKey[key] || null,
+          slot: _metaSlot(prev, key, t), startT: t, alphaFrom: alphaFrom
+        });
+      }
+    }
+    for (const item of items) meta.rowByKey[item.key] = item.row;
+    metas.push(meta);
+    prev = meta;
+  }
+  return metas;
+}
+
+function _timelineMotionAt(meta, t){
+  const rows = {};
+  const ghosts = [];
+  if (!meta) return {rows: rows, ghosts: ghosts};
+  for (const key of Object.keys(meta.rows)) {
+    rows[key] = {slot: _metaSlot(meta, key, t), alpha: _metaAlpha(meta, key, t)};
+  }
+  for (const ghost of meta.ghosts) {
+    const alpha = ghost.alphaFrom
+      * (1 - clampUnit((t - ghost.startT) / MOTION_FADE_MS));
+    if (alpha > 0.001) ghosts.push({row: ghost.row, slot: ghost.slot, alpha: alpha});
+  }
+  return {rows: rows, ghosts: ghosts};
+}
+
 function stateAt(timeline, tMs){
   const frames = (timeline && Array.isArray(timeline.frames)) ? timeline.frames : [];
   const kind = (timeline && timeline.kind) || 'quick';
@@ -289,7 +533,8 @@ function stateAt(timeline, tMs){
       name: meta.name || 'Race', event: null, stage: null,
       track: {id:null, name:meta.track || ''},
       target: null, rows: [], elapsed_ms: null, remaining_ms: null,
-      countdown_remaining_ms: null, countdown_value: null
+      countdown_remaining_ms: null, countdown_value: null,
+      motion: {rows:{}, ghosts:[]}
     };
   }
   let lo = 0;
@@ -315,6 +560,17 @@ function stateAt(timeline, tMs){
   state.remaining_ms = clock.remaining_ms;
   state.countdown_remaining_ms = clock.countdown_remaining_ms;
   state.countdown_value = clock.countdown_value;
+  let metas = null;
+  if (_timelineMotionCache) {
+    metas = _timelineMotionCache.get(frames);
+    if (!metas) {
+      metas = _buildTimelineMotion(frames);
+      _timelineMotionCache.set(frames, metas);
+    }
+  } else {
+    metas = _buildTimelineMotion(frames);
+  }
+  state.motion = _timelineMotionAt(metas[lo], t);
   return state;
 }
 
@@ -337,12 +593,12 @@ function samplePayload(language){
     elapsed_ms: 64200,
     remaining_ms: 115800,
     rows: [
-      {pos:1, name:'Raka Pratama', laps:12, total_ms:642000, best_ms:51230, last_lap_ms:51880, gap_ms:0, gap_laps:0, status:'LIVE'},
-      {pos:2, name:'Bima Nugraha', laps:12, total_ms:644310, best_ms:51410, last_lap_ms:52010, gap_ms:2310, gap_laps:0, status:'LIVE'},
-      {pos:3, name:'Andi Saputra', laps:12, total_ms:645120, best_ms:51680, last_lap_ms:52440, gap_ms:3120, gap_laps:0, status:'LIVE'},
-      {pos:4, name:'Dewi Lestari', laps:12, total_ms:647580, best_ms:51990, last_lap_ms:53120, gap_ms:5580, gap_laps:0, status:'LIVE'},
-      {pos:5, name:'Fajar Ramadhan', laps:11, total_ms:611020, best_ms:52310, last_lap_ms:52760, gap_ms:0, gap_laps:1, status:'LIVE'},
-      {pos:6, name:'Gilang Permana', laps:11, total_ms:612480, best_ms:52620, last_lap_ms:53910, gap_ms:0, gap_laps:1, status:'LIVE'}
+      {key:'sample-1', pos:1, name:'Raka Pratama', laps:12, total_ms:642000, best_ms:51230, last_lap_ms:51880, gap_ms:0, gap_laps:0, status:'LIVE'},
+      {key:'sample-2', pos:2, name:'Bima Nugraha', laps:12, total_ms:644310, best_ms:51410, last_lap_ms:52010, gap_ms:2310, gap_laps:0, status:'LIVE'},
+      {key:'sample-3', pos:3, name:'Andi Saputra', laps:12, total_ms:645120, best_ms:51680, last_lap_ms:52440, gap_ms:3120, gap_laps:0, status:'LIVE'},
+      {key:'sample-4', pos:4, name:'Dewi Lestari', laps:12, total_ms:647580, best_ms:51990, last_lap_ms:53120, gap_ms:5580, gap_laps:0, status:'LIVE'},
+      {key:'sample-5', pos:5, name:'Fajar Ramadhan', laps:11, total_ms:611020, best_ms:52310, last_lap_ms:52760, gap_ms:0, gap_laps:1, status:'LIVE'},
+      {key:'sample-6', pos:6, name:'Gilang Permana', laps:11, total_ms:612480, best_ms:52620, last_lap_ms:53910, gap_ms:0, gap_laps:1, status:'LIVE'}
     ]
   };
 }
@@ -362,37 +618,61 @@ function columnLayout(settings, innerWidth){
   if (!defs.length) defs = COLUMN_DEFS.filter(c => c.key === 'pos' || c.key === 'name');
   const fixed = defs.filter(c => !c.flex);
   const flex = defs.filter(c => c.flex);
+  const totalWidth = Math.max(0, Number(innerWidth) || 0);
   const fixedTotal = fixed.reduce((sum, c) => sum + c.width, 0);
   const minFlex = flex.reduce((sum, c) => sum + c.min, 0);
+  const tight = flex.length
+    ? (fixedTotal + minFlex > totalWidth)
+    : (fixedTotal > totalWidth);
+  const widths = {};
   let scale = 1;
-  if (flex.length) {
-    if (fixedTotal + minFlex > innerWidth) {
-      scale = fixedTotal > 0 ? Math.max(0.3, (innerWidth - minFlex) / fixedTotal) : 1;
+  if (tight) {
+    // Narrow panel: shrink fixed columns proportionally (existing behaviour).
+    if (flex.length) {
+      scale = fixedTotal > 0
+        ? Math.max(0.3, (totalWidth - minFlex) / fixedTotal) : 1;
+    } else if (fixedTotal > 0) {
+      scale = Math.max(0.3, totalWidth / fixedTotal);
     }
-  } else if (fixedTotal > innerWidth && fixedTotal > 0) {
-    scale = Math.max(0.3, innerWidth / fixedTotal);
+    for (const def of fixed) widths[def.key] = def.width * scale;
+  } else {
+    // Wide panel: share extra space with fixed columns (capped per column)
+    // so the driver-name column does not swallow the whole width.  The
+    // remaining 40% of the extra budget still grows the name column.
+    for (const def of fixed) widths[def.key] = def.width;
+    const extra = Math.max(0, totalWidth - fixedTotal - minFlex);
+    const headrooms = fixed.map(c => Math.max(0, (c.max || c.width) - c.width));
+    const totalHeadroom = headrooms.reduce((sum, value) => sum + value, 0);
+    if (extra > 0 && totalHeadroom > 0) {
+      const budget = extra * COLUMN_GROW_SHARE;
+      const grow = Math.min(1, budget / totalHeadroom);
+      fixed.forEach((def, index) => {
+        widths[def.key] = def.width + headrooms[index] * grow;
+      });
+    }
   }
-  const fixedScaled = fixedTotal * scale;
+  const fixedWidth = fixed.reduce((sum, c) => sum + widths[c.key], 0);
   const flexWidth = flex.length
-    ? Math.max(0, innerWidth - fixedScaled) / flex.length : 0;
+    ? Math.max(0, totalWidth - fixedWidth) / flex.length : 0;
   const out = [];
   let x = 0;
   for (const def of defs) {
-    const w = def.flex ? flexWidth : def.width * scale;
+    const w = def.flex ? flexWidth : widths[def.key];
     out.push({key: def.key, x, w, align: def.align || 'left'});
     x += w;
   }
   return out;
 }
 
-function computeLayout(settings, state){
+function computeLayout(settings, state, options){
   const s = normalizeSettings(settings);
+  const opts = options && typeof options === 'object' ? options : {};
   const preset = s.preset;
   const marginX = 56;
   const marginTop = 44;
   const marginBottom = 52;
   const maxPanelW = WIDTH - marginX * 2;
-  const panelWidth = Math.min(maxPanelW,
+  const panelWidth = opts.fullWidth ? maxPanelW : Math.min(maxPanelW,
     preset === 'minimal' ? 1080 : (preset === 'motorsport' ? 1260 : 1200));
   const padX = preset === 'motorsport' ? 34 : 28;
   const showHeader = !!s.header;
@@ -411,11 +691,13 @@ function computeLayout(settings, state){
   while (shown > 1 && shown * rowH + chrome > maxPanelH) shown -= 1;
   const panelH = chrome + shown * rowH;
   const x = marginX;
-  const y = HEIGHT - marginBottom - panelH;
+  // Panels are anchored to the top edge of the 1920x1080 canvas.
+  const y = marginTop;
   return {
     x, y, w: panelWidth, h: panelH, padX, innerWidth: panelWidth - padX * 2,
     headerH, colH, rowH, shown, maxRows, rowsCount: rows.length,
     bottomPad, preset, showHeader, empty: rows.length === 0,
+    fullWidth: !!opts.fullWidth,
     columns: columnLayout(s, panelWidth - padX * 2)
   };
 }
@@ -480,7 +762,7 @@ function render(ctx, rawSettings, state, opts){
   const labels = LABELS[lang];
   const background = options.background === undefined ? GREEN : options.background;
   const data = state && typeof state === 'object' ? state : {};
-  const layout = computeLayout(settings, data);
+  const layout = computeLayout(settings, data, {fullWidth: !!options.fullWidth});
   const family = fontFamily(settings);
   const preset = layout.preset;
   const st = String(data.status || 'waiting');
@@ -696,25 +978,35 @@ function render(ctx, rawSettings, state, opts){
     const nameSize = rowH >= 64 ? 27 : (rowH >= 50 ? 24 : Math.max(17, Math.round(rowH * 0.5)));
     const numSize = rowH >= 64 ? 25 : (rowH >= 50 ? 22 : Math.max(16, Math.round(rowH * 0.46)));
     const posSize = rowH >= 64 ? 25 : (rowH >= 50 ? 22 : Math.max(16, Math.round(rowH * 0.46)));
-    for (let i = 0; i < visible.length; i++) {
-      const row = visible[i] || {};
-      const top = rowsTop + i * rowH;
-      const centerY = top + rowH / 2;
-      const pos = Number(row.pos) || (i + 1);
 
-      // zebra + leader tint
+    // Motion comes from opts.motion (live/preview trackers, MP4 timeline) or
+    // state.motion (stateAt).  opts.motion === false disables it (reduced motion).
+    const rawMotion = options.motion === false ? null
+      : (options.motion && typeof options.motion === 'object' ? options.motion
+        : (data.motion && typeof data.motion === 'object' ? data.motion : null));
+    const motionRows = rawMotion && rawMotion.rows && typeof rawMotion.rows === 'object'
+      ? rawMotion.rows : null;
+    const motionGhosts = rawMotion && Array.isArray(rawMotion.ghosts)
+      ? rawMotion.ghosts : [];
+
+    // One row (static, moving, or ghost) drawn at an animated slot.  The
+    // zebra/leader tint is part of the row so it travels with the movement.
+    const drawRow = (row, slot, alpha, parityIndex, isGhost, separator) => {
+      const top = rowsTop + slot * rowH;
+      const centerY = top + rowH / 2;
+      const pos = Number(row && row.pos) || (parityIndex + 1);
+      ctx.globalAlpha = Math.max(0, Math.min(1, Number(alpha)));
       if (pos === 1 && preset !== 'minimal') {
         ctx.fillStyle = rgba(accent, 0.10);
         ctx.fillRect(panel.x, top, panel.w, rowH);
-      } else if (i % 2 === 1) {
+      } else if (parityIndex % 2 === 1) {
         ctx.fillStyle = 'rgba(255,255,255,0.025)';
         ctx.fillRect(panel.x, top, panel.w, rowH);
       }
-      if (i > 0) {
+      if (separator) {
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
         ctx.fillRect(left, top, innerW, 1);
       }
-
       for (const col of panel.columns) {
         const cellX = left + col.x;
         if (col.key === 'pos') {
@@ -734,7 +1026,7 @@ function render(ctx, rawSettings, state, opts){
             ctx.fill();
             ctx.fillStyle = textColor;
           } else {
-            ctx.fillStyle = i < 2 ? rgba(accent, 0.95, accent) : muted;
+            ctx.fillStyle = parityIndex < 2 ? rgba(accent, 0.95, accent) : muted;
           }
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -766,7 +1058,7 @@ function render(ctx, rawSettings, state, opts){
           ctx.font = fontString(600, numSize - 1, family);
           setTextBase(ctx, settings, muted);
           ctx.textAlign = 'right';
-          ctx.fillText(gapText(row, i, labels), cellX + col.w - 6, centerY + 1);
+          ctx.fillText(gapText(row, parityIndex, labels), cellX + col.w - 6, centerY + 1);
         } else if (col.key === 'total') {
           ctx.font = fontString(600, numSize - 1, family);
           setTextBase(ctx, settings, muted);
@@ -783,7 +1075,46 @@ function render(ctx, rawSettings, state, opts){
           ctx.fillText(fitText(ctx, statusText(rawStatus, labels), col.w - 10), cellX + col.w - 6, centerY + 1);
         }
       }
+      ctx.globalAlpha = 1;
+    };
+
+    // Clip movement/fades to the rows viewport so a row never bleeds into
+    // the header or outside the panel while it travels.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(panel.x, rowsTop, panel.w, panel.shown * rowH);
+    ctx.clip();
+
+    for (const ghost of motionGhosts) {
+      if (!ghost || !ghost.row) continue;
+      const gSlot = Number(ghost.slot);
+      const gAlpha = Number(ghost.alpha);
+      if (!isFinite(gSlot) || !isFinite(gAlpha) || gAlpha <= 0.001) continue;
+      if (gSlot <= -1 || gSlot >= panel.shown) continue;
+      const gIndex = Math.max(0, Math.round(gSlot));
+      drawRow(ghost.row, gSlot, gAlpha, gIndex, true, gSlot > 0.5);
     }
+
+    const items = [];
+    for (let i = 0; i < visible.length; i++) {
+      const row = visible[i] || {};
+      const key = rowKey(row, i);
+      const m = motionRows ? motionRows[key] : null;
+      let slot = i;
+      let alpha = 1;
+      if (m && typeof m === 'object') {
+        if (m.slot != null && isFinite(Number(m.slot))) slot = Number(m.slot);
+        if (m.alpha != null && isFinite(Number(m.alpha))) alpha = Number(m.alpha);
+      }
+      items.push({row: row, slot: slot, alpha: alpha, index: i});
+    }
+    items.sort((a, b) => (a.slot - b.slot) || (a.index - b.index));
+    for (const item of items) {
+      if (item.alpha <= 0.001) continue;
+      if (item.slot <= -1 || item.slot >= panel.shown) continue;
+      drawRow(item.row, item.slot, item.alpha, item.index, false, item.slot > 0.5);
+    }
+    ctx.restore();
   }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -792,11 +1123,13 @@ function render(ctx, rawSettings, state, opts){
 
 return {
   WIDTH, HEIGHT, FPS, GREEN,
+  COUNTDOWN_STEP_MS, MOTION_MOVE_MS, MOTION_FADE_MS, COLUMN_GROW_SHARE,
   COLUMN_DEFS, COLUMN_KEYS, DEFAULT_COLUMNS, DEFAULT_SETTINGS, PRESET_STYLES,
   PRESET_ORDER, LABELS, FONT_FAMILIES,
   normalizeSettings, normalizeLanguage, presetDefaults, applyPreset,
   fmtLap, fmtClock, fmtDuration, targetText, gapText, statusText,
   resolveLiveState, stateAt, samplePayload,
+  rowKey, easeOutCubic, prefersReducedMotion, createRowMotion,
   columnLayout, computeLayout, render, rgba
 };
 });

@@ -2015,14 +2015,14 @@ button.ev-stage-driver:hover, button.ev-stage-driver:focus-visible {
 }
 .btn:not([disabled]):active { transform: translateY(1px) scale(.995); }
 .btn.primary:not([disabled]):hover { box-shadow: 0 5px 14px rgba(0, 157, 224, .2); }
-.tower-row { animation: yl-row-in var(--yl-base) var(--yl-ease); }
+.row-enter { animation: yl-row-in var(--yl-base) var(--yl-ease); }
 .toast.on { animation: yl-toast-in var(--yl-base) var(--yl-ease); }
 .big-bar .live:not(.idle) i { animation: yl-live-pulse 1.9s ease-in-out infinite; }
 .ev-stage-bump, .event-tier { animation: yl-tier-in var(--yl-base) var(--yl-ease); }
 @media (prefers-reduced-motion: reduce) {
   .modal:not([hidden]), .modal:not([hidden]) .dlg, .view-in,
   .view-in .card, .view-in .side-card, .view-in .ev-card,
-  .tower-row, .toast.on, .ev-stage-bump, .event-tier { animation: none !important; }
+  .row-enter, .toast.on, .ev-stage-bump, .event-tier { animation: none !important; }
   .big-bar .live:not(.idle) i { animation: none !important; }
 }
 

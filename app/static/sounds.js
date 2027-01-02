@@ -75,7 +75,8 @@ function currentTtsLanguage(){
 function clampRate(value){
   const rate=Number(value);
   if(!Number.isFinite(rate))return 1;
-  return Math.max(.7,Math.min(2,rate));
+  // Supertonic pronunciation becomes unclear above normal speed.
+  return Math.max(.7,Math.min(1,rate));
 }
 function setText(id,text){
   const el=$(id);if(el)el.textContent=text;
@@ -1067,7 +1068,7 @@ let saveChain=Promise.resolve();
 function save(){
   formState();
   const n=Number($('soundBestEvery')?.value),rate=Number($('soundRate')?.value),volume=Number($('soundVolume')?.value),beepMs=Number($('soundBeepMs')?.value);
-  if(!Number.isInteger(n)||n<1||n>999||!Number.isFinite(rate)||rate<.7||rate>2||!Number.isInteger(beepMs)||beepMs<20||beepMs>300){
+  if(!Number.isInteger(n)||n<1||n>999||!Number.isFinite(rate)||rate<.7||rate>1||!Number.isInteger(beepMs)||beepMs<20||beepMs>300){
     setText('soundSaved','Periksa interval, durasi beep, dan kecepatan suara');return;
   }
   const language=canonicalTtsLanguage($('soundLanguage')?.value||settings.tts_language);

@@ -256,7 +256,9 @@ async function renderJob(script){
     const frameState = window.YurLapsOverlay.stateAt(script.timeline || {}, tMs);
     const opts = {
       language:String(script.language || 'id'),
-      background:window.YurLapsOverlay.GREEN
+      background:window.YurLapsOverlay.GREEN,
+      // Deterministic row motion comes from the timeline (stateAt).
+      motion:frameState.motion
     };
     window.YurLapsOverlay.render(ctx, script.settings || {}, frameState, opts);
 

@@ -44,6 +44,41 @@ class LivePayloadTests(unittest.TestCase):
         self.assertEqual(payload["countdown_remaining_ms"], 3200)
         self.assertAlmostEqual(payload["countdown_ends_at"], 1003.2)
 
+    def test_row_keys_are_stable_opaque_and_do_not_leak_private_ids(self):
+        def race_payload(pos, uid, transponder):
+            return {"status": "live", "cfg": {"name": "Race"},
+                    "klasemen": [{"uid": uid, "pos": pos, "name": "Alice",
+                                  "transponder": transponder,
+                                  "account_id": "ACCOUNT-SECRET",
+                                  "n_lap": 2, "best_ms": 12000,
+                                  "terakhir_ms": 12400, "total_ms": 25000}]}
+
+        _, first = live_payload(race_payload(1, "DRIVER-SECRET-UID", "TP-SECRET"), {})
+        _, again = live_payload(race_payload(1, "DRIVER-SECRET-UID", "TP-SECRET"), {})
+        _, moved = live_payload(race_payload(2, "DRIVER-SECRET-UID", "TP-SECRET"), {})
+        _, other = live_payload(race_payload(1, "OTHER-SECRET-UID", "TP-SECRET"), {})
+        key = first["rows"][0]["key"]
+        self.assertRegex(key, r"^[0-9a-f]{16}$")
+        self.assertEqual(key, again["rows"][0]["key"])
+        # Position changes keep the same identity; another driver differs.
+        self.assertEqual(key, moved["rows"][0]["key"])
+        self.assertNotEqual(key, other["rows"][0]["key"])
+        for secret in ("DRIVER-SECRET-UID", "TP-SECRET", "ACCOUNT-SECRET",
+                       "OTHER-SECRET-UID"):
+            self.assertNotIn(secret, str(first))
+
+        practice = {"active_sessions": [{
+            "session_id": "ps-1",
+            "drivers": [{"driver_id": "PRACTICE-SECRET-ID", "name": "Bob",
+                         "transponder": "TP-SECRET", "n_lap": 1,
+                         "best_ms": 13000, "laps_ms": [13000]}]}]}
+        _, practice_payload = live_payload({"status": "idle"}, practice)
+        practice_key = practice_payload["rows"][0]["key"]
+        self.assertRegex(practice_key, r"^[0-9a-f]{16}$")
+        self.assertNotEqual(key, practice_key)
+        for secret in ("PRACTICE-SECRET-ID", "TP-SECRET", "Bob"):
+            self.assertNotIn(secret, str(practice_payload))
+
     def test_quick_precedes_practice_and_done_expires(self):
         race = {"status": "live", "cfg": {"name": "Quick"}, "klasemen": []}
         practice = {"active_sessions": [{"drivers": [{"name": "Bob", "transponder": "HIDDEN",

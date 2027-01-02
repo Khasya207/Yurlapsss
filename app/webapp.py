@@ -1919,6 +1919,69 @@ def make_handler(ctx: AppContext):
                     return self._err(409, str(exc))
                 return self._json({"ok": True, "url": url})
 
+            if path == "/api/event/metadata":
+                # Final Events stay frozen for results/setup/schedule, but safe
+                # metadata (name, date, flyer, Championship link) remains
+                # editable.  Archived Events are fully locked.
+                from .events import EventError
+                changes = (data.get("event")
+                           if isinstance(data.get("event"), dict) else data)
+                if not isinstance(changes, dict):
+                    return self._err(400, "Metadata Event harus objek")
+                event_id = str(data.get("event_id") or data.get("id")
+                               or changes.get("id") or "").strip()
+                if not event_id:
+                    return self._err(400, "id Event wajib diisi")
+                existing = ctx.club.event(event_id)
+                if not existing:
+                    return self._err(404, "Event tidak ditemukan")
+                if existing.get("archived_at"):
+                    return self._err(409, _event_lock_message(existing))
+                updated = dict(existing)
+                try:
+                    if "name" in changes:
+                        name = str(changes.get("name") or "").strip() or "Event"
+                        if len(name) > 120:
+                            raise EventError("Nama Event maksimal 120 karakter")
+                        updated["name"] = name
+                    if "date" in changes:
+                        event_date = (str(changes.get("date") or "").strip()
+                                      or time.strftime("%Y-%m-%d"))
+                        if len(event_date) > 20:
+                            raise EventError("Tanggal Event maksimal 20 karakter")
+                        updated["date"] = event_date
+                    if "flyer_url" in changes:
+                        flyer_url = str(changes.get("flyer_url") or "").strip() or None
+                        if flyer_url and len(flyer_url) > 2048:
+                            raise EventError("Flyer Event maksimal 2048 karakter")
+                        if flyer_url and not flyer_url.startswith("https://"):
+                            raise EventError("Flyer Event harus memakai HTTPS")
+                        updated["flyer_url"] = flyer_url
+                    if "championship_id" in changes:
+                        championship_id = str(
+                            changes.get("championship_id") or "").strip() or None
+                        if championship_id and len(championship_id) > 80:
+                            raise EventError("ID Championship maksimal 80 karakter")
+                        if championship_id and not ctx.club.championship(
+                                championship_id):
+                            raise EventError("Championship tidak ditemukan")
+                        updated["championship_id"] = championship_id
+                except EventError as exc:
+                    return self._err(400, str(exc))
+                # Every other field (track, classes, entries, format, stages,
+                # results, publication/final flags) stays byte-for-byte intact.
+                saved = ctx.club.save_event(updated)
+                try:
+                    from .championships import refresh_published_standings
+                    refresh_published_standings(
+                        ctx.club, language=normalize_language(
+                            getattr(cfg, "ui_language", "id")))
+                except Exception:
+                    pass
+                if getattr(ctx, "cloud", None) is not None:
+                    ctx.cloud.wake.set()
+                return self._json({"ok": True, "event": saved})
+
             if path == "/api/event/save":
                 from .events import (EventError, advance_phase, normalize_event,
                                      normalize_format, promote_ready_stages,
@@ -3911,7 +3974,7 @@ def make_handler(ctx: AppContext):
                 import math
                 updates = {}
                 ranges = {"idle_split_seconds": (1, 86400), "beep_volume": (0, 1), "beep_duration_ms": (20, 300),
-                          "tts_rate": (.7, 2), "announce_best_lap_every": (1, 10000)}
+                          "tts_rate": (.7, 1), "announce_best_lap_every": (1, 10000)}
                 modes = {"announce_position_mode": ("off", "passing", "changed"),
                          "announce_best_lap_mode": ("off", "interval", "immediate"),
                          "announce_remaining_scope": ("off", "first", "all"),

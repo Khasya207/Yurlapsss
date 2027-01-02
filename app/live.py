@@ -6,7 +6,14 @@ must be safe to show to anonymous visitors.
 """
 from __future__ import annotations
 
+import hashlib
 import time
+
+
+def _row_key(scope, identity):
+    """Opaque, stable row identity for overlay motion (never exposes uid)."""
+    payload = "yurlaps:%s:%s" % (scope, identity)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _number(value):
@@ -52,7 +59,15 @@ def _race_rows(race, live):
         last_lap = driver.get("terakhir_ms")
         if last_lap is None and laps:
             last_lap = laps[-1]
+        uid = driver.get("uid")
+        if uid is not None and str(uid) != "":
+            identity = str(uid)
+        else:
+            number = driver.get("no")
+            identity = "%s\x1f%s" % (driver.get("name") or "",
+                                     "" if number is None else number)
         rows.append({
+            "key": _row_key("race", identity),
             "pos": _number(driver.get("pos")) or position,
             "name": str(driver.get("nick") or driver.get("name") or "Driver")[:80],
             "laps": _number(driver.get("n_lap")) or 0,
@@ -109,7 +124,11 @@ def live_payload(race, practice, track_name="", *, finished_at=None, now=None,
     for index, driver in enumerate(drivers[:50], 1):
         laps = driver.get("laps_ms") if isinstance(driver.get("laps_ms"), list) else []
         last_lap = laps[-1] if laps else None
+        identity = (driver.get("driver_id") or driver.get("user_id")
+                    or driver.get("transponder")
+                    or "%s\x1f%s" % (driver.get("name") or "", index))
         rows.append({
+            "key": _row_key("practice", identity),
             "pos": index,
             "name": f"Mobil {index}",
             "laps": _number(driver.get("n_lap")) or 0,

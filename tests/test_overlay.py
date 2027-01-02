@@ -884,13 +884,14 @@ class OverlayAudioTrackTests(unittest.TestCase):
             duration, amp = specs[text]
             return make_wav(duration, rate=8000, channels=1, sample=amp)
 
+        # Speeds above normal are capped at 1.0 for Supertonic clarity.
         sound = tts_sound(tts_language="id-ID", tts_voice="F2", tts_rate=1.25)
         info, cues, warnings = build_audio_track(
             timeline, sound, self.dir, synth=synth)
         self.assertEqual(warnings, [])
-        self.assertEqual(calls, [("tiga", "id-ID", "F2", 1.25),
-                                 ("dua", "id-ID", "F2", 1.25),
-                                 ("satu", "id-ID", "F2", 1.25)])
+        self.assertEqual(calls, [("tiga", "id-ID", "F2", 1.0),
+                                 ("dua", "id-ID", "F2", 1.0),
+                                 ("satu", "id-ID", "F2", 1.0)])
         self.assertEqual([c["text"] for c in cues], ["tiga", "dua", "satu"])
         self.assertEqual(info["cues"], 3)
         self.assertEqual(info["texts"], ["tiga", "dua", "satu"])
@@ -1027,10 +1028,11 @@ class OverlayAudioTrackTests(unittest.TestCase):
 
         cases = [
             ({"tts_rate": 9, "tts_language": "en-US", "tts_voice": "F1"},
-             ("en-US", "F1", 2.0)),
+             ("en-US", "F1", 1.0)),
             ({"tts_rate": "abc", "tts_language": "", "tts_voice": ""},
              ("id-ID", "M1", 1.0)),
             ({"tts_rate": 0.1}, ("id-ID", "M1", 0.7)),
+            ({"tts_rate": 1.4}, ("id-ID", "M1", 1.0)),
         ]
         for sound_over, expected in cases:
             with self.subTest(sound=sound_over):
@@ -1043,9 +1045,9 @@ class OverlayAudioTrackTests(unittest.TestCase):
 
     def test_default_synth_delegates_to_tts_engine(self):
         with patch("app.tts.synthesize", return_value=b"RIFFDATA") as mocked:
-            out = default_synth("Halo", "id-ID", "F2", 1.1)
+            out = default_synth("Halo", "id-ID", "F2", 0.9)
         self.assertEqual(out, b"RIFFDATA")
-        mocked.assert_called_once_with("Halo", voice_id="F2", rate=1.1,
+        mocked.assert_called_once_with("Halo", voice_id="F2", rate=0.9,
                                        language="id-ID")
 
 
@@ -1900,7 +1902,7 @@ class OverlayStatusTests(StoreContextBase):
             self.assertEqual(str(raised.exception), message, args)
 
     def test_sound_snapshot_keys_values_and_detachment(self):
-        self.cfg.tts_rate = 1.25
+        self.cfg.tts_rate = 0.85
         self.cfg.tts_language = "en-US"
         self.cfg.tts_voice = "F1"
         self.cfg.announce_best_lap_mode = "immediate"
@@ -1921,7 +1923,7 @@ class OverlayStatusTests(StoreContextBase):
                     "announce_remaining_scope", "tts_rate", "tts_voice",
                     "tts_language", "beep_volume", "beep_duration_ms"):
             self.assertIn(key, snapshot)
-        self.assertEqual(snapshot["tts_rate"], 1.25)
+        self.assertEqual(snapshot["tts_rate"], 0.85)
         self.assertEqual(snapshot["tts_voice"], "F1")
         self.assertEqual(snapshot["tts_language"], "en-US")
         self.assertEqual(snapshot["announce_best_lap_mode"], "immediate")
@@ -1937,7 +1939,7 @@ class OverlayStatusTests(StoreContextBase):
         self.cfg.announce_finish = True
         self.cfg.tts_rate = 0.8
         self.assertIs(snapshot["announce_finish"], False)
-        self.assertEqual(snapshot["tts_rate"], 1.25)
+        self.assertEqual(snapshot["tts_rate"], 0.85)
 
     def test_video_url_encoding(self):
         self.assertEqual(video_url("race", "race-1"),
@@ -2277,7 +2279,7 @@ class OverlayApiTests(HttpStoreBase):
         status, result = self.post("/api/settings", {
             "overlay": {"preset": "broadcast", "accent_color": "#ABCDEF"},
             "ui_language": "en", "announce_finish": False,
-            "tts_rate": 1.35, "announce_best_lap_mode": "immediate",
+            "tts_rate": 0.85, "announce_best_lap_mode": "immediate",
             "announce_remaining_scope": "all",
         })
         self.assertEqual(status, 200, result)
@@ -2288,7 +2290,7 @@ class OverlayApiTests(HttpStoreBase):
         self.assertEqual(self.cfg.overlay, overlay_settings({
             "preset": "broadcast", "accent_color": "#ABCDEF"}))
         self.assertIs(self.cfg.announce_finish, False)
-        self.assertEqual(self.cfg.tts_rate, 1.35)
+        self.assertEqual(self.cfg.tts_rate, 0.85)
         self.assertEqual(self.cfg.announce_best_lap_mode, "immediate")
         self.assertEqual(self.cfg.announce_remaining_scope, "all")
         reloaded = Config.load()
@@ -2647,7 +2649,7 @@ class OverlayApiTests(HttpStoreBase):
                                   {"overlay": new_overlay})
         self.assertEqual(status, 200, saved)
         status, saved = self.post("/api/settings", {
-            "ui_language": "en", "tts_rate": 1.4,
+            "ui_language": "en", "tts_rate": 0.85,
             "announce_best_lap_mode": "immediate",
             "announce_finish": False,
             "announce_remaining_scope": "all",
@@ -2668,7 +2670,7 @@ class OverlayApiTests(HttpStoreBase):
         self.assertTrue(new_path.is_file())
         self.assertFalse(old_path.exists())
         self.assertEqual(new_record["settings"], expected_settings)
-        self.assertEqual(self.audio_calls[0]["sound"]["tts_rate"], 1.4)
+        self.assertEqual(self.audio_calls[0]["sound"]["tts_rate"], 0.85)
         self.assertIs(self.audio_calls[0]["sound"]["announce_finish"], False)
         self.assertEqual(
             self.audio_calls[0]["sound"]["announce_best_lap_mode"], "immediate")
@@ -2859,8 +2861,10 @@ class LiveTimelineApiTests(HttpStoreBase):
         self.assertEqual(set(rows), {"Alpha", "Beta"})
         for row in payload["rows"]:
             self.assertEqual(set(row), {
-                "pos", "name", "laps", "total_ms", "best_ms", "last_lap_ms",
-                "gap_ms", "gap_laps", "status"})
+                "key", "pos", "name", "laps", "total_ms", "best_ms",
+                "last_lap_ms", "gap_ms", "gap_laps", "status"})
+            # Row identity is an opaque hash, never the raw private uid.
+            self.assertRegex(row["key"], r"^[0-9a-f]{16}$")
         self.assertEqual(rows["Alpha"]["laps"], 1)
         self.assertEqual(rows["Alpha"]["best_ms"], 10234)
         self.assertEqual(rows["Alpha"]["last_lap_ms"], 10234)

@@ -6,6 +6,8 @@ function element(tag='div'){
   style:{},dataset:{},options:[],handlers:{},attrs:{},className:'',__children:[],__parent:null,__html:'',__useChildren:false,
   addEventListener(k,fn){this.handlers[k]=fn;},
   setAttribute(k,v){this.attrs[k]=String(v);},getAttribute(k){return this.attrs[k];},
+  hasAttribute(k){return Object.prototype.hasOwnProperty.call(this.attrs,k);},
+  removeAttribute(k){delete this.attrs[k];},
   appendChild(child){
    if(!child)return child;
    if(child.__parent&&child.__parent!==this&&child.__parent.removeChild)child.__parent.removeChild(child);
@@ -22,6 +24,10 @@ function element(tag='div'){
      const row=element('article');row.className=m[1];row.dataset.uid=m[2];out.push(row);
     }
     return out;
+   }
+   if(this.__useChildren){
+    const cls=/^\.([A-Za-z0-9_-]+)$/.exec(sel);
+    if(cls)return this.__children.filter(c=>String(c.className||'').split(/\s+/).includes(cls[1]));
    }
    return [];
   },
@@ -438,11 +444,16 @@ test('Supertonic failure falls back to matching-locale browser speech only',asyn
  assert.equal(h.spoken[0].voice.name,'Indo ID');
  h.nodes.get('soundRate').value='1.2';
  await h.nodes.get('soundRate').handlers.change();
- const saved=h.apiCalls.filter(([url])=>url==='/api/settings');
+ let saved=h.apiCalls.filter(([url])=>url==='/api/settings');
+ assert.equal(saved.length,0,'speed above 1.0 is rejected');
+ assert.match(h.nodes.get('soundSaved').textContent,/Periksa/);
+ h.nodes.get('soundRate').value='0.8';
+ await h.nodes.get('soundRate').handlers.change();
+ saved=h.apiCalls.filter(([url])=>url==='/api/settings');
  assert.equal(saved.length,1);
  assert.equal(saved[0][1].tts_language,'id-ID');
  assert.equal(saved[0][1].tts_voice,'M1');
- assert.equal(saved[0][1].tts_rate,1.2);
+ assert.equal(saved[0][1].tts_rate,0.8);
  assert.equal('tts_voice_map' in saved[0][1],false);
  const wrongLocale=supertonicHarness({browserVoices:[{name:'English UK',lang:'en-GB'}],
   settings:{tts_language:'id-ID'},fetchImpl:async()=>{throw new Error('down');}});
@@ -497,6 +508,8 @@ test('sound page exposes separate sound tests and Supertonic voice controls with
  assert.match(html,/id="soundLanguage"[^>]*>[\s\S]*?<option value="id-ID">Indonesia \(id-ID\)<\/option><option value="en-US">English \(en-US\)<\/option>/);
  assert.doesNotMatch(html,/id="soundLanguage"[^>]*readonly/);
  assert.match(html,/id="soundRate"[^>]*min="0\.7"/);
+ assert.match(html,/id="soundRate"[^>]*max="1"/);
+ assert.match(html,/Kecepatan di atas 1\.0 membuat pelafalan Supertonic kurang jelas\./);
  assert.match(html,/Kalimat uji sesuai bahasa TTS lewat Supertonic atau cadangan browser\./);
  assert.match(html,/10 suara Supertonic 3 \(F1–F5 wanita, M1–M5 pria\)/);
  for(const id of ['piperStatus','piperModelFile','piperConfigFile','piperUploadBtn','piperVoiceList','piperMessage'])
@@ -611,7 +624,7 @@ test('race controls enforce finish then explicit reset and lock paused settings'
 function appHarness(overrides={},options={}){
  const html=fs.readFileSync(path.join(root,'quickrace.html'),'utf8'),ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
  const nodes=new Map(ids.map(id=>[id,element()]));
- const intervals=[],calls=[],failures=[],lapBodies=[],listeners={};
+ const intervals=[],calls=[],failures=[],lapBodies=[],listeners={},bodies=[];
  let now={status:'live',session_id:'one',cfg:{name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5},track_id:'t',track:{id:'t',name:'Real track',min_lap_ms:1500},peserta:[],klasemen:[],log:[{nama:'Irul',transponder:12,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234}],events:[],elapsed_ms:1000};
  Object.assign(now,JSON.parse(JSON.stringify(overrides)));
  const practice={active:true,idle_seconds:120,session:{track_name:'Real track'},active_sessions:[{id:'s',track_name:'Real track',started_at:100,drivers:[{driver_id:'owner',transponder:12,name:'Irul original',nickname:'Irul',laps_ms:[10000,11000,9000],passings:[{seq:1,lap_ms:10000,rssi:-26,hit_count:5,pass_duration_us:90000,speed_kmh:12}]}]}]};
@@ -622,8 +635,10 @@ function appHarness(overrides={},options={}){
  const driverInstalls=[],redetects=[],stageLapCalls=[];
  const fetch=async(url,opts={})=>{const route=url.split('?')[0];calls.push(route);let data={ok:true};
   const body=opts.body?JSON.parse(opts.body):{};
+  if(opts.body)bodies.push([route,body]);
   if(route==='/api/club/bootstrap')Object.assign(data,{club:{name:'Club'},tracks:[now.track],members:[],presets:[{id:'p',name:'Final'}],race:clone(now)});
-  else if(route==='/api/race/state')data.race=clone(now);
+  else if(route==='/api/race/state'){data.race=clone(now);
+   if(options.activeEvent)data.active_event=clone(options.activeEvent);}
   else if(route==='/api/practice/state')data.practice=clone(practice);
   else if(route==='/api/practice/history')data.sessions=[];
   else if(route==='/api/cloud/status')data.cloud={online:true,clubs:[]};
@@ -652,11 +667,12 @@ function appHarness(overrides={},options={}){
   return {ok:true,status:200,json:async()=>data};};
  const document={getElementById:id=>nodes.get(id)||null,createElement:tag=>element(tag),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(k,fn){(listeners[k]||(listeners[k]=[])).push(fn);},activeElement:null,body:{classList:{add(){},remove(){}},insertAdjacentHTML:(_where,text)=>failures.push(text)}};
  const context={console,document,fetch,URLSearchParams,Map,Set,Date,Math,Number,Promise,Error,setTimeout:()=>1,clearTimeout(){},setInterval(fn,ms){intervals.push({fn,ms});},clearInterval(){},navigator:{onLine:true}};
- context.window={location:{search:''},scrollTo(){},addEventListener(){},matchMedia:()=>({matches:true}),innerWidth:1280,innerHeight:800};
+ context.window={location:{search:''},scrollTo(){},addEventListener(){},
+  matchMedia:()=>({matches:options.reducedMotion===undefined?true:!!options.reducedMotion}),innerWidth:1280,innerHeight:800};
  if(options.auth)context.window.YurLapsAuth=options.auth;
  if(options.events)context.window.YurLapsEvents=options.events;
  vm.createContext(context);vm.runInContext(options.source||quick,context);
- return {nodes,calls,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
+ return {nodes,calls,bodies,failures,intervals,lapBodies,listeners,driverInstalls,redetects,stageLapCalls,getRace:()=>now,context};
 }
 test('production UI boots from actual session payload, finish cancel stays live, save waits for explicit Reset, clear log works',async()=>{
  const h=appHarness();for(let i=0;i<12;i++)await settle();assert.deepEqual(h.failures,[]);
@@ -3336,4 +3352,592 @@ test('SSE finish still triggers the finish notice once and reload on a done sess
  await donePoll.fn();await settle();
  assert.equal(done.nodes.get('modalSave').hidden,true,'already done at boot does not auto-open save');
  assert.match(done.nodes.get('liveTag').innerHTML,/SELESAI/);
+});
+
+/* ============================================================================
+   Overlay canvas / Layar Live / preview / MP4 motion regressions
+   ========================================================================== */
+const OV=require(path.join(root,'overlay-canvas.js'));
+function canvasStub(){
+ const calls={fills:[],text:[],rects:[],saves:0,restores:0,clips:0,gradients:0};
+ const ctx={globalAlpha:1,fillStyle:'',font:'',textAlign:'',textBaseline:'',
+  save(){calls.saves++;},restore(){calls.restores++;},
+  beginPath(){},closePath(){},moveTo(){},lineTo(){},arcTo(){},
+  rect(...a){calls.rects.push(a);},clip(){calls.clips++;},fill(){},
+  fillRect(...a){calls.fills.push({style:ctx.fillStyle,rect:a,alpha:ctx.globalAlpha});},
+  clearRect(){},
+  fillText(text,x,y){calls.text.push({text:String(text),x,y,alpha:ctx.globalAlpha,font:ctx.font,style:ctx.fillStyle});},
+  measureText(text){return {width:String(text).length*10};},
+  createLinearGradient(){calls.gradients++;return {addColorStop(){}};}};
+ return {ctx,calls};
+}
+test('overlay panels anchor at the top and Layar Live full width fills 1920 while preview/MP4 stay capped',()=>{
+ const sample=OV.samplePayload('id');
+ const state=OV.resolveLiveState(sample,sample.server_time,'quick');
+ const caps={broadcast:1200,minimal:1080,motorsport:1260};
+ for(const preset of ['broadcast','minimal','motorsport']){
+  const settings=OV.normalizeSettings({preset});
+  const layout=OV.computeLayout(settings,state,{});
+  assert.equal(layout.x,56);
+  assert.equal(layout.y,44,preset+' panel starts at the top margin, never bottom-anchored');
+  assert.ok(layout.y+layout.h<=1080-52);
+  assert.equal(layout.w,caps[preset]);
+  assert.equal(layout.fullWidth,false);
+  const many=OV.resolveLiveState({...sample,rows:Array.from({length:20},(_,i)=>({key:'r'+i,pos:i+1,name:'D'+i,laps:i,best_ms:10000+i}))},sample.server_time,'quick');
+  const tall=OV.computeLayout(settings,many,{});
+  assert.equal(tall.y,44);
+  assert.ok(tall.y+tall.h<=1080-52,'panel height is clamped to the canvas');
+  assert.ok(tall.rowH>=34);
+ }
+ const settings=OV.normalizeSettings({preset:'broadcast'});
+ const full=OV.computeLayout(settings,state,{fullWidth:true});
+ assert.equal(full.fullWidth,true);
+ assert.equal(full.w,1808,'full width spans 1920 minus equal side margins');
+ assert.equal(full.x,56);
+ assert.equal(full.y,44);
+ assert.equal(full.x+full.w+full.x,1920);
+ const {ctx,calls}=canvasStub();
+ const rendered=OV.render(ctx,settings,state,{background:OV.GREEN,fullWidth:true});
+ assert.equal(rendered.w,1808);assert.equal(rendered.y,44);
+ assert.deepEqual(calls.fills[0],{style:'#00b140',rect:[0,0,1920,1080],alpha:1});
+ assert.deepEqual(calls.fills[1].rect.slice(0,2),[56,44],'panel body starts at the top anchor');
+ assert.equal(calls.fills[1].rect[2],1808);
+ const {ctx:ctx2}=canvasStub();
+ const capped=OV.render(ctx2,settings,state,{background:OV.GREEN});
+ assert.equal(capped.w,1200,'without fullWidth the preview/MP4 panel stays capped');
+});
+test('full-width leaderboard shares extra width across capped columns instead of inflating the driver name only',()=>{
+ const settings=OV.normalizeSettings({preset:'broadcast',columns:{pos:true,name:true,laps:true,last:true,best:true,gap:true,total:true,status:true}});
+ const sample=OV.samplePayload('id'),state=OV.resolveLiveState(sample,sample.server_time,'quick');
+ const full=OV.computeLayout(settings,state,{fullWidth:true});
+ const capped=OV.computeLayout(settings,state,{});
+ const byKey=l=>Object.fromEntries(l.columns.map(c=>[c.key,c]));
+ const f=byKey(full),c=byKey(capped);
+ assert.ok(Math.abs(full.columns.reduce((s,col)=>s+col.w,0)-full.innerWidth)<1e-6);
+ assert.ok(Math.abs(capped.columns.reduce((s,col)=>s+col.w,0)-capped.innerWidth)<1e-6);
+ let x=0;for(const col of full.columns){assert.ok(Math.abs(col.x-x)<1e-6);x+=col.w;}
+ let extra=0;
+ for(const def of OV.COLUMN_DEFS.filter(d=>!d.flex)){
+  assert.ok(f[def.key].w>def.width,def.key+' grows with full width');
+  assert.ok(f[def.key].w<=def.max+1e-6,def.key+' respects its max cap');
+  extra+=f[def.key].w-def.width;
+ }
+ assert.ok(extra>300,'fixed columns receive the majority of the horizontal budget');
+ assert.ok(f.name.w>OV.COLUMN_DEFS.find(d=>d.flex).min);
+ assert.ok(f.name.w<520,'driver name does not swallow the whole extra width: '+f.name.w);
+ assert.ok(f.name.w>c.name.w*1.8,'full width still gives the name more room than capped');
+ assert.ok(c.name.w<260,'capped layout keeps the compact name column');
+ assert.ok(OV.COLUMN_GROW_SHARE>0.5&&OV.COLUMN_GROW_SHARE<1);
+ const narrow=OV.columnLayout(settings,500);
+ assert.ok(narrow.reduce((s,col)=>s+col.w,0)<=500+1e-6);
+});
+test('overlay countdown preserves the engine countdown_value and only derives legacy payloads',()=>{
+ assert.equal(OV.COUNTDOWN_STEP_MS,1500);
+ const base={status:'countdown',server_time:100,countdown_value:5,countdown_remaining_ms:9000,name:'Final',target:{type:'laps',value:5}};
+ const live=OV.resolveLiveState(base,100,'quick');
+ assert.equal(live.countdown_value,5,'9000 ms remaining at 1.5 s per number must not turn 5 into 6');
+ assert.equal(live.countdown_remaining_ms,9000);
+ const later=OV.resolveLiveState(base,102.5,'quick');
+ assert.equal(later.countdown_value,5,'engine value is held between events');
+ assert.equal(later.countdown_remaining_ms,6500);
+ const legacy=OV.resolveLiveState({...base,countdown_value:null},100,'quick');
+ assert.equal(legacy.countdown_value,6,'legacy fallback derives from remaining with the 1.5 s step');
+ assert.equal(OV.resolveLiveState({...base,countdown_value:undefined,countdown_remaining_ms:1500},100,'quick').countdown_value,1);
+ assert.equal(OV.resolveLiveState({...base,countdown_value:null,countdown_remaining_ms:0},100,'quick').countdown_value,0);
+ const timeline={kind:'quick',frames:[{...base,t:0}]};
+ assert.equal(OV.stateAt(timeline,0).countdown_value,5);
+ assert.equal(OV.stateAt(timeline,3000).countdown_value,5);
+ assert.equal(OV.stateAt(timeline,3000).countdown_remaining_ms,6000);
+ const legacyTimeline={kind:'quick',frames:[{...base,countdown_value:null,t:0,countdown_remaining_ms:12000}]};
+ assert.equal(OV.stateAt(legacyTimeline,0).countdown_value,8);
+ assert.equal(OV.stateAt(legacyTimeline,3001).countdown_value,6);
+ const {ctx,calls}=canvasStub();
+ OV.render(ctx,OV.normalizeSettings({}),OV.resolveLiveState(base,100,'quick'),{background:OV.GREEN});
+ const texts=calls.text.map(t=>t.text);
+ assert.ok(texts.includes('5'));
+ assert.ok(!texts.includes('6')&&!texts.includes('7'));
+});
+test('MP4 stateAt motion is deterministic from timeline frames, with smooth moves, ghosts and retargeting',()=>{
+ const row=(key,pos,best)=>({key,pos,name:key.toUpperCase(),laps:3,best_ms:best,last_lap_ms:best+500,gap_ms:pos===1?0:(pos-1)*1000,status:'LIVE'});
+ const timeline={kind:'quick',frames:[
+  {t:0,status:'live',rows:[row('a',1,10000),row('b',2,10100),row('c',3,10200)],elapsed_ms:1000},
+  {t:1000,status:'live',rows:[row('b',1,10100),row('c',2,10200),row('d',3,10300)],elapsed_ms:2000},
+ ]};
+ const at=ms=>OV.stateAt(timeline,ms);
+ assert.equal(at(0).motion.rows.a.slot,0);
+ assert.equal(at(999).motion.ghosts.length,0);
+ const start=at(1000).motion;
+ assert.equal(start.rows.b.slot,1);assert.equal(start.rows.c.slot,2);
+ assert.equal(start.rows.d.slot,2);assert.equal(start.rows.d.alpha,0);
+ assert.equal(start.ghosts.length,1);assert.equal(start.ghosts[0].row.key,'a');assert.equal(start.ghosts[0].slot,0);assert.equal(start.ghosts[0].alpha,1);
+ const half=at(1180).motion;
+ assert.ok(Math.abs(half.rows.b.slot-(1-0.875))<1e-9);
+ assert.ok(Math.abs(half.rows.c.slot-(2-0.875))<1e-9);
+ assert.ok(Math.abs(half.rows.d.alpha-(180/220))<1e-9);
+ assert.ok(Math.abs(half.ghosts[0].alpha-(1-180/220))<1e-9);
+ const done=at(1400).motion;
+ assert.equal(done.rows.b.slot,0);assert.equal(done.rows.c.slot,1);assert.equal(done.rows.d.slot,2);assert.equal(done.rows.d.alpha,1);
+ assert.equal(done.ghosts.length,0);
+ assert.deepEqual(JSON.parse(JSON.stringify(at(1180).motion)),JSON.parse(JSON.stringify(half)),'sampling is pure/cached');
+ assert.deepEqual(JSON.parse(JSON.stringify(at(1000).motion)),JSON.parse(JSON.stringify(start)));
+ const retarget={kind:'quick',frames:[
+  {t:0,status:'live',rows:[row('a',1,10000),row('b',2,10100)],elapsed_ms:0},
+  {t:1000,status:'live',rows:[row('b',1,10100),row('a',2,10000)],elapsed_ms:1000},
+  {t:1180,status:'live',rows:[row('a',1,10000),row('b',2,10100)],elapsed_ms:1180},
+ ]};
+ const before=OV.stateAt(retarget,1179).motion;
+ const after=OV.stateAt(retarget,1180).motion;
+ assert.ok(Math.abs(before.rows.a.slot-0.875)<0.01,'approaching mid-move position');
+ assert.ok(Math.abs(after.rows.a.slot-0.875)<1e-9,'retarget starts at the displayed position without jumping');
+ assert.ok(Math.abs(after.rows.b.slot-0.125)<1e-9);
+ const mid=OV.stateAt(retarget,1360).motion;
+ assert.ok(Math.abs(mid.rows.a.slot-0.109375)<1e-9);
+ assert.ok(Math.abs(mid.rows.b.slot-0.890625)<1e-9);
+ const settled=OV.stateAt(retarget,1540).motion;
+ assert.equal(settled.rows.a.slot,0);assert.equal(settled.rows.b.slot,1);
+});
+test('live row motion retargets without jumps, fades new/removed rows, and honours reduced motion',()=>{
+ const rows=[{key:'a',name:'A'},{key:'b',name:'B'},{key:'c',name:'C'}];
+ const m=OV.createRowMotion();
+ let s=m.update(rows,0);
+ assert.deepEqual(Object.keys(s.rows).sort(),['a','b','c']);
+ assert.equal(s.rows.b.slot,1);assert.equal(s.rows.b.alpha,1);assert.equal(s.ghosts.length,0);
+ const t=1000;
+ s=m.update([{key:'b',name:'B'},{key:'c',name:'C'},{key:'d',name:'D'}],t);
+ assert.equal(s.rows.b.slot,1,'moves start from the old slot');
+ assert.equal(s.rows.d.alpha,0);
+ assert.deepEqual(s.ghosts.map(g=>[g.row.key,g.slot,g.alpha]),[['a',0,1]]);
+ s=m.update([{key:'b',name:'B'},{key:'c',name:'C'},{key:'d',name:'D'}],t+180);
+ assert.ok(Math.abs(s.rows.b.slot-0.125)<1e-9);
+ assert.ok(Math.abs(s.rows.c.slot-1.125)<1e-9);
+ assert.ok(Math.abs(s.rows.d.alpha-(180/220))<1e-9);
+ assert.ok(Math.abs(s.ghosts[0].alpha-(1-180/220))<1e-9);
+ s=m.update(rows,t+200);
+ assert.ok(!s.ghosts.some(g=>g.row.key==='a'),'re-entering row cancels its ghost');
+ assert.ok(s.ghosts.some(g=>g.row.key==='d'),'removed row exits with a ghost');
+ s=m.update(rows,t+800);
+ assert.equal(s.ghosts.length,0);
+ assert.equal(s.rows.a.slot,0);assert.equal(s.rows.a.alpha,1);
+ const m2=OV.createRowMotion();
+ m2.update([{key:'a'},{key:'b'}],0);
+ m2.update([{key:'b'},{key:'a'}],900);
+ const moving=m2.snapshot(1080);
+ assert.ok(Math.abs(moving.rows.a.slot-0.875)<1e-9);assert.ok(Math.abs(moving.rows.b.slot-0.125)<1e-9);
+ const retarget=m2.update([{key:'a'},{key:'b'}],1080);
+ assert.ok(Math.abs(retarget.rows.a.slot-0.875)<1e-9,'retarget does not jump');
+ assert.ok(Math.abs(retarget.rows.b.slot-0.125)<1e-9);
+ const settled=m2.snapshot(1440);
+ assert.equal(settled.rows.a.slot,0);assert.equal(settled.rows.b.slot,1);
+ const m3=OV.createRowMotion();
+ m3.update([{key:'a'},{key:'b'}],500);
+ const rewound=m3.update([{key:'b'},{key:'a'}],100);
+ assert.equal(rewound.rows.b.slot,0);assert.equal(rewound.rows.a.slot,1);assert.equal(rewound.ghosts.length,0);
+ const flag={reducedMotion:false};
+ const m4=OV.createRowMotion(flag);
+ m4.update([{key:'a'},{key:'b'}],0);
+ flag.reducedMotion=true;
+ const instant=m4.update([{key:'b'},{key:'a'},{key:'c'}],1000);
+ assert.equal(instant.rows.b.slot,0);assert.equal(instant.rows.a.slot,1);assert.equal(instant.rows.c.slot,2);
+ assert.equal(instant.rows.c.alpha,1);assert.equal(instant.ghosts.length,0);
+ const reduced=OV.createRowMotion({reducedMotion:true});
+ reduced.update([{key:'a'},{key:'b'}],0);
+ const r=reduced.update([{key:'b'},{key:'a'},{key:'c'}],1000);
+ assert.equal(r.rows.c.alpha,1);assert.equal(r.ghosts.length,0);
+ const dup=OV.createRowMotion();
+ const d=dup.update([{key:'a',name:'first'},{key:'a',name:'second'}],0);
+ assert.equal(dup.size,1);assert.deepEqual(Object.keys(d.rows),['a']);
+ assert.equal(OV.rowKey({key:'opaque'},5),'opaque');
+ assert.equal(OV.rowKey({name:'Alice'},0),'Alice');
+ assert.equal(OV.rowKey({pos:3},0),'row:3');
+ assert.equal(OV.rowKey({},2),'row:2');
+ assert.equal(OV.rowKey(null,0),'row:0');
+ assert.equal(OV.prefersReducedMotion({matchMedia:q=>({matches:q.indexOf('reduce')>=0})}),true);
+ assert.equal(OV.prefersReducedMotion({matchMedia:()=>({matches:false})}),false);
+ assert.equal(OV.prefersReducedMotion({matchMedia(){throw new Error('no');}}),false);
+ assert.equal(OV.prefersReducedMotion(null),false);
+});
+test('overlay renderer draws row motion and ghosts inside the clipped rows viewport',()=>{
+ const settings=OV.normalizeSettings({preset:'broadcast',columns:{pos:true,name:true,laps:true,last:true,best:true,gap:true,total:false,status:true}});
+ const state={mode:'quick',status:'live',name:'Final',track:{name:'Track'},target:{type:'laps',value:5},elapsed_ms:1000,rows:[
+  {key:'a',pos:1,name:'Alpha',laps:2,best_ms:10000,last_lap_ms:10200,gap_ms:0,status:'LIVE'},
+  {key:'b',pos:2,name:'Bravo',laps:2,best_ms:10300,last_lap_ms:10400,gap_ms:300,status:'LIVE'},
+ ],motion:{rows:{a:{slot:1,alpha:0.5},b:{slot:0,alpha:1}},ghosts:[{row:{key:'old',pos:3,name:'Ghost',laps:1,best_ms:11000},slot:1,alpha:0.25}]}};
+ const {ctx,calls}=canvasStub();
+ const layout=OV.render(ctx,settings,state,{background:OV.GREEN,motion:state.motion});
+ const byText=t=>calls.text.filter(x=>x.text===t);
+ assert.equal(byText('Alpha')[0].alpha,0.5);
+ assert.equal(byText('Bravo')[0].alpha,1);
+ assert.equal(byText('Ghost')[0].alpha,0.25);
+ const rowsTop=layout.y+layout.headerH+layout.colH;
+ assert.ok(calls.rects.some(r=>r[0]===layout.x&&r[1]===rowsTop&&r[2]===layout.w&&Math.abs(r[3]-layout.shown*layout.rowH)<1e-9),'row motion is clipped to the rows area');
+ assert.ok(calls.saves>=2&&calls.restores>=2);
+ assert.ok(calls.clips>=2);
+ const order=['Bravo','Alpha'].map(n=>calls.text.findIndex(x=>x.text===n));
+ assert.ok(order[0]>=0&&order[0]<order[1],'animated slot order controls drawing order');
+ const plain=canvasStub();
+ OV.render(plain.ctx,settings,state,{background:OV.GREEN,motion:false});
+ assert.equal(plain.calls.text.filter(x=>x.text==='Ghost').length,0,'motion:false hides ghosts even if state carries motion');
+ const alphaA=plain.calls.text.filter(x=>x.text==='Alpha')[0];
+ assert.equal(alphaA.alpha,1);
+ assert.ok(plain.calls.text.findIndex(x=>x.text==='Alpha')<plain.calls.text.findIndex(x=>x.text==='Bravo'),'static order follows row order');
+});
+test('overlay preview rotates sample rows with motion and falls back to static when reduced motion is requested',()=>{
+ const client=fs.readFileSync(path.join(root,'overlay-client.js'),'utf8');
+ const consts=client.slice(client.indexOf('const PREVIEW_SWAP_MS'),client.indexOf('function previewRows'));
+ const c={};vm.createContext(c);vm.runInContext(consts+'\n'+functionText(client,'previewRows'),c);
+ const sample=OV.samplePayload('id');
+ const base=c.previewRows(sample,0,false);
+ assert.deepEqual(base.map(r=>r.key),['sample-1','sample-2','sample-3','sample-4','sample-5','sample-6']);
+ assert.deepEqual(c.previewRows(sample,4199,false).map(r=>r.key),base.map(r=>r.key));
+ const rotated=c.previewRows(sample,4200,false);
+ assert.deepEqual(rotated.map(r=>r.key),['sample-3','sample-4','sample-5','sample-6','sample-1','sample-2']);
+ assert.deepEqual(rotated.map(r=>r.pos),[1,2,3,4,5,6]);
+ assert.deepEqual(c.previewRows(sample,4200,true).map(r=>r.key),base.map(r=>r.key),'reduced motion never rotates');
+ assert.deepEqual(c.previewRows(sample,25200,false).map(r=>r.key),base.map(r=>r.key),'rotation wraps back to the start');
+ const calls=[];
+ const draw={reduced:false};
+ const fakeOV=Object.assign({},OV,{prefersReducedMotion:()=>draw.reduced,
+  render:(ctx,settings,stateArg,opts)=>{calls.push({state:stateArg,opts});return {w:1200};}});
+ const state={settings:{preset:'broadcast'},language:'id',previewCtx:{},previewSample:OV.samplePayload('id'),previewTracker:null};
+ const hooks={state,overlayModule:()=>fakeOV,$:()=>null};
+ hooks.$=id=>id==='ovPreviewCanvas'?{getContext:()=>({})}:null;
+ vm.createContext(hooks);
+ vm.runInContext(consts+'\n'+functionText(client,'previewRows')+functionText(client,'ensurePreviewSample')+functionText(client,'drawPreview'),hooks);
+ hooks.drawPreview(0);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].opts.background,OV.GREEN);
+ assert.equal('fullWidth' in calls[0].opts,false,'preview keeps the capped panel width');
+ assert.ok(calls[0].opts.motion&&calls[0].opts.motion.rows['sample-1'],'tracker produces motion metadata');
+ assert.equal(calls[0].state.rows[0].key,'sample-1');
+ hooks.drawPreview(4200);
+ assert.deepEqual(calls[1].state.rows.map(r=>r.key),['sample-3','sample-4','sample-5','sample-6','sample-1','sample-2']);
+ assert.equal(calls[1].opts.motion.rows['sample-3'].slot,2,'new order starts from the old slot');
+ hooks.drawPreview(4380);
+ assert.ok(Math.abs(calls[2].opts.motion.rows['sample-3'].slot-0.25)<1e-9,'mid-move slot interpolates');
+ assert.ok(state.previewTracker,'tracker retained across frames');
+ draw.reduced=true;
+ hooks.drawPreview(4380);
+ assert.equal(state.previewTracker,null,'reduced motion drops the tracker');
+ assert.equal(calls[3].opts.motion,false);
+ assert.deepEqual(calls[3].state.rows.map(r=>r.key),base.map(r=>r.key));
+});
+test('Layar Live and the MP4 renderer pass full-width and deterministic motion wiring',()=>{
+ const live=fs.readFileSync(path.join(root,'live.js'),'utf8');
+ assert.match(live,/fullWidth:\s*true/);
+ assert.match(live,/motion:\s*motion/);
+ assert.match(live,/reducedMotion\(\)\{\s*return OV\.prefersReducedMotion\(\);\s*\}/);
+ assert.match(live,/rowMotion\.update\(state\.rows,\s*nowMs\)/);
+ assert.match(live,/rowMotion\.reset\(state\.rows,\s*nowMs\)/);
+ const render=fs.readFileSync(path.join(root,'overlay-render.js'),'utf8');
+ assert.match(render,/motion:\s*frameState\.motion/);
+ assert.doesNotMatch(render,/prefersReducedMotion|reduced-motion/,'MP4 motion ignores OS motion prefs so output is reproducible');
+ assert.match(render,/stateAt\(script\.timeline \|\| \{\},\s*tMs\)/);
+ const html=fs.readFileSync(path.join(root,'live.html'),'utf8');
+ assert.match(html,/overlay-canvas\.js/);assert.match(html,/live\.js/);
+});
+
+/* ============================================================================
+   Leaderboard flicker / keyed DOM regressions
+   ========================================================================== */
+test('Quick Race leaderboard reuses keyed row nodes and skips DOM writes when nothing changed',async()=>{
+ const a=lapRow({uid:'a',no:1,nick:'Alpha',name:'Alpha',transponder:11,pos:1,n_lap:3,terakhir_ms:10100,best_ms:10000,gap_leader:null,gap_previous:null});
+ const b=lapRow({uid:'b',no:2,nick:'Bravo',name:'Bravo',transponder:22,pos:2,n_lap:3,terakhir_ms:10200,best_ms:10100,gap_leader:{ms:200},gap_previous:{ms:200}});
+ const c=lapRow({uid:'c',no:3,nick:'Charlie',name:'Charlie',transponder:33,pos:3,n_lap:3,terakhir_ms:10300,best_ms:10200,gap_leader:{ms:400},gap_previous:{ms:200}});
+ const cfg={name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'position',cd:5,sound:1};
+ const h=appHarness({status:'live',session_id:'qr-keyed',cfg,klasemen:[a,b,c]},{reducedMotion:false});
+ for(let i=0;i<12;i++)await settle();
+ const body=h.nodes.get('boardBody');
+ assert.equal(body.__children.length,3);
+ const [ra,rb,rc]=body.__children;
+ assert.deepEqual(body.__children.map(r=>r.dataset.uid),['a','b','c']);
+ assert.ok(ra.classList.contains('row-enter'),'new rows animate in when motion is allowed');
+ let replaceCalls=0;
+ const originalReplace=body.replaceChildren.bind(body);
+ body.replaceChildren=(...kids)=>{replaceCalls++;return originalReplace(...kids);};
+ const anim=[];
+ [ra,rb,rc].forEach(row=>{row.animate=(...args)=>anim.push([row.dataset.uid,args]);});
+ ra.__html='SENTINEL';
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll);
+ await poll.fn();await settle();
+ assert.equal(replaceCalls,0,'unchanged snapshot does not touch DOM order');
+ assert.deepEqual(body.__children,[ra,rb,rc]);
+ assert.equal(ra.__html,'SENTINEL','unchanged row HTML was not rewritten');
+ const now=h.getRace();
+ now.klasemen=[a,{...b,n_lap:6,terakhir_ms:9800,best_ms:9800,total_ms:52000},c];
+ await poll.fn();await settle();
+ assert.equal(replaceCalls,0);
+ assert.deepEqual(body.__children,[ra,rb,rc]);
+ assert.equal(ra.__html,'SENTINEL');
+ assert.match(rb.__html,/9\.800/);
+ assert.ok(rb.classList.contains('lap-flash'),'new lap flashes in place on the same node');
+ [ra,rb,rc].forEach(row=>{row.getBoundingClientRect=()=>({top:body.__children.indexOf(row)*60});});
+ now.klasemen=[{...b,pos:1,n_lap:6,terakhir_ms:9800,best_ms:9800},{...a,pos:2},{...c,pos:3}];
+ await poll.fn();await settle();
+ assert.equal(replaceCalls,1,'order change reuses rows through replaceChildren');
+ assert.deepEqual(body.__children,[rb,ra,rc]);
+ assert.equal(new Set(body.querySelectorAll('.row')).size,3,'no duplicate nodes');
+ assert.deepEqual(anim.map(x=>x[0]),['b','a']);
+ assert.match(anim[0][1][0][0].transform,/translateY\(60px\)/);
+ assert.match(anim[1][1][0][0].transform,/translateY\(-60px\)/);
+});
+test('Event Timing board and log patch keyed nodes in place with FLIP motion and reduced-motion fallback',()=>{
+ const timers=[];
+ const logState={html:'<table>0</table>'};
+ const mk=reduced=>{
+  const nodes={evLog:element('div'),evLogN:element('span')};
+  const DATA={eventStageLaps:{st:[{id:1},{id:2}]},eventLapWarnings:{st:[]},eventCurrent:{id:'ev'}};
+  const ctx=pure(['patchEventTimingBoard','patchEventTimingLog','eventTimingLogCount','setEvRowAttr'],{
+   DATA,sesi:{log:[]},board:null,$:id=>nodes[id]||null,logState,
+   towerRowHtml:(p,i)=>`<b>${p.uid}:${p.pos||i+1}:${p.best_ms==null?'':p.best_ms}</b>`,
+   rectTop:row=>Math.max(0,ctx.board.__children.indexOf(row))*60,
+   reducedMotion:()=>reduced,document:{createElement:tag=>element(tag)},
+   setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},
+   eventTimingLog:()=>logState.html,
+  });
+  ctx.nodes=nodes;
+  return ctx;
+ };
+ const c=mk(false);
+ const board=element('div');c.board=board;
+ const rows=[
+  {uid:'e1',pos:1,best_ms:10000,_stored:true,nick:'Alpha',name:'Alpha',transponder:11,n_lap:2,total_ms:20000},
+  {uid:'e2',pos:2,best_ms:10100,_stored:true,nick:'Bravo',name:'Bravo',transponder:22,n_lap:2,total_ms:20200}];
+ c.patchEventTimingBoard(board,{id:'st'},rows,true);
+ assert.equal(board.__children.length,2);
+ const [r1,r2]=board.__children;
+ assert.equal(r1.getAttribute('data-ev-sesi-entry'),'e1');
+ assert.equal(r1.getAttribute('role'),'button');
+ assert.equal(r1.getAttribute('tabindex'),'0');
+ assert.match(r1.className,/row-enter/);assert.match(r2.className,/row-enter/);
+ assert.equal(timers.length,2);
+ timers.splice(0).forEach(t=>t.fn());
+ assert.equal(r1.className,'tower-row row');
+ let replaces=0;const origReplace=board.replaceChildren.bind(board);
+ board.replaceChildren=(...kids)=>{replaces++;return origReplace(...kids);};
+ const anim=[];
+ [r1,r2].forEach(r=>{r.animate=(...args)=>anim.push([r,args]);});
+ r2.__html='SENTINEL';
+ c.patchEventTimingBoard(board,{id:'st'},[{...rows[0],best_ms:9900},rows[1]],true);
+ assert.equal(replaces,0);
+ assert.deepEqual(board.__children,[r1,r2]);
+ assert.match(r1.__html,/e1:1:9900/);
+ assert.equal(r2.__html,'SENTINEL','unchanged row html untouched');
+ assert.doesNotMatch(r1.className,/row-enter/);
+ assert.equal(anim.length,0);
+ c.patchEventTimingBoard(board,{id:'st'},[{...rows[0],best_ms:9800,_stored:false},{...rows[1],best_ms:9700,_stored:false}],false);
+ assert.equal(r1.hasAttribute('role'),false,'live rows drop stored-detail attributes');
+ assert.equal(r1.hasAttribute('tabindex'),false);
+ assert.equal(replaces,0);
+ c.patchEventTimingBoard(board,{id:'st'},[{...rows[1],pos:1},{...rows[0],pos:2}],true);
+ assert.equal(replaces,1);
+ assert.deepEqual(board.__children,[r2,r1]);
+ assert.deepEqual(anim.map(x=>x[0]),[r2,r1]);
+ assert.match(anim[0][1][0][0].transform,/translateY\(60px\)/);
+ assert.match(anim[1][1][0][0].transform,/translateY\(-60px\)/);
+ const reduced=mk(true);
+ const rboard=element('div');reduced.board=rboard;
+ const rrows=[{uid:'e1',pos:1,best_ms:10000,nick:'Alpha'},{uid:'e2',pos:2,best_ms:10100,nick:'Bravo'}];
+ reduced.patchEventTimingBoard(rboard,{id:'st'},rrows,false);
+ assert.equal(timers.length,0,'reduced motion schedules no timers');
+ rboard.__children.forEach(r=>assert.equal(r.className,'tower-row row'));
+ const ranim=[];rboard.__children.forEach(r=>{r.animate=(...a)=>ranim.push(a);});
+ reduced.patchEventTimingBoard(rboard,{id:'st'},[rrows[1],rrows[0]],false);
+ assert.equal(rboard.__children.length,2);
+ assert.equal(ranim.length,0,'reduced motion skips FLIP animations');
+ const log=c.nodes.evLog,logN=c.nodes.evLogN;
+ let logWrites=0;
+ Object.defineProperty(log,'innerHTML',{configurable:true,get(){return this.__html||'';},set(v){logWrites++;this.__html=String(v);}});
+ c.sesi.log=[{nama:'Alpha'}];
+ c.patchEventTimingLog({id:'st'},true);
+ assert.equal(logWrites,1);
+ assert.equal(log.__html,'<table>0</table>');
+ assert.equal(log.dataset.sig,'1');
+ assert.equal(logN.textContent,'1 lintasan');
+ c.patchEventTimingLog({id:'st'},true);
+ assert.equal(logWrites,1,'unchanged log HTML is not rewritten');
+ logState.html='<table>1</table>';
+ c.sesi.log.push({nama:'Bravo'});
+ c.patchEventTimingLog({id:'st'},true);
+ assert.equal(logWrites,2);
+ assert.equal(logN.textContent,'2 lintasan');
+ c.sesi.log.push({nama:'Charlie'});
+ c.patchEventTimingLog({id:'st'},false);
+ assert.equal(logN.textContent,'2 lintasan','inactive stage counts stored laps');
+});
+test('Event Timing tab keeps the console shell and reuses keyed rows and log on live polls',async()=>{
+ const entries=[{id:'e1',class_id:'c1',name:'Driver One',nick:'Irul',transponder:'101',status:'checked_in'},
+  {id:'e2',class_id:'c1',name:'Driver Two',nick:'Budi',transponder:'102',status:'checked_in'}];
+ const event={id:'ev-patch',name:'Patch Event',status:'running',results_state:'live',
+  classes:[{id:'c1',name:'1/10 Buggy'}],entries,
+  format:{phases:[{id:'f-phase',kind:'final',name:'Final',enabled:true,sessions:1,groups:{count:1,min:1},points:{winner:0,dnq_mode:'last'},drop:{worst:0},seed:{tiebreak:['best_finish']},rank:'result',start_mode:'grid',stagger_gap_ms:10000,bump_up:{enabled:false}}]},
+  stages:[{id:'st-live',phase_id:'f-phase',kind:'final',round:1,group:'A',sequence:1,class_id:'c1',name:'Final A',status:'active',entry_ids:['e1','e2']}]};
+ const row1=lapRow({uid:'e1',no:1,nick:'Irul',name:'Driver One',transponder:101,pos:1,n_lap:3,terakhir_ms:10100,best_ms:10000,total_ms:30300,gap_leader:null,gap_previous:null,consistency:100,result_status:'LIVE',classification:''});
+ const row2=lapRow({uid:'e2',no:2,nick:'Budi',name:'Driver Two',transponder:102,pos:2,n_lap:3,terakhir_ms:10200,best_ms:10100,total_ms:30500,gap_leader:{ms:200},gap_previous:{ms:200},consistency:99,result_status:'LIVE',classification:''});
+ const cfg={name:'Final',nama:'Final',target:'laps',value:10,start_mode:'grid',rank:'result',cd:5,sound:1};
+ const logEntry={nama:'Irul',transponder:101,lap:1,status:'lap',rssi:-25,hit_count:6,dur_us:90000,decoder_timecode:1234};
+ const source=quick.replace(/\}\)\(\);\s*$/,'window.__EV_PATCH__={DATA,renderEventTiming,tickEventTimingClock,get sesi(){return sesi;}};\n})();');
+ const activeEvent={event_id:'ev-patch',stage_id:'st-live'};
+ const h=appHarness({status:'live',session_id:'ev-sess',cfg,klasemen:[row1,row2],log:[logEntry]},{source,reducedMotion:false,activeEvent});
+ for(let i=0;i<12;i++)await settle();
+ const api=h.context.window.__EV_PATCH__;
+ Object.assign(api.DATA,{eventCurrent:event,activeEvent:{...activeEvent},
+  eventTab:'timing',eventTimingStage:'st-live',eventTimingRenderKey:'',eventTimingShellKey:'',
+  eventResults:[],eventStandings:[],eventQualifying:[],eventStageLaps:{},eventLapWarnings:{},eventLapCanCorrect:{},eventLapReason:{}});
+ const host=h.nodes.get('eventTab-timing');
+ let hostWrites=0;
+ Object.defineProperty(host,'innerHTML',{configurable:true,get(){return this.__html||'';},set(v){hostWrites++;this.__html=String(v);}});
+ api.renderEventTiming(true);
+ assert.equal(hostWrites,1);
+ assert.match(host.__html,/id="evBoard"/);
+ const board=element('div'),log=element('div'),logN=element('span');
+ let replaces=0;const origReplace=board.replaceChildren.bind(board);
+ board.replaceChildren=(...kids)=>{replaces++;return origReplace(...kids);};
+ h.nodes.set('evBoard',board);h.nodes.set('evLog',log);h.nodes.set('evLogN',logN);
+ api.renderEventTiming(true);
+ assert.equal(hostWrites,1,'same shell is patched, not rebuilt');
+ assert.equal(board.__children.length,2);
+ assert.deepEqual(board.__children.map(r=>r.__evKey),['e1','e2']);
+ assert.ok(board.__children.every(r=>r.className.includes('row-enter')));
+ assert.equal(logN.textContent,'1 lintasan');
+ let logWrites=0;Object.defineProperty(log,'innerHTML',{configurable:true,get(){return this.__html||'';},set(v){logWrites++;this.__html=String(v);}});
+ const [r1,r2]=board.__children;
+ r2.__html='SENTINEL';
+ const poll=h.intervals.find(x=>x.ms===300);assert.ok(poll);
+ h.getRace().klasemen=[{...row1,best_ms:9500,terakhir_ms:9500},{...row2}];
+ await poll.fn();await settle();
+ assert.equal(hostWrites,1,'live value update does not rebuild the timing shell');
+ assert.equal(replaces,1);
+ assert.deepEqual(board.__children,[r1,r2]);
+ assert.match(r1.__html,/9\.500/);
+ assert.equal(r2.__html,'SENTINEL');
+ assert.equal(logWrites,0,'unchanged passing log is not rewritten');
+ r1.__html='KEEP';
+ h.getRace().log=[logEntry,{...logEntry,nama:'Budi',transponder:102,lap:2}];
+ await poll.fn();await settle();
+ assert.equal(hostWrites,1);
+ assert.equal(replaces,1);
+ assert.equal(r1.__html,'KEEP','unchanged board rows are untouched when only the log changes');
+ assert.equal(logWrites,1);
+ assert.equal(logN.textContent,'2 lintasan');
+ assert.match(log.__html,/Budi/);
+ const anim=[];
+ [r1,r2].forEach(r=>{r.animate=(...args)=>anim.push([r,args]);r.getBoundingClientRect=()=>({top:board.__children.indexOf(r)*60});});
+ h.getRace().klasemen=[{...row2,pos:1,gap_leader:null},{...row1,pos:2,gap_leader:{ms:200}}];
+ await poll.fn();await settle();
+ assert.equal(hostWrites,1);
+ assert.equal(replaces,2);
+ assert.deepEqual(board.__children,[r2,r1]);
+ assert.deepEqual(anim.map(x=>x[0]),[r2,r1]);
+ assert.match(anim[0][1][0][0].transform,/translateY\(60px\)/);
+ assert.match(anim[1][1][0][0].transform,/translateY\(-60px\)/);
+});
+
+/* ============================================================================
+   Finalized Event metadata editing + TTS rate cap UI
+   ========================================================================== */
+test('finalized Event setup keeps only metadata editable while archived Events stay fully locked',()=>{
+ const setup=()=>{
+  const node=element('div');
+  const DATA={eventCurrent:null,activeEvent:null,eventDirty:false,classes:[],track:[],championships:[{id:'champ-1',name:'Series'}]};
+  const p=pure(['eventFinal','eventLocked','eventMetadataOnly','eventLockedMessage','renderEventSetup'],{
+   DATA,eventActiveEntries:e=>(e.entries||[]),
+   eventFormatPreview:()=>'',eventTemplateCards:()=>'',
+   renderEventPhase:(event,phase,index,lock)=>`<div class="phase-stub" data-lock="${lock?1:0}">${phase.name}</div>`,
+   evHelp:()=>'',
+   esc:s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+   $:id=>id==='eventTab-setup'?node:{classList:{add(){},remove(){}},textContent:''},
+  });
+  return {p,DATA,html:()=>node.innerHTML};
+ };
+ const base={id:'ev-final',name:'Final Round',date:'2027-01-02',status:'completed',results_state:'final',published_at:100,
+  track:{local_id:'t1',name:'Track',location:{city:'Bandung'}},classes:[{id:'c1',name:'Buggy'}],
+  entries:[{id:'e1',class_id:'c1',status:'checked_in'}],
+  championship_id:'champ-1',flyer_url:'https://cdn.example.test/flyer.png',
+  format:{phases:[{id:'p1',kind:'final',name:'Final',enabled:true}]},stages:[{id:'s1',class_id:'c1'}]};
+ const a=setup();a.DATA.eventCurrent={...base};a.p.renderEventSetup();const finalHtml=a.html();
+ const tag=(html,re)=>{const m=html.match(re);assert.ok(m,'tag not found: '+re);return m[0];};
+ const finalName=tag(finalHtml,/<input id="eventNameInput"[^>]*>/);
+ assert.doesNotMatch(finalName,/disabled/,'final name stays editable');
+ assert.match(finalName,/value="Final Round"/);
+ const finalDate=tag(finalHtml,/<input type="date"[^>]*data-evt="date"[^>]*>/);
+ assert.doesNotMatch(finalDate,/disabled/,'final date stays editable');
+ const finalChamp=tag(finalHtml,/<select[^>]*data-evt="championship_id"[^>]*>/);
+ assert.doesNotMatch(finalChamp,/disabled/,'final Championship link stays editable');
+ const finalTrack=tag(finalHtml,/<select[^>]*data-evt="track\.local_id"[^>]*>/);
+ assert.match(finalTrack,/disabled/,'track stays locked after finalization');
+ const finalFlyer=tag(finalHtml,/<input type="file" id="eventFlyerInput"[^>]*>/);
+ assert.doesNotMatch(finalFlyer,/disabled/,'final flyer stays editable');
+ assert.match(finalHtml,/data-ev-flyer-remove>Hapus flyer</);
+ assert.match(finalHtml,/class="phase-stub" data-lock="1"/,'format phases stay locked');
+ assert.match(finalHtml,/Simpan metadata<\/button>/);
+ assert.doesNotMatch(finalHtml,/Simpan setup<\/button>/);
+ assert.match(finalHtml,/Event sudah final\. Hasil dan pengaturan lomba terkunci; hanya nama, tanggal, Championship, dan flyer yang dapat diubah\./);
+ assert.doesNotMatch(finalHtml,/Seluruh setup dan peserta dikunci/);
+ const d=setup();d.DATA.eventCurrent={...base,published_at:null,results_state:'live',status:'draft'};d.p.renderEventSetup();const draftHtml=d.html();
+ assert.doesNotMatch(tag(draftHtml,/<input id="eventNameInput"[^>]*>/),/disabled/);
+ assert.doesNotMatch(tag(draftHtml,/<select[^>]*data-evt="track\.local_id"[^>]*>/),/disabled/);
+ assert.doesNotMatch(tag(draftHtml,/<select[^>]*data-evt="championship_id"[^>]*>/),/disabled/);
+ assert.match(draftHtml,/class="phase-stub" data-lock="0"/);
+ assert.match(draftHtml,/Simpan setup<\/button>/);
+ assert.doesNotMatch(draftHtml,/Event sudah final\./);
+ const r=setup();r.DATA.eventCurrent={...base,archived_at:1700000000};r.p.renderEventSetup();const archHtml=r.html();
+ for(const re of [/<input id="eventNameInput"[^>]*>/,/<input type="date"[^>]*data-evt="date"[^>]*>/,/<select[^>]*data-evt="championship_id"[^>]*>/,/<select[^>]*data-evt="track\.local_id"[^>]*>/,/<input type="file" id="eventFlyerInput"[^>]*>/])
+  assert.match(tag(archHtml,re),/disabled/,'archived metadata stays locked: '+re);
+ assert.doesNotMatch(archHtml,/data-ev-save/);
+ assert.doesNotMatch(archHtml,/data-ev-flyer-remove/);
+ assert.match(archHtml,/data-lock="1"/);
+ assert.match(archHtml,/Seluruh setup dan peserta dikunci/);
+ assert.match(archHtml,/Event diarsipkan/);
+});
+test('saveEventDraft posts only whitelisted metadata for final Events and keeps archived Events locked',async()=>{
+ const calls=[],toasts=[];
+ const finalEvent={id:'ev-final',name:'Final Round',date:'2027-01-02',status:'completed',results_state:'final',published_at:100,
+  flyer_url:'https://cdn.example.test/flyer.png',championship_id:'champ-1',
+  track:{local_id:'t1',name:'Track'},entries:[{id:'e1'}],format:{phases:[]},stages:[{id:'s1'}],stale:'should not be sent'};
+ const DATA={eventCurrent:{...finalEvent},eventDirty:true,eventBusy:false,failNext:false};
+ const p=pure(['eventFinal','eventLocked','eventMetadataOnly','eventLockedMessage','saveEventDraft'],{
+  DATA,
+  api:async(url,body)=>{
+   if(DATA.failNext)throw new Error('Event sudah dipublikasikan');
+   calls.push([url,JSON.parse(JSON.stringify(body))]);
+   if(url==='/api/event/metadata')return {ok:true,event:{...DATA.eventCurrent,...body}};
+   return {ok:true,event:{...body.event}};
+  },
+  cloneEvent:e=>JSON.parse(JSON.stringify(e)),
+  muatEventList:async()=>{},updateEventHeader(){},renderEventTabContent(){},
+  toast:m=>toasts.push(m),gagal(e){throw e;},
+  $:()=>({textContent:'',classList:{add(){},remove(){}}}),
+ });
+ assert.equal(p.eventMetadataOnly(DATA.eventCurrent),true);
+ assert.equal(p.eventLocked(DATA.eventCurrent),true);
+ assert.equal(await p.saveEventDraft(false),true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][0],'/api/event/metadata');
+ assert.deepEqual(calls[0][1],{event_id:'ev-final',name:'Final Round',date:'2027-01-02',
+  flyer_url:'https://cdn.example.test/flyer.png',championship_id:'champ-1'});
+ for(const forbidden of ['track','entries','format','stages','stale','results_state','published_at','status'])
+  assert.equal(forbidden in calls[0][1],false,forbidden+' is not sent to the metadata endpoint');
+ assert.equal(DATA.eventDirty,false);
+ assert.equal(toasts[0],'Metadata Event disimpan');
+ DATA.eventDirty=true;DATA.eventCurrent={...finalEvent,flyer_url:null,championship_id:null};
+ calls.length=0;toasts.length=0;
+ assert.equal(await p.saveEventDraft(true),true);
+ assert.deepEqual(calls[0][1],{event_id:'ev-final',name:'Final Round',date:'2027-01-02',flyer_url:null,championship_id:null});
+ assert.equal(toasts.length,0,'silent save shows no toast');
+ DATA.eventDirty=true;DATA.eventCurrent={...finalEvent,published_at:null,results_state:'live',status:'draft'};
+ calls.length=0;toasts.length=0;
+ assert.equal(await p.saveEventDraft(false),true);
+ assert.equal(calls[0][0],'/api/event/save');
+ assert.equal(calls[0][1].event.id,'ev-final');
+ assert.equal(calls[0][1].event.track.local_id,'t1');
+ assert.equal(toasts[0],'Setup Event disimpan');
+ DATA.eventDirty=true;DATA.eventCurrent={...finalEvent,archived_at:1700000000};
+ calls.length=0;toasts.length=0;
+ assert.equal(await p.saveEventDraft(false),false);
+ assert.equal(calls.length,0,'archived Event never posts metadata or setup');
+ assert.match(toasts[0],/diarsipkan/);
+ DATA.eventCurrent={...finalEvent};DATA.eventDirty=true;DATA.eventBusy=false;DATA.failNext=true;
+ await assert.rejects(()=>p.saveEventDraft(false),/dipublikasikan/);
+ assert.equal(DATA.eventDirty,true,'failed metadata save keeps the dirty flag');
+ assert.equal(DATA.eventBusy,false);
 });

@@ -406,7 +406,7 @@ def build_audio_track(timeline: dict, sound: dict, work_dir,
     language = str(sound.get("tts_language") or "id-ID")
     voice = str(sound.get("tts_voice") or "M1")
     try:
-        rate = max(0.7, min(2.0, float(sound.get("tts_rate") or 1.0)))
+        rate = max(0.7, min(1.0, float(sound.get("tts_rate") or 1.0)))
     except (TypeError, ValueError):
         rate = 1.0
     synthesize = synth or default_synth

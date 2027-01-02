@@ -938,6 +938,113 @@ class EventApiTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn("dipublikasikan", refused["error"])
 
+    def test_finalized_event_metadata_is_whitelisted_and_archived_locked(self):
+        status, saved = self.post("/api/event/save", {"event": self.event()})
+        self.assertEqual(status, 200, saved)
+        self.store.save_championship({
+            "id": "champ-1", "name": "Series",
+            "classes": [{"id": "c1", "name": "1/10 Buggy"}]})
+        document = self.store.event("event-1")
+        document["published_at"] = 100.0
+        document["results_state"] = "final"
+        document["results_updated_at"] = 123.0
+        document["status"] = "completed"
+        original = self.store.save_event(document)
+
+        class FakeCloud:
+            def __init__(self):
+                self.wake = threading.Event()
+
+        cloud = FakeCloud()
+        self.ctx._cloud = cloud
+        status, updated = self.post("/api/event/metadata", {
+            "event_id": "event-1",
+            "name": "  Final Race  ",
+            "date": "2027-01-02",
+            "flyer_url": "https://cdn.example.test/flyer.png",
+            "championship_id": "champ-1",
+            # Non-whitelisted fields must be ignored, even if a stale client
+            # sends them.
+            "track": {"local_id": "hacked", "name": "Hacked"},
+            "classes": [],
+            "entries": [],
+            "format": {"phases": []},
+            "stages": [],
+            "published_at": None,
+            "results_state": "live",
+            "results_updated_at": None,
+            "status": "draft",
+            "revision": 999,
+        })
+        self.assertEqual(status, 200, updated)
+        event = updated["event"]
+        self.assertEqual(event["name"], "Final Race")
+        self.assertEqual(event["date"], "2027-01-02")
+        self.assertEqual(event["flyer_url"], "https://cdn.example.test/flyer.png")
+        self.assertEqual(event["championship_id"], "champ-1")
+        for key in ("published_at", "results_state", "results_updated_at",
+                    "status", "track", "classes", "entries", "format",
+                    "stages", "club_id"):
+            self.assertEqual(event[key], original[key], key)
+        self.assertEqual(event["revision"], original["revision"] + 1)
+        self.assertTrue(cloud.wake.is_set())
+
+        # Partial updates keep omitted metadata; null clears link/flyer.
+        status, partial = self.post("/api/event/metadata", {
+            "event_id": "event-1", "name": "Renamed Final"})
+        self.assertEqual(status, 200, partial)
+        self.assertEqual(partial["event"]["name"], "Renamed Final")
+        self.assertEqual(partial["event"]["date"], "2027-01-02")
+        self.assertEqual(partial["event"]["flyer_url"],
+                         "https://cdn.example.test/flyer.png")
+        self.assertEqual(partial["event"]["championship_id"], "champ-1")
+        status, cleared = self.post("/api/event/metadata", {
+            "event_id": "event-1", "flyer_url": None,
+            "championship_id": None})
+        self.assertEqual(status, 200, cleared)
+        self.assertIsNone(cleared["event"]["flyer_url"])
+        self.assertIsNone(cleared["event"]["championship_id"])
+        self.assertEqual(cleared["event"]["published_at"], 100.0)
+        self.assertEqual(cleared["event"]["results_state"], "final")
+
+        # The full setup save route stays locked for finalized Events.
+        status, refused = self.post("/api/event/save", {
+            "event": dict(cleared["event"], name="Via save route")})
+        self.assertEqual(status, 409)
+        self.assertIn("dipublikasikan", refused["error"])
+        self.assertEqual(self.store.event("event-1")["name"], "Renamed Final")
+
+        # Invalid links/flyers fail without touching the document.
+        before = self.store.event("event-1")
+        status, error = self.post("/api/event/metadata", {
+            "event_id": "event-1", "championship_id": "missing"})
+        self.assertEqual(status, 400)
+        self.assertIn("Championship", error["error"])
+        status, error = self.post("/api/event/metadata", {
+            "event_id": "event-1",
+            "flyer_url": "http://insecure.example.test/flyer.png"})
+        self.assertEqual(status, 400)
+        self.assertIn("HTTPS", error["error"])
+        status, error = self.post("/api/event/metadata", {
+            "event_id": "event-1", "name": "x" * 121})
+        self.assertEqual(status, 400)
+        after = self.store.event("event-1")
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(after["name"], before["name"])
+        self.assertEqual(after["championship_id"], before["championship_id"])
+
+        status, missing = self.post("/api/event/metadata", {
+            "event_id": "does-not-exist", "name": "Nope"})
+        self.assertEqual(status, 404)
+
+        # Archived Events remain completely locked.
+        self.store.archive_event("event-1", archived=True)
+        status, refused = self.post("/api/event/metadata", {
+            "event_id": "event-1", "name": "Archived"})
+        self.assertEqual(status, 409)
+        self.assertIn("diarsipkan", refused["error"])
+        self.assertEqual(self.store.event("event-1")["name"], "Renamed Final")
+
 
     def single_qualifying_event(self, sessions=1):
         fmt = default_format("3q3f")

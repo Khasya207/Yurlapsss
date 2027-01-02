@@ -201,6 +201,88 @@ class ChampionshipApiTests(unittest.TestCase):
         self.assertIsNone(self.store.event("event-1")["championship_id"])
         self.assertIsNone(self.store.championship("champ-1"))
 
+    def test_finalized_event_metadata_link_refreshes_published_standings(self):
+        self.save_published_event("event-1")
+        self.save_published_event("event-2")
+        status, saved = self.post("/api/championship/save", {
+            "championship": {
+                "id": "champ-1", "name": "Series",
+                "classes": [{"id": "c1", "name": "1/10 Buggy"}],
+                "rules": {"default": {"points_mode": "event_position",
+                                      "points_table": [10, 8, 6]}},
+            },
+        })
+        self.assertEqual(status, 200, saved)
+
+        class FakeCloud:
+            def __init__(self):
+                self.wake = threading.Event()
+
+        cloud = FakeCloud()
+        self.ctx._cloud = cloud
+        status, linked = self.post("/api/event/metadata", {
+            "event_id": "event-1", "championship_id": "champ-1",
+            "name": "Round One"})
+        self.assertEqual(status, 200, linked)
+        self.assertEqual(linked["event"]["name"], "Round One")
+        self.assertTrue(cloud.wake.is_set())
+        cloud.wake.clear()
+
+        status, published = self.post("/api/championship/publish", {
+            "championship_id": "champ-1", "class_id": "c1"})
+        self.assertEqual(status, 200, published)
+        snapshot = published["championship"]["published_standings"]["c1"]
+        self.assertEqual([item["id"] for item in snapshot["events"]],
+                         ["event-1"])
+        self.assertEqual(snapshot["events"][0]["name"], "Round One")
+        self.assertEqual(snapshot["matrix"][0]["name"], "Alpha")
+        self.assertEqual(snapshot["matrix"][0]["points"], 10)
+        self.assertEqual(snapshot["matrix"][1]["points"], 8)
+        cloud.wake.clear()
+
+        # A second finalized Event can be linked after publication; the
+        # published Championship snapshot refreshes immediately.
+        status, linked = self.post("/api/event/metadata", {
+            "event_id": "event-2", "championship_id": "champ-1",
+            "name": "Round Two"})
+        self.assertEqual(status, 200, linked)
+        self.assertTrue(cloud.wake.is_set())
+        status, detail = self.get("/api/championship?id=champ-1")
+        self.assertEqual(status, 200, detail)
+        snapshot = detail["championship"]["published_standings"]["c1"]
+        self.assertEqual(sorted(item["id"] for item in snapshot["events"]),
+                         ["event-1", "event-2"])
+        self.assertEqual(
+            {item["id"]: item["name"] for item in snapshot["events"]},
+            {"event-1": "Round One", "event-2": "Round Two"})
+        self.assertEqual(snapshot["matrix"][0]["points"], 20)
+        self.assertEqual(snapshot["matrix"][1]["points"], 16)
+        self.assertEqual(detail["summary"]["official_event_count"], 2)
+
+        # Renaming a linked final Event refreshes the snapshot metadata too.
+        status, renamed = self.post("/api/event/metadata", {
+            "event_id": "event-1", "name": "Round One Final"})
+        self.assertEqual(status, 200, renamed)
+        status, detail = self.get("/api/championship?id=champ-1")
+        snapshot = detail["championship"]["published_standings"]["c1"]
+        self.assertEqual(
+            {item["id"]: item["name"] for item in snapshot["events"]},
+            {"event-1": "Round One Final", "event-2": "Round Two"})
+        self.assertEqual(snapshot["matrix"][0]["points"], 20)
+
+        # Unlinking a finalized Event removes it from the official standings.
+        status, unlinked = self.post("/api/event/metadata", {
+            "event_id": "event-2", "championship_id": None})
+        self.assertEqual(status, 200, unlinked)
+        self.assertIsNone(unlinked["event"]["championship_id"])
+        status, detail = self.get("/api/championship?id=champ-1")
+        snapshot = detail["championship"]["published_standings"]["c1"]
+        self.assertEqual([item["id"] for item in snapshot["events"]],
+                         ["event-1"])
+        self.assertEqual(snapshot["matrix"][0]["points"], 10)
+        self.assertEqual(snapshot["matrix"][1]["points"], 8)
+        self.assertEqual(detail["summary"]["official_event_count"], 1)
+
     def test_championship_flyer_upload_requires_local_login_and_calls_cloud(self):
         self.post("/api/championship/save", {
             "championship": {"id": "champ-1", "name": "Series",
